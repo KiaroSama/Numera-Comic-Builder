@@ -54,6 +54,7 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             }
             v
         }
+        Command::Mcp { .. } => unreachable!("Handled by the stdio entrypoint"),
         Command::Doctor => {
             #[cfg(feature = "gpu")]
             let gpu = builder_gpu::doctor();
@@ -205,6 +206,19 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
 }
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Mcp {
+        action: args::McpAction::Serve { export_root },
+    } = &cli.cmd
+    {
+        let result = match export_root {
+            Some(path) => builder_mcp::serve_with_exports(&cli.project, path),
+            None => builder_mcp::serve(&cli.project),
+        };
+        return result.map(|()| ExitCode::SUCCESS).unwrap_or_else(|error| {
+            eprintln!("{error:#}");
+            ExitCode::from(6)
+        });
+    }
     let root = cli.project.clone();
     let compact = cli.json;
     log(&root, "DEBUG", "Dispatching command");

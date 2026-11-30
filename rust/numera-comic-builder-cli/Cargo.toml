@@ -24,6 +24,8 @@ builder-install = {path="../builder-install"}
 builder-delivery = {path="../builder-delivery"}
 builder-gpu = {path="../builder-gpu",optional=true}
 
+builder-mcp = { path = "../builder-mcp" }
+
 [features]
 default = []
 gpu = ["dep:builder-gpu"]

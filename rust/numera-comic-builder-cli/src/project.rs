@@ -85,7 +85,7 @@ pub fn reference(
     let entries = all.as_array_mut().context("Invalid reference history")?;
     if !entries.contains(&rec) {
         entries.push(rec.clone());
-        builder_store::publish(&dir, &all, old.as_deref())?;
+        builder_store::publish(&dir, &all, Some(old.as_deref().unwrap_or("")))?;
     }
     Ok(rec)
 }
@@ -183,7 +183,7 @@ pub fn review(
     }
     let receipt = json!({"book_digest":key,"reviewer":reviewer,"decision":decision,"evidence_sha256":builder_store::asset(root,&fs::read(evidence)?)?,"structural":engine});
     entries.push(receipt.clone());
-    builder_store::publish(&dir, &all, old.as_deref())?;
+    builder_store::publish(&dir, &all, Some(old.as_deref().unwrap_or("")))?;
     Ok(receipt)
 }
 pub fn repair(root: &Path, book: &Path, finding: &str, worker: &str) -> Result<Value> {
@@ -204,6 +204,6 @@ pub fn repair(root: &Path, book: &Path, finding: &str, worker: &str) -> Result<V
     );
     let event = json!({"book_digest":fingerprint(book)?,"decision":"repair","finding":finding,"worker":worker,"round":rounds+1});
     entries.push(event.clone());
-    builder_store::publish(&dir, &all, old.as_deref())?;
+    builder_store::publish(&dir, &all, Some(old.as_deref().unwrap_or("")))?;
     Ok(event)
 }

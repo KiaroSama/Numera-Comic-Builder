@@ -38,6 +38,10 @@ pub enum Command {
     },
     Inspect,
     Doctor,
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
+    },
     Reference {
         #[command(subcommand)]
         action: RefAction,
@@ -210,5 +214,13 @@ pub enum TextAction {
         manifest: PathBuf,
         #[arg(long)]
         changes: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum McpAction {
+    Serve {
+        #[arg(long)]
+        export_root: Option<PathBuf>,
     },
 }

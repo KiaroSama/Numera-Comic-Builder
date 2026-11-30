@@ -1,0 +1,93 @@
+# Requirements and acceptance evidence
+
+Numera Comic Builder began as a new Rust project. It has no earlier executable, migrated source functions, or pre-existing website. This register describes the implementation and the proof still needed. “Implemented” identifies a source path. A passing run requires a separate report for the revision, platform, host, and inputs under test. [Verification](verification.md)
+
+## Product requirements
+
+| ID | Implementation and scope |
+| --- | --- |
+| R01 | The first-party runtime is a Rust CLI. It has project commands, file logging and portable installation. Windows and Linux x64/arm64 execution require results from the respective runners. |
+| R02 | Five package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
+| R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
+| R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
+| R05 | The planner supports a variable-length book and the audit checks selected source span IDs. Correct characterization, event coverage and a faithful translation require editorial review. |
+| R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. An editor identifies the subject and selects appropriate references. |
+| R07 | Roles, validity intervals and user locks can be recorded. Automatic cross-chapter continuity, conflict resolution and visual likeness assessment are incomplete. |
+| R08 | The generation ledger accepts real host artifacts and supports an explicit local service. The two primary provider routes have request adapters. Account access and actual model identity need provider evidence. |
+| R09 | Project settings support manga, western comic, manhwa, manhua and webtoon. Monochrome is the default art instruction. The renderer preserves its source pixels. |
+| R10 | The compositor shapes editable English dialogue, captions, signs and SFX. On-art lettering can use a homography, bend, outline and occlusion mask. The host supplies an English adaptation and text-free art. |
+| R11 | Clean and lettered PNG editions share one original and revision. Both include the same empty balloon shells. The verifier reconstructs the editions and their detachable ink mask. |
+| R12 | JSON maps record regions, reading order, font identity, glyph placement, transformed ink support and optional occlusion. CSV and Markdown supply human-readable views. [Project format](project-format.md) |
+| R13 | The asset store preserves generation originals by hash. Composition starts from PNG working art and retains 8- or 16-bit samples. Foreign-format originals must be retained alongside any working conversion. |
+| R14 | PDF has low, medium, high, lossless and MAX modes. MAX writes uncompressed color and separate alpha samples. Lossless uses Flate and preserves sample precision. [PDF writer](../rust/builder-export/src/pdf.rs) |
+| R15 | The native exporters write PNG collections, PDF, CBZ, fixed-layout EPUB, webtoon slices and editable ZIPs. Webtoon output requires a safe horizontal cut when a page exceeds the slice limit. |
+| R16 | Humanizer and writing guidance are packaged with the host skills. Meaning, voice, names and numbers still need comparison with the locked adaptation. [Skills](../skills/) |
+| R17 | Durable image jobs, attempt limits, explicit reconciliation, revision-bound reviews and bounded repair rounds are implemented. Some dependency invalidation and authenticated reviewer independence remain open. |
+| R18 | An optional GPU path checks paired rasters and masks. The CPU handles composition and export. Hardware, speed and driver coverage need measured evidence. |
+| R19 | The upstream register records ten named projects, inspected revisions, licenses and adopted ideas. Hosted research methods and research-model checkpoints have different implementation and availability levels. [Upstream register](upstream-provenance.md) |
+| R20 | The lockfile, asset hashes, source and review receipts, and archive readback provide provenance. Reproducibility across machines, release attestations and any live service claims require dated evidence. |
+
+## Acceptance assertions
+
+| ID | Check owner and remaining evidence |
+| --- | --- |
+| A01 | `builder-io/tests/intake.rs` covers extraction and ordering. Mixed and scanned narrative that still needs review stays visible in the source index. Complex page layouts need visual comparison. |
+| A02 | The index marks uncertain text order and scan regions. An OCR receipt identifies its source digest and affected region. Persian source order and Japanese vertical text need review against real pages. |
+| A03 | `builder-core::audit` checks selected span IDs. The host job ledger enforces configured limits. Budget accounting alone cannot demonstrate that every important event survived adaptation. |
+| A04 | The host writing workflow calls for locked names, figures, meaning and region IDs. There is no automatic semantic-equivalence test for a Humanizer edit. |
+| A05 | `reference add` persists role, lock and validity window. A full cross-chapter precedence and visual continuity test remains open. |
+| A06 | The host validates required reference inputs, capacity and ordered digests. Actual forwarding beyond the host boundary requires a provider receipt. |
+| A07 | The persisted submission intent and unknown-outcome state support reconciliation before a retry. The exchange tests own interrupted or ambiguous job status. |
+| A08 | The store and host verify asset hashes. Composition copies art bytes and exporters read the selected revision. Test non-PNG provider originals independently of working PNGs. |
+| A09 | The verifier reconstructs both pages and the rasterized coverage mask. Rehashed but false masks are a regression case in `builder-delivery/tests/roundtrip.rs`. |
+| A10 | Delivery re-shapes actual glyph IDs and replays mapped transforms, outlines and occlusion. Editorial review still checks lettering legibility and any lettering baked into the supplied art. |
+| A11 | `text set` and `text import` edit the composition manifest. Re-composing reuses the supplied artwork. Editable bundle readback exercises the recomposition path. |
+| A12 | The PDF exporter separates color and alpha, writes unfiltered MAX samples and Flate-encodes lossless samples. Native readback cases live in `builder-export/tests/publishing.rs`. |
+| A13 | Lossy PDF presets resize and encode delivery copies. The export receipt records the chosen preset and output; verify individual page dimensions and JPEG parameters when auditing a particular edition. |
+| A14 | PDF uses a file writer, checked PDF offsets and a temporary output. Peak memory still depends on a decoded page. Large-volume benchmarks, cancellation timing and disk-full injection require dedicated runs. |
+| A15 | Native export tests own CBZ/EPUB order and entries. Delivery verifies webtoon image/JSON pairs and adjusts coordinates and effect origins for each slice. Independent reading-app coverage remains open. |
+| A16 | Review evidence binds to a book digest and named reviewer. Repair self-approval is rejected by the review workflow. Independent identity and broader proposal provenance require external evidence. |
+| A17 | The store compares expected revisions and composition publishes a final book index. Interrupted pointer diagnostics have a regression case. Automatic invalidation of every source/bible dependent is incomplete. |
+| A18 | The device checker reports backend, compares paired sample changes and handles forced-GPU failure. Hardware equivalence needs a run on a named device. |
+| A19 | A package allowlist and five format manifests are checked. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
+| A20 | CLI logging records operational events. A comprehensive redaction test across credentials, signed URLs, private source and transitive host errors remains open. |
+| A21 | Installer tests cover portable ownership and transaction recovery. Real Windows Unicode paths, a locked executable and relocation need platform-specific evidence. |
+| A22 | Artifact acceptance records original bytes, provenance class, route and hashes. A named model claim requires its real service evidence. A fixture or manual import cannot establish that claim. |
+
+## Supplement scope
+
+The supplement includes three independent numbered lists. The product list takes precedence over its generic rewrite and completion templates. Repository state and release operations have separate evidence.
+
+| Product item | Disposition |
+| --- | --- |
+| 1–2 | R02, R03, R06 and R09 cover multiple graphic formats, five host packages, source intake and references. |
+| 3–4 | The repository is Numera-Comic-Builder and the first-party runtime is Rust. |
+| 5–6 | R08 and R19 identify upstream methods, model adapters and optional local generation. A configured route needs an actual producing host. |
+| 7–8 | R04 and R16 cover multilingual intake, English publication and Humanizer. |
+| 9 | R09–R15 cover monochrome defaults, English SFX, paired editions, coordinates, PNG and PDF quality. |
+| 10–11 | The two earlier comic projects are credited architectural references. Generic instructions below apply where the new project has the necessary baseline or release event. |
+| 12–13 | The root ignore file excludes local state and build output. The project declares GPL-3.0-or-later. [License](../LICENSE) |
+| 14–15 | The upstream register accounts for named sources. This document maps the numbered requirements. |
+| 16 | The requested initial release is unsigned. Publication evidence consists of the actual tag, downloadable target archives and checksums. Practical use needs its own run report. |
+| 17 | Any account-only bot or organization setting that remains unavailable belongs in the delivery report with an actionable operator command where the service exposes one. |
+
+| Generic rewrite item | Applicability |
+| --- | --- |
+| 1–3 | New Rust tests cover the new implementation. There is no former test count to preserve. The requested CI build matrix is Windows and Linux, x64 and arm64. |
+| 4–5 | Upstream inspection is dated. README badges, topics and live repository settings each need their own inspection. |
+| 6–9 | There were no legacy branches, website, worker or partial Rust port to migrate or clean up. Repository documentation applies to this new runtime. |
+| 10–12 | PR and merge handling follow the actual publication instruction. Verify checks against the final commit. Clarify unresolved product decisions with the owner. |
+| 13–15 | Use dated source research, record findings from available review services, and reuse maintained Rust dependencies. A configured external bot may still lack a completed run. |
+| 16–18 | Parallel work and the pinned Rust toolchain apply. No source-language function inventory exists for a new implementation. |
+
+| Generic completion item | Applicability |
+| --- | --- |
+| 1–3 | There was no rewrite branch or former local application to replace. The explicit unsigned initial release request determines this release's signing policy. |
+| 4–6 | Inspect public metadata and actual feature evidence. Permission to publish does not establish a completed release. |
+| 7–9 | Check any resulting branches and final-commit CI after publication. Hooks, clarification and specification records belong to the development process. |
+| 10–12 | Historical cleanup requires a verified incident. The release matrix targets Windows and Linux 64-bit. Resolve material uncertainties with the owner. |
+| 13–15 | Record research revisions, actual bot outcomes and the locked Rust dependencies. |
+| 16–18 | An existing approved logo and old installation were conditional prerequisites. The project records its selected Rust version in the toolchain file. |
+| 19–21 | There was no existing worker, legacy cache or source-language port. A later port needs its own migration inventory and equivalence checks. |
+| 22–24 | English editorial guidance applies. Telegram-specific rules and before/after legacy benchmarks have no applicable component. Real-book, host and hardware tests need independently identifiable runs. |
+| 25–27 | Check dynamic tag badges against the public repository. A future signed release requires a protected signing workflow. Legacy function-parity checks require an actual source-language predecessor. |

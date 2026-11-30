@@ -10,6 +10,7 @@ members = ["xtask",
     "rust/builder-host",
     "rust/builder-install",
     "rust/builder-gpu",
+    "rust/builder-mcp",
     "rust/numera-comic-builder-cli",
 ]
 

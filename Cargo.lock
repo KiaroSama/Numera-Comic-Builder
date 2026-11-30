@@ -323,6 +323,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "builder-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "builder-delivery",
+ "builder-export",
+ "builder-render",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "builder-render"
 version = "0.1.0"
 dependencies = [
@@ -1506,6 +1519,7 @@ dependencies = [
  "builder-host",
  "builder-install",
  "builder-io",
+ "builder-mcp",
  "builder-render",
  "builder-store",
  "clap",
@@ -3022,6 +3036,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "builder-install",
+ "serde_json",
 ]
 
 [[package]]

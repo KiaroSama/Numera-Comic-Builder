@@ -1,0 +1,25 @@
+# Recovery
+
+Keep a copy of the project directory, composition input and external originals before changing a damaged project. A publication ZIP restores the composed book. Recovering original source, job history and editorial decisions requires the project backup.
+
+## Interrupted composition
+
+1. Read the last published `book.json` and preserve it. Its page list names the complete book snapshot.
+2. Run `numera-comic-builder --project PROJECT verify --book BOOK`. The verifier checks file and pixel hashes, dimensions, paired raster reconstruction, map placement and the complete mask. Inspect the reported page-pointer states.
+3. If an interruption moved an individual page pointer ahead of the book, the prior book's revision remains authoritative. Run `numera-comic-builder --project PROJECT resume --manifest COMPOSITION --out BOOK` with the same input. Review the resulting book digest.
+4. If verification detects missing or altered immutable content, restore that revision from a trusted backup. To reconstruct from retained inputs, use a new output directory and compare it against the known hashes. Preserve the damaged directory for diagnosis.
+
+A resume can report `needs_review` after successful composition. The review decision belongs to the resulting book digest. Collect a fresh independent review when the contents or fingerprint changed.
+
+## Ambiguous image submission
+
+Run `numera-comic-builder --project PROJECT jobs list` and match the job ID, attempt, request digest, provider and handle to the host's records. After a timeout, check the service for an existing result. Reconcile an actual observation with `jobs reconcile --job ID --observation FILE`. When the original arrives, use `jobs accept --job ID --receipt FILE --original IMAGE`. Preserve the request, observation, receipt and returned bytes together. Retrying before the host resolves an ambiguous outcome can incur a second charge.
+
+## Stale changes, exports and installation
+
+- A stale-write diagnostic means another revision became current. Reload the current source or reference history and reapply the intended change. Keep both revisions for comparison.
+- Text edits target the composition manifest. Correct the region, compose again and verify the newly published book. Changed source, art or continuity evidence also needs a fresh editorial dependency check.
+- If an export fails, retain the verified snapshot, correct the reported storage or layout issue and repeat the export. With a webtoon safe-cut error, revise the layout to provide a clear full-width gutter within the supported height.
+- For portable installation, rerun a modifying installer command against the same destination to trigger journal recovery. The installer checks hashes before overwriting owned files. If someone changed a file after the interruption, preserve both copies and resolve the conflict before retrying. [Portable installation](plugin-compatibility.md)
+
+A SHA-256 digest verifies particular bytes against an expected value. Keep a trusted copy of the expected project or release fingerprints outside the directory being recovered.
