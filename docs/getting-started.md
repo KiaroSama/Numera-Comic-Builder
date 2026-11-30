@@ -2,6 +2,32 @@
 
 Start with the extracted release for your operating system. Its executable is `bin/numera-comic-builder` on Linux and `bin/numera-comic-builder.exe` on Windows. The commands below use the name `numera-comic-builder` on PATH. Use a separate working directory for each book and keep originals and review records there. [Installation and host setup](plugin-compatibility.md)
 
+## Run from an agent or script
+
+Use the same CLI for each book. For an existing project, pass its directory explicitly and add `--json` for compact results on stdout.
+
+```sh
+numera-comic-builder --project /absolute/path/to/book --json inspect
+numera-comic-builder --project /absolute/path/to/book --json jobs list
+```
+
+Check the exit status and read stderr separately. An invalid command line can write plain text to stderr and leave stdout empty. `build` and `resume` can return a JSON review result with exit status 4 when a current editorial approval is pending. Run `numera-comic-builder --help` for all commands or add `--help` to a command for its arguments.
+
+To connect an MCP client that uses the `mcpServers` format, save the following entry in its configuration. Replace both paths with the absolute paths on the machine that runs the client. On Windows, use the `.exe` and escape any backslashes in JSON.
+
+```json
+{
+  "mcpServers": {
+    "numera-comic-builder": {
+      "command": "/absolute/path/to/install/bin/numera-comic-builder",
+      "args": ["--project", "/absolute/path/to/book", "mcp", "serve"]
+    }
+  }
+}
+```
+
+The stdio connection offers four read-only tools by default. Use `doctor` for capabilities, `inspect` for project state, `verify` for the composed book and `prepare_export` to preview a filename, edition and quality. To enable `export`, append `"--export-root", "exports"` to `args` after creating that directory within the selected project. Use the CLI and the installed skills to import sources, edit the project, and manage image jobs. Ask the human to approve the current cast packet before starting story artwork. [Installed skills](../README.md#choose-an-agent-skill)
+
 ## Import and adapt
 
 ```sh

@@ -580,7 +580,7 @@ Expose `build`, `resume`, `inspect`, `review`, `repair`, `edit-text`, `export` a
 
 Register nested voice skills where required and support direct local-file reading. Prefer a configured authoritative existing user guide while recording its revision; pinned copies provide reproducible fallback. Avoid mandatory unrelated plugin installations.
 
-An optional Rust MCP server exposes the same operations, locks, validation and authorization boundaries. `mcp serve --transport stdio` writes protocol data to stdout and logs to stderr/files. It must not create a second divergent orchestration engine.
+The CLI runs the full authoring workflow. The optional project-bound MCP server starts with `numera-comic-builder --project BOOK mcp serve`. It uses stdin and stdout for MCP messages and stderr for startup diagnostics. It exposes `doctor`, `inspect`, `verify` and `prepare_export` by default. An explicit `--export-root` enables export within an existing directory under the selected project. Both interfaces use the same project files and verification routines. [MCP client setup](getting-started.md#run-from-an-agent-or-script)
 
 ### 16.3 Install and release
 

@@ -4,11 +4,13 @@ use std::path::PathBuf;
 #[command(
     name = "numera-comic-builder",
     version,
-    about = "Adapt a novel with a host agent, letter original art and export paired editions."
+    about = "Build a comic from a novel with a host agent, then letter and export paired editions."
 )]
 pub struct Cli {
+    /// Use this directory for the book project.
     #[arg(long, global = true, default_value = ".")]
     pub project: PathBuf,
+    /// Write compact JSON for commands that return a result.
     #[arg(long, global = true)]
     pub json: bool,
     #[command(subcommand)]
@@ -16,6 +18,7 @@ pub struct Cli {
 }
 #[derive(Subcommand)]
 pub enum Command {
+    /// Create a book project.
     Init {
         #[arg(long)]
         title: String,
@@ -24,6 +27,7 @@ pub enum Command {
         #[arg(long, default_value = "rtl")]
         direction: String,
     },
+    /// Index the selected pages of a source file.
     Import {
         #[arg(long)]
         input: PathBuf,
@@ -32,24 +36,31 @@ pub enum Command {
         #[arg(long)]
         last: Option<usize>,
     },
+    /// Apply a reviewed OCR receipt to the source index.
     Ocr {
         #[arg(long)]
         receipt: PathBuf,
     },
+    /// Read the current project, source and book state.
     Inspect,
+    /// Report runtime capabilities and host requirements.
     Doctor,
+    /// Serve project inspection and book verification over stdio.
     Mcp {
         #[command(subcommand)]
         action: McpAction,
     },
+    /// Plan reference coverage, register character sheets and record reviews.
     Cast {
         #[command(subcommand)]
         action: CastAction,
     },
+    /// Add or list original character reference images.
     Reference {
         #[command(subcommand)]
         action: RefAction,
     },
+    /// Prepare the adaptation or check its coverage and storyboard.
     Plan {
         #[arg(long, conflicts_with_all = ["storyboard", "beat_brief"])]
         manifest: Option<PathBuf>,
@@ -60,6 +71,7 @@ pub enum Command {
         #[arg(long)]
         beat_brief: Option<PathBuf>,
     },
+    /// Prepare and track image jobs, then assemble accepted page art.
     Jobs {
         #[command(subcommand)]
         action: Job,
@@ -71,28 +83,33 @@ pub enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Render and verify the clean and lettered editions.
     Compose {
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Compose and verify a book, then report its review status.
     Build {
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Continue a book build and check whether its review is current.
     Resume {
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Edit dialogue, captions and sound effects in a composition manifest.
     Text {
         #[command(subcommand)]
         action: TextAction,
     },
+    /// Read or record an editorial decision for the current book.
     Review {
         #[arg(long)]
         book: Option<PathBuf>,
@@ -103,6 +120,7 @@ pub enum Command {
         #[arg(long)]
         evidence: Option<PathBuf>,
     },
+    /// Record a repair assignment for an editorial finding.
     Repair {
         #[arg(long)]
         finding: String,
@@ -111,10 +129,12 @@ pub enum Command {
         #[arg(long)]
         book: Option<PathBuf>,
     },
+    /// Check page pairs, text masks and recorded file digests.
     Verify {
         #[arg(long)]
         book: Option<PathBuf>,
     },
+    /// Write an edition or a book bundle.
     Export {
         #[arg(long)]
         book: Option<PathBuf>,
@@ -127,6 +147,7 @@ pub enum Command {
         #[arg(long)]
         kind: Option<String>,
     },
+    /// Compare the clean and lettered pixels outside the text mask.
     DeviceCheck {
         #[arg(long)]
         clean: PathBuf,
@@ -137,10 +158,12 @@ pub enum Command {
         #[arg(long, default_value = "auto")]
         device: String,
     },
+    /// Validate the packaged manifests and skill files.
     VerifyPlugins {
         #[arg(long, default_value = ".")]
         source: PathBuf,
     },
+    /// Install the portable binary and skills.
     Install {
         #[arg(long)]
         source: PathBuf,
@@ -149,6 +172,7 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Update a managed installation.
     Update {
         #[arg(long)]
         source: PathBuf,
@@ -157,6 +181,7 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Remove the files owned by a managed installation.
     Uninstall {
         #[arg(long)]
         destination: PathBuf,
@@ -274,7 +299,9 @@ pub enum TextAction {
 
 #[derive(Subcommand)]
 pub enum McpAction {
+    /// Start MCP for the selected project with read-only tools by default.
     Serve {
+        /// Allow export under this existing directory inside the project.
         #[arg(long)]
         export_root: Option<PathBuf>,
     },

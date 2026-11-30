@@ -12,11 +12,11 @@ Start with a book directory, the source file, the selected physical pages or cha
 ```sh
 numera-comic-builder --project book init --title "The Water Clock" --style manga --direction rtl
 numera-comic-builder --project book import --input novel.pdf --first 1 --last 8
-numera-comic-builder --project book inspect
+numera-comic-builder --project book --json inspect
 numera-comic-builder --project book plan
 ```
 
-Use the actual requested range. Read the source worklist, check physical-page order against the original, and submit `ocr --receipt` for unresolved text, illustrations and reading order. Keep covers, illustrations and contents in their original positions. For an existing book, start with `inspect` and continue from the current evidence.
+Use the actual requested range. Read the source worklist, check physical-page order against the original, and submit `ocr --receipt` for unresolved text, illustrations and reading order. Keep covers, illustrations and contents in their original positions. For an existing book, start with `inspect` and continue from the current evidence. When invoking the CLI from an agent, pass the project directory explicitly, parse JSON on stdout and check the exit status before advancing.
 
 | Stage | Skill and handoff |
 | --- | --- |

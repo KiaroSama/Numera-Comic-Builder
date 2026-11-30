@@ -105,7 +105,7 @@ numera-comic-builder --project my-book plan
 | `export` | Write a PDF, PNG, CBZ, fixed-layout EPUB, sliced webtoon or editable ZIP. |
 | `mcp serve`, `verify-plugins`, `install/update/uninstall` | Run the stdio MCP service, validate package resources and manage the portable installation. |
 
-Slash-separated command names in the table show alternatives. For example, run `numera-comic-builder jobs accept --help` for the arguments to accept a returned image. Use the global `--json` flag for compact JSON output.
+Slash-separated command names in the table show alternatives. For example, run `numera-comic-builder jobs accept --help` for the arguments to accept a returned image. Scripts can pass `--project` to select a book and `--json` for compact output. MCP clients can connect to the same project over stdio. [Agent and script setup](docs/getting-started.md#run-from-an-agent-or-script)
 
 After composing, verifying and approving the book, choose an export. For a lossless PDF, compressed data retain the frozen page samples. MAX uses uncompressed page image streams and may need substantially more disk space. [Output details and file size](docs/performance.md)
 
