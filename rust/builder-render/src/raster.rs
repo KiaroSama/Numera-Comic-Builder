@@ -93,7 +93,13 @@ impl Raster {
         Ok(())
     }
     pub(crate) fn write_png(&self, output: impl Write) -> Result<()> {
-        let mut writer = png::Encoder::with_info(output, self.info.clone())?.write_header()?;
+        let mut info = self.info.clone();
+        if matches!(info.color_type, ColorType::Rgb | ColorType::Rgba) {
+            // png decodes actual chunks into different fields from those its encoder reads.
+            info.source_gamma = info.source_gamma.or(info.gama_chunk);
+            info.source_chromaticities = info.source_chromaticities.or(info.chrm_chunk);
+        }
+        let mut writer = png::Encoder::with_info(output, info)?.write_header()?;
         writer.write_image_data(&self.pixels)?;
         writer.finish()?;
         Ok(())

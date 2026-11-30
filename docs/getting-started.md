@@ -40,6 +40,8 @@ numera-comic-builder --project book plan
 
 The inclusive range counts physical PDF pages, including covers. Adjust the format, range, reading direction and eventual number of manga pages for the material at hand. The worklist in `book/planning/source-work.json` contains source page locators and span IDs. Use the host’s source-reading and language tools to resolve uncertain reading order or scans, then write the English beats, cast, scene changes, unresolved facts, panel actions and dialogue. To audit coverage, run `plan --manifest book/story-plan.json` with an ordered `pages` array. Each page has an `id`, its `source_pages` and the actual `source_span_ids` from intake. Review unmapped spans and compare the adaptation to the source. [Source and project formats](project-format.md)
 
+For a commercial manga, plan the color cover and one or two color introductions before the monochrome story. Set a chapter opening once, group panels by the beat and plan the ending around the last event in the chosen source. Credits and other extras follow the story. [Opening, layout and ending](../skills/numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
+
 ## Adapt with a planning template
 
 To prepare a source-grounded beat prompt, put the current source SHA-256 and selected span IDs in a JSON file. The CLI reads the actual span text from the immutable source index and returns the template and prompt digests. Give the resulting prompt to the host, then check proposed essential beats against the source. The project can also validate the storyboard’s beats, facts, character continuity and panel approvals.
@@ -164,6 +166,8 @@ numera-comic-builder --project book jobs list
 ```
 
 Preflight reports the selected mode, capacity, plan ID, parts and requests. Preparation persists the plan and jobs. The built-in host route has an observed five-reference ceiling; supply a lower cap if the active route supports fewer. Five is a limit on distinct images in a request, not on people in a book. A page whose combined references fit can render in one request. When the union exceeds capacity, the planner splits by panel while retaining the required images. A single panel whose own references exceed the cap blocks with its required count. Revise that panel’s staging or use a route with demonstrated capacity. The job budget must also cover the selected parts.
+
+Set `base.preserve_color: true` on the cover and other color pages. Write a color prompt for those jobs. The planner forwards the matching approved color references and native assembly retains RGB. For a standalone `layout` plan, set `preserve_color: true` on the corresponding page. Default pages use grayscale. Use the same color description for art combined into a color page. Native layout composites transparency onto the paper and archives the original files. For PDF delivery, use untagged RGB, sRGB or an RGB ICC profile. PNGs with only custom gamma or chromaticity tags need explicit color normalization before PDF export.
 
 ## Generate, reconcile and accept original images
 

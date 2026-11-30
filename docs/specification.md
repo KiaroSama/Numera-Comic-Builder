@@ -231,6 +231,8 @@ Provide `manga`, `western-comic`, `manhwa`, `manhua`, and `webtoon` presets plus
 
 Plan actual panel/balloon order, gutters, safe areas, borders, spreads, page-turn reveals and visual emphasis. Support variable panel counts, splash pages, insets, nonrectangular panels, quiet panels and controlled border breaks. Do not turn the entire book into one repetitive grid or require dialogue on every page.
 
+For the commercial manga route, plan a color cover and one or two color introductions before the monochrome story. Tie the ending to the selected source cutoff and place any credits or extras after it. Native `preserve_color` is per page. It selects reviewed color cast references and RGB assembly for the specified pages while retaining their original artwork, native scale and separate lettering. The default layout remains grayscale. [Volume planning and production](../skills/numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
+
 For webtoon, store a logical sequence with safe segmentation boundaries. Generate/compose bounded segments, not a novel-length in-memory bitmap. Export each segment as PNG with a reading manifest. Any PDF pagination records its policy and coordinate transforms.
 
 ### 7.2 Whole-page and panel generation

@@ -89,6 +89,8 @@ numera-comic-builder --project my-book plan
 3. After the human approves the current cast packet, preflight each page against the host's reference capacity. The built-in host accepts up to five distinct images per request. Builder can prepare individual panel jobs when the whole page would exceed that limit. Keep the returned original and its receipt.
 4. Assemble at native scale and place conversational English lettering. Use DejaVu Sans Regular, Bold, Oblique or Bold Oblique and adjust size to match delivery. Verify both editions and review the exact revision before exporting. [Follow the walkthrough](docs/getting-started.md)
 
+For a commercial manga, plan the color cover and introductions, the monochrome story, and the final story beat before any back matter. Set the palette per page, then letter the reviewed unlettered originals. [Opening, panel flow and ending](skills/numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
+
 | Command | Purpose |
 | --- | --- |
 | `init`, `doctor`, `inspect` | Create the project, inspect local capabilities, and read current source or book status. |

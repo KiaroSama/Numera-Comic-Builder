@@ -105,6 +105,8 @@ pub struct RenderJobRequest {
     pub cast_bindings: Vec<CastBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_color: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -21,6 +21,8 @@ pub(super) struct Plan {
 }
 #[derive(Deserialize)]
 pub(super) struct Page {
+    #[serde(default)]
+    pub(super) preserve_color: bool,
     pub(super) id: String,
     #[serde(default)]
     pub(super) title: String,

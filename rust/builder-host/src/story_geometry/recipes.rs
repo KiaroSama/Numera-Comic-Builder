@@ -88,7 +88,8 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
     let variants = view
         .variants
         .as_ref()
-        .context("Missing monochrome rendition")?;
+        .context("Missing reviewed cast renditions")?;
+    let (path, digest) = cast_gate::identity_asset(view, r.preserve_color)?;
     let [x, y, x1, y1] = corners(view.rect)?;
     let w = f64::from(variants.width);
     let h = f64::from(variants.height);
@@ -98,7 +99,15 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
         (x1 * w).round() as u32,
         (y1 * h).round() as u32,
     ];
-    Ok(json!({"cast_id":id,"path":view.path,"sha256":view.sha256,"crop_ltrb_px":crop}))
+    Ok(json!({"cast_id":id,"path":path,"sha256":digest,"crop_ltrb_px":crop}))
+}
+
+fn shot_prompt(shot: &Shot, r: &RenderJobRequest) -> String {
+    let mut prompt = shot.prompt.clone();
+    if r.preserve_color {
+        prompt.push_str(" Render in color.");
+    }
+    prompt
 }
 
 fn diffsensei(r: &RenderJobRequest, l: &Ledger, g: &StoryGeometry) -> Result<Value> {
@@ -137,7 +146,7 @@ fn diffsensei(r: &RenderJobRequest, l: &Ledger, g: &StoryGeometry) -> Result<Val
             .iter()
             .map(|rect| fit(*rect))
             .collect::<Result<_>>()?;
-        let mut prompt = s.prompt.clone();
+        let mut prompt = shot_prompt(s, r);
         for subject in &s.subjects {
             let b = r
                 .cast_bindings
@@ -209,14 +218,14 @@ fn story2board(
         "--subject".into(),
         model.identity.clone(),
         "--ref_panel_prompt".into(),
-        top.prompt.clone(),
+        shot_prompt(top, r),
         "--seed".into(),
         spec.seed.unwrap_or(42).to_string(),
         "--output_dir".into(),
         format!("outputs/{}", r.job_id),
         "--panel_prompts".into(),
     ];
-    args.extend(bottoms.iter().map(|s| s.prompt.clone()));
+    args.extend(bottoms.iter().map(|s| shot_prompt(s, r)));
     Ok(
         json!({"upstream":"DavidDinkevich/Story2Board","revision":STORY2BOARD,"subject_cast_id":subject,"reference_panel_id":top.id,"target_panel_ids":bottoms.iter().map(|s| &s.id).collect::<Vec<_>>(),"reference_condition":"text","argv":args}),
     )

@@ -15,7 +15,7 @@
         "authentication": "ON_USE"
       },
       "category": "Productivity",
-      "description": "Build English comics from novels with a CLI, source-backed character designs, reusable scene-specific references, human cast approval, source-linked storyboards and editable lettering.",
+      "description": "Build English comics from novels with a CLI, source-backed characters, scene-specific references, human cast approval, right-to-left storyboards, color openings and editable lettering.",
       "version": "0.1.0"
     }
   ]

@@ -57,4 +57,6 @@ pub(crate) struct Plan {
     pub mode: String,
     pub capacity: usize,
     pub parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_color: bool,
 }

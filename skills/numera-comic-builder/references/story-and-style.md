@@ -6,6 +6,16 @@ A character sheet records appearance, source illustration or supplied portrait, 
 
 For manga, establish panel order right to left and rows top to bottom. Set Western-comic reading order left to right. For manhwa, manhua or webtoon, let the book plan specify page or vertical-scroll format and gutters. Keep English text inside each balloon left to right. The unreadable part of an OCR passage remains open in the ledger until someone resolves it from the original.
 
+## Plan the opening, story and ending
+
+1. **Open in color.** For a commercial manga volume, plan a color cover and one or two color introduction pages before the monochrome story. Introduce the people through an action, setting or relationship supported by the source. Leave room for the cover title and brief credits. Set `base.preserve_color: true` on the color page jobs. The planner selects the reviewed color rendition for each bound character.
+2. **Choose the layout from the beat.** Give the page one main visual job. Establish a room before cutting to a speaker or a reaction. Use a dominant wide or tall panel to hold the eye, shorter panels for exchanges, and quiet space for pauses. Record the panel path and page turn explicitly. A tall right panel can precede a left-side stack. For a reveal, decide what the reader learns before the turn and what first appears after it.
+3. **Keep the gutters readable.** In a measured commercial volume, typical clear row gaps were about 1.3% of page height and column gaps about 0.9% of page width. Use them as starting points. Give an angled border, inset, bleed or open panel a reason in the scene. Use a whole-page original for art that crosses panel bounds. The native split-panel route places disjoint rectangles at their original pixel scale.
+4. **Generate the art, then letter it.** Put unobtrusive background where dialogue will go and request `base.geometry.art_only: true`. Review the returned art for intact faces, hands, scene clues and clear reserves. Compose balloon shells, captions, speech and effects after approval. Give silence its own panel when it carries an important reaction.
+5. **End at the source cutoff.** Choose the final action, reaction or unresolved question supported by the selected source. Give it space and let preceding panels set it up. Label a continuation if the story actually remains open. Put any credits, bonus material or back cover after the narrative ending. Use chapter headings at chapter openings and keep them off ordinary story pages.
+
+The study covered color opening material, monochrome story pages and separate back matter. Wide images were checked as spreads or wide artwork before drawing conclusions about the intended read or a physical turn. [Published manga volume](https://sevenseasentertainment.com/books/mushoku-tensei-jobless-reincarnation-manga-vol-23/)
+
 The six workflow stages have eight review roles: source analyst; continuity planner; language reviewer; art director; visual reviewer; repair worker; independent re-reviewer; final delivery reviewer. A host with one worker can record sequential checks. Independent approval of a repair requires another observer. Attach the reviewed revision and exact asset hash to each finding.
 
 ## Register and review the cast

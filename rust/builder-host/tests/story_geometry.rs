@@ -2,7 +2,8 @@
 mod human;
 use anyhow::Result;
 use builder_host::{
-    accept, cast_register, cast_review, geometry_recipe, page_preflight, prepare, provider_request,
+    accept, cast_register, cast_review, geometry_recipe, page_preflight, page_prepare, prepare,
+    provider_request,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -110,6 +111,67 @@ fn art_only_payload_reserves_continuous_art_and_keeps_legacy_request_identity() 
     assert!(prompt.contains("without speech or thought balloon outlines"));
     assert!(prompt.contains("Reserve [0.0, 0.0, 0.5, 0.25] for later lettering."));
     assert!(!prompt.contains("empty dialogue boxes"));
+    Ok(())
+}
+
+#[test]
+fn color_pages_keep_human_approval_and_select_the_current_color_cast_rendition() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut base = request(root)?;
+    let action = "Aria approaches the courtyard.";
+    base["prompt"] = json!("Aria enters a quiet courtyard in color.");
+    base["geometry"] = json!({"panels":[{"id":"wide","frame":[0,0,21,16],"prompt":action,"subjects":[{"cast_id":"aria","rect":[0.0,0.0,0.5,1.0]}]}]});
+    base["preserve_color"] = json!(true);
+    base["cast_ids"] = json!(["aria"]);
+    let (binding, monochrome) = cast(root, "aria", 21)?;
+    let mut spec = json!({"base":base,"panels":[{"id":"wide","rect":[0,0,21,16],"prompt":action,"cast_bindings":[binding]}]});
+    let file = put(root, "page.json", &spec)?;
+    assert!(page_preflight(root, &file).is_err());
+
+    let packet = human::confirm(root, &spec["base"])?;
+    let color = &packet["cast"][0]["views"][0]["variants"]["color"];
+    let page = page_prepare(root, &file)?;
+    assert_eq!(page["preserve_color"], true);
+    let references = page["jobs"][0]["references"].as_array().unwrap();
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0]["sha256"], color["sha256"]);
+    assert_eq!(references[0]["path"], color["path"]);
+    let job = page["jobs"][0]["job_id"].as_str().unwrap();
+    assert!(
+        provider_request(root, job)?["transport"]["arguments"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Render this artwork in color")
+    );
+    let exported = recipe(root, job, "diffsensei")?;
+    assert_eq!(
+        exported["calls"][0]["image_inputs"][0]["sha256"],
+        color["sha256"]
+    );
+    assert!(
+        exported["calls"][0]["kwargs"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Render in color.")
+    );
+    let mut wrong = page["jobs"][0].clone();
+    wrong["job_id"] = json!("wrong-rendition");
+    wrong["references"] = json!([monochrome.clone()]);
+    assert!(
+        prepare(root, &put(root, "wrong.json", &wrong)?)
+            .unwrap_err()
+            .to_string()
+            .contains("approved color cast rendition")
+    );
+
+    spec["base"]
+        .as_object_mut()
+        .unwrap()
+        .remove("preserve_color");
+    let legacy = page_preflight(root, &put(root, "legacy.json", &spec)?)?;
+    assert!(legacy.get("preserve_color").is_none());
+    assert_eq!(legacy["jobs"][0]["references"][0], monochrome);
     Ok(())
 }
 

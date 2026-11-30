@@ -5,7 +5,7 @@ description: Use when accepted comic or manga page art needs English dialogue, c
 
 # Numera Comic Lettering
 
-In a Codex plugin installation, select `numera-comic-builder:numera-comic-lettering` directly. Start with an accepted full-resolution grayscale PNG for each page, the English copy, its speaker and the reading direction. If words are already baked into the only master, obtain the accepted text-free art or a clean layered source. Keep each original file and its SHA-256. An existing editable Numera ZIP can supply the full composition and its local assets after extraction.
+In a Codex plugin installation, select `numera-comic-builder:numera-comic-lettering` directly. Start with accepted full-resolution page art, the English copy, its speakers and the reading direction. A manga can have RGB opening pages ahead of the grayscale story. For new artwork, start with the unlettered master and compose the shells and words as separate layers. An existing translation project can supply reusable empty shells from a clean layered source. Keep each original file and its SHA-256. An editable Numera ZIP can supply the composition and local assets after extraction.
 
 Use the installed `numera-comic-builder` executable, or its absolute path under `bin`. Run the commands from a private working directory. For a new job, initialize it with `numera-comic-builder init --title "Rain"`. An existing project can go straight to the lettering pass.
 
@@ -19,7 +19,7 @@ Choose the delivery before fitting the box. Start normal speech at `dejavu_sans_
 
 Put `composition.json` beside the page PNGs. Coordinates are native pixels from the top left. List pages and regions in reading order. Choose a box inside an existing empty balloon for `on_art_text`. Use `dialogue` with `tail_x` and `tail_y` when a new shell and tail are needed. Use `caption` for a caption box and `sfx` for lettering directly on art. Preserve existing page, panel, region, source-span and beat IDs.
 
-This example fits a 320 × 480 master with a blank balloon near its top and room beside the falling drop.
+This example fits a 320 × 480 unlettered master with room near the speaker and beside the falling drop.
 
 ```json
 {
@@ -28,14 +28,14 @@ This example fits a 320 × 480 master with a blank balloon near its top and room
   "pages": [{
     "id": "p1", "art": "rain.png",
     "regions": [
-      {"id":"voice","panel_id":"window","kind":"on_art_text","speaker":"May","text":"Hear that?","x":146,"y":44,"w":132,"h":46,"font_face":"dejavu_sans_oblique","font_size":22,"min_font_size":18},
+      {"id":"voice","panel_id":"window","kind":"dialogue","speaker":"May","text":"Hear that?","x":146,"y":44,"w":132,"h":64,"tail_x":180,"tail_y":135,"font_face":"dejavu_sans_oblique","font_size":22,"min_font_size":18},
       {"id":"drop","panel_id":"window","kind":"sfx","text":"PLIP","x":38,"y":300,"w":100,"h":48,"font_face":"dejavu_sans_bold_oblique","font_size":26,"effect":{"bend_px":3,"outline_px":1,"outline_ink":255}}
     ]
   }]
 }
 ```
 
-Fit the copy at reading size. Move the box or rewrap the line if it crosses a face, a panel edge or another balloon. Keep SFX by their source. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
+Fit the copy at reading size. Lead the eye from the first balloon on the right along the panel's reading path. Point each speech tail toward its visible speaker. Place balloons in quiet art and protect faces, hands and any object that carries the beat. Use stronger shapes and type for shouts and smaller type for quiet speech. Place sound effects near their source and leave planned silent panels clear. If a line crowds the box, rewrap it, move it or use an intended margin or caption band. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
 
 ## Verify and deliver
 
@@ -45,7 +45,7 @@ numera-comic-builder verify
 numera-comic-builder review
 ```
 
-Both editions share the art, crop, resolution and balloon shells. Verification reconstructs the union of glyph and effect masks and checks for zero pixel changes outside it. Inspect the clean and lettered pages together at reading size. Give the current `book_digest` and both editions to an independent reviewer. Their evidence JSON contains that digest, their `reviewer` ID and an `observations` array recording the panel, speaker, fit, SFX and clean art they examined.
+Both editions share each page's art, color mode, crop, resolution and balloon shells. The revision also retains `art.png` before the shells and glyphs were drawn. Verification reconstructs the union of glyph and effect masks and checks for zero pixel changes outside it. Inspect the clean and lettered pages together at reading size, including the transition out of the colored introduction and the last story beat before any extras. Give the current `book_digest` and both editions to an independent reviewer. Their evidence JSON contains that digest, their `reviewer` ID and an `observations` array recording the panel, speaker, fit, SFX and clean art they examined.
 
 ```sh
 numera-comic-builder review --reviewer reader --decision approved --evidence review.json

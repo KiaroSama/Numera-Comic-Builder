@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
 use builder_export::export;
-use builder_render::{Book, compose, raster::Raster};
+use builder_render::{
+    Book, compose, prepare_layout,
+    raster::{Raster, file_sha},
+};
 use serde_json::json;
 use std::{
     fs::{self, File},
@@ -139,6 +142,67 @@ fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<
         };
         z.by_name(name)?.read_to_end(&mut embedded)?;
         assert_eq!(embedded, fs::read(out.join(&book.pages[0].clean))?);
+    }
+    Ok(())
+}
+
+#[test]
+fn color_opening_and_monochrome_story_keep_their_samples_and_order_in_both_pdfs() -> Result<()> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    fixture(root)?;
+    let monochrome = root.join("story.png");
+    let mut strip = png::Encoder::new(File::create(&monochrome)?, 240, 144);
+    strip.set_color(png::ColorType::Grayscale);
+    let mut encoded = strip.write_header()?;
+    encoded.write_image_data(&vec![131; 240 * 144])?;
+    encoded.finish()?;
+
+    let caption = json!({"id":"line","kind":"caption","text":"Let's go.","space":"page","rect":[0.2,0.32,0.6,0.42],"font_size":18.0,"min_font_size":15.0});
+    let plan = json!({
+        "title":"Color opening",
+        "pages":[
+            {"id":"cover","preserve_color":true,"regions":[caption.clone()],
+             "rows":[{"panels":[{"id":"cover-art","art":"original.png","sha256":file_sha(&root.join("original.png"))?}]}]},
+            {"id":"story","regions":[caption],
+             "rows":[{"panels":[{"id":"story-art","art":"story.png","sha256":file_sha(&monochrome)?}]}]}
+        ]
+    });
+    let spec = root.join("mixed.json");
+    fs::write(&spec, serde_json::to_vec(&plan)?)?;
+    let native = prepare_layout(&spec, &root.join("layout"))?;
+    let manifest = native["composition"].as_str().context("composition")?;
+    let book_path = root.join("book");
+    compose(Path::new(manifest), &book_path)?;
+    let book: Book = serde_json::from_reader(File::open(book_path.join("book.json"))?)?;
+    assert_eq!(book.pages[0].id, "cover");
+    assert_eq!(book.pages[1].id, "story");
+    let cover = Raster::load(&book_path.join(&book.pages[0].clean))?;
+    let story = Raster::load(&book_path.join(&book.pages[1].clean))?;
+    assert_eq!(cover.info.color_type, png::ColorType::Rgb);
+    assert_eq!(cover.info.bit_depth, png::BitDepth::Sixteen);
+    assert_eq!(story.info.color_type, png::ColorType::Grayscale);
+    let original = Raster::load(&root.join("original.png"))?;
+    assert_eq!(&cover.pixels[6..12], &original.pixels[8..14]);
+    assert_eq!(&story.pixels[..3], &[131; 3]);
+    let verified = builder_delivery::verify(&book_path)?;
+    assert_eq!(verified["page_count"], 2);
+    assert!(
+        verified["pages"]
+            .as_array()
+            .context("verified pages")?
+            .iter()
+            .all(|page| page["unmasked_changed_pixels"] == 0)
+    );
+
+    for edition in ["clean", "lettered"] {
+        let path = root.join(format!("{edition}.pdf"));
+        export(&book_path, &path, edition, "max")?;
+        let pdf = fs::read(path)?;
+        let marker = |text: &[u8]| pdf.windows(text.len()).position(|w| w == text);
+        let rgb = marker(b"/ColorSpace /DeviceRGB /BitsPerComponent 16").context("RGB image")?;
+        let gray = marker(b"/ColorSpace /DeviceGray /BitsPerComponent 8").context("gray image")?;
+        assert!(rgb < gray);
     }
     Ok(())
 }

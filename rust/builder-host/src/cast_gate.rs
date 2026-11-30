@@ -1,11 +1,23 @@
 use crate::cast::sheet_hash;
-use crate::cast_types::{Decision, Intent};
+use crate::cast_types::{Decision, Intent, View};
 use crate::types::{Ledger, RenderJobRequest};
 use crate::valid_id;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
+
+pub(crate) fn identity_asset(view: &View, color: bool) -> Result<(&str, &str)> {
+    if !color {
+        return Ok((&view.path, &view.sha256));
+    }
+    let variant = &view
+        .variants
+        .as_ref()
+        .context("A color page needs a reviewed color rendition for every view")?
+        .color;
+    Ok((&variant.path, &variant.sha256))
+}
 
 pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
     let geometry_prompt = crate::story_geometry::instructions(r, l, root)?;
@@ -43,6 +55,11 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         "Every declared cast ID needs one reviewed appearance binding"
     );
     let mut prompt = String::new();
+    if r.preserve_color {
+        prompt.push_str(
+            "\nRender this artwork in color using the approved color character references.\n",
+        );
+    }
     let mut required = BTreeSet::new();
     for b in &r.cast_bindings {
         let v = l
@@ -77,11 +94,22 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
             .iter()
             .filter_map(|view| view.variants.as_ref())
         {
+            let (selected, other) = if r.preserve_color {
+                (&t.color, &t.monochrome)
+            } else {
+                (&t.monochrome, &t.color)
+            };
             ensure!(
-                !r.references
-                    .iter()
-                    .any(|rf| rf.sha256 == t.color.sha256 || rf.sha256 == t.sketch.sha256),
-                "Manga jobs must forward the approved monochrome cast rendition"
+                !r.references.iter().any(|rf| {
+                    rf.sha256 != selected.sha256
+                        && (rf.sha256 == other.sha256 || rf.sha256 == t.sketch.sha256)
+                }),
+                "Manga jobs must forward the approved {} cast rendition",
+                if r.preserve_color {
+                    "color"
+                } else {
+                    "monochrome"
+                }
             );
         }
         let state = v
@@ -101,16 +129,15 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
             state.continuity
         )?;
         for view in &v.sheet.views {
+            let (path, digest) = identity_asset(view, r.preserve_color)?;
             let idx = r
                 .references
                 .iter()
-                .position(|rf| {
-                    rf.role == "cast_identity" && rf.path == view.path && rf.sha256 == view.sha256
-                })
+                .position(|rf| rf.role == "cast_identity" && rf.path == path && rf.sha256 == digest)
                 .with_context(|| {
                     format!("Missing approved cast_identity image for {}", b.cast_id)
                 })?;
-            required.insert((view.path.as_str(), view.sha256.as_str()));
+            required.insert((path, digest));
             writeln!(
                 prompt,
                 "Reference {}: {} in normalized [x,y,width,height] {:?}.",

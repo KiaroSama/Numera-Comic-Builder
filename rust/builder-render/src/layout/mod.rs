@@ -165,11 +165,16 @@ fn render(
         .iter()
         .map(|p| places.place(p))
         .collect::<Result<_>>()?;
-    let depth = tiers
+    let sources = tiers
         .iter()
-        .flat_map(|t| &t.cells)
-        .any(|c| c.source.sixteen);
-    let mut canvas = plate::paper(w, h, depth, page.background.unwrap_or(plan.background))?;
+        .flat_map(|t| t.cells.iter().map(|cell| &cell.source));
+    let mut canvas = plate::paper(
+        w,
+        h,
+        page.background.unwrap_or(plan.background),
+        page.preserve_color,
+        sources,
+    )?;
     let top = plan.margin + page.header;
     let mut y = top + (h - plan.margin - page.footer - top - rows_height) / 2;
     let mut transforms = Vec::new();
@@ -232,7 +237,10 @@ fn render(
         );
     }
     let (art, digest) = plate::save(out, &canvas)?;
-    let receipt = json!({"page_id":page.id,"art":art,"sha256":digest,"width":w,"height":h,"bits_per_sample":canvas.info.bit_depth as u8,"panels":transforms});
+    let mut receipt = json!({"page_id":page.id,"art":art,"sha256":digest,"width":w,"height":h,"bits_per_sample":canvas.info.bit_depth as u8,"panels":transforms});
+    if page.preserve_color {
+        receipt["preserve_color"] = json!(true);
+    }
     Ok((
         PageInput {
             id: page.id.clone(),
@@ -295,13 +303,21 @@ pub fn prepare_layout(plan: &Path, destination: &Path) -> Result<Value> {
             .chain(p.regions.iter().flat_map(|r| &r.beat_ids))
             .collect();
         let mut entry = serde_json::to_value(&p)?;
+        if page.preserve_color {
+            entry["preserve_color"] = json!(true);
+        }
         entry["source_span_ids"] = json!(spans);
         entry["beat_ids"] = json!(beats);
         prepared.push(entry);
         records.push(r);
     }
     let plan_sha = crate::raster::sha(&bytes);
-    let receipt = json!({"schema_version":1,"source_plan_sha256":plan_sha,"monochrome":"native grayscale; BT.601 encoded RGB intensity; alpha flattened on white; highest source precision retained","pages":records});
+    let mut receipt = json!({"schema_version":1,"source_plan_sha256":plan_sha,"monochrome":"native grayscale; BT.601 encoded RGB intensity; alpha flattened on white; highest source precision retained","pages":records});
+    if plan.pages.iter().any(|p| p.preserve_color) {
+        receipt["preserve_color"] = json!(
+            "Marked pages retain native RGB samples, with neutral grayscale replicated and straight alpha composited onto paper at the highest source precision."
+        );
+    }
     let receipt_data = serde_json::to_vec_pretty(&receipt)?;
     let receipt_sha = crate::raster::sha(&receipt_data);
     let dir = plate::checked_dir(&out, "assets/layouts")?;

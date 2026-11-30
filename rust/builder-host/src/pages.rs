@@ -83,12 +83,13 @@ fn references(p: &Panel, base: &RenderJobRequest, l: &Ledger) -> Result<Vec<Refe
             })
             .with_context(|| format!("Panel {} needs a reviewed sheet for {}", p.id, b.cast_id))?;
         for v in &cast.sheet.views {
+            let (path, digest) = cast_gate::identity_asset(v, base.preserve_color)?;
             add_ref(
                 &mut refs,
                 &Reference {
                     role: "cast_identity".into(),
-                    path: v.path.clone(),
-                    sha256: v.sha256.clone(),
+                    path: path.to_owned(),
+                    sha256: digest.to_owned(),
                 },
             )?;
         }
@@ -275,6 +276,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
             mode: if full { "page" } else { "panels" }.into(),
             capacity,
             parts,
+            preserve_color: base.preserve_color,
         },
         jobs,
     ))
@@ -357,8 +359,10 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
             info["sha256"] = json!(hash);
             parts.push(info);
         }
-        Ok(
-            json!({"plan_id":plan.plan_id,"page_id":plan.page_id,"width":plan.width,"height":plan.height,"fit":plan.fit,"parts":parts}),
-        )
+        let mut result = json!({"plan_id":plan.plan_id,"page_id":plan.page_id,"width":plan.width,"height":plan.height,"fit":plan.fit,"parts":parts});
+        if plan.preserve_color {
+            result["preserve_color"] = json!(true);
+        }
+        Ok(result)
     })
 }

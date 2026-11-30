@@ -40,7 +40,8 @@ fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_
 -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();
-    let spec = plan(root)?;
+    let mut spec = plan(root)?;
+    spec["base"]["preserve_color"] = json!(true);
     let file = write(root, "layout.json", &spec)?;
     let preview = page_preflight(root, &file)?;
     assert_eq!(preview["capacity"], 5);
@@ -71,6 +72,7 @@ fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_
         )?;
     }
     let assets = page_assets(root, id)?;
+    assert_eq!(assets["preserve_color"], true);
     assert_eq!(assets["parts"][0]["rect"], spec["panels"][0]["rect"]);
     let first = assets["parts"][0]["path"].as_str().unwrap();
     assert_eq!(

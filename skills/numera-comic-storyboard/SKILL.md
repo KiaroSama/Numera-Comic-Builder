@@ -46,7 +46,9 @@ Set all four `flow` strings. `reader_enters_with` records what the reader knows 
 
 Map each panel to the cast appearance for its event, including scenes shown out of chronological order. Use the stable story identity to track continuity and the approved appearance ID for the panel's visible design. If the appearance is still in question, follow the Cast skill's clarification step before preparing the affected artwork. [Scene appearance selection](../numera-comic-cast/SKILL.md#choose-an-appearance-for-each-scene)
 
-Choose the page break after writing the beats. For a four-panel right-to-left candidate, inspect the actual slot coordinates with the following command. Keep the board's panels in reading order. Use another layout or add a page when a beat needs more space.
+Choose the page break after writing the beats. For a commercial manga, lay out the color cover and one or two color introductions first. Mark the start of the monochrome story and the final source-supported beat. Keep the story ending ahead of credits or extras. For each narrative page, record its dominant panel, the exact path through the frames and the reader's next question. Use a scene change, a reaction or a reveal to choose the number and size of frames. Leave an unlettered pause when the art carries the beat. [Opening, story and ending](../numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
+
+For a four-panel right-to-left candidate, inspect the actual slot coordinates with the following command. Keep the board's panels in reading order. Use custom rectangles, another layout or an extra page when a beat needs more space.
 
 ```sh
 ncb jobs layout-template --template hero-br-4 --width 1024 --height 1536 \

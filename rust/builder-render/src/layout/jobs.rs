@@ -8,6 +8,8 @@ use std::path::Path;
 
 #[derive(Deserialize)]
 struct JobAssets {
+    #[serde(default)]
+    preserve_color: bool,
     plan_id: String,
     page_id: String,
     width: u32,
@@ -78,8 +80,13 @@ pub fn assemble_page_assets(project: &Path, assets: &Value) -> Result<Value> {
         let y = frame.y + (frame.h - crop.h) / 2;
         placements.push((source, crop, x, y));
     }
-    let sixteen = placements.iter().any(|(source, ..)| source.sixteen);
-    let mut output = plate::paper(data.width, data.height, sixteen, 255)?;
+    let mut output = plate::paper(
+        data.width,
+        data.height,
+        255,
+        data.preserve_color,
+        placements.iter().map(|(source, ..)| source),
+    )?;
     let mut traces = Vec::new();
     for (p, (source, crop, x, y)) in data.parts.iter().zip(placements) {
         assets
@@ -88,7 +95,9 @@ pub fn assemble_page_assets(project: &Path, assets: &Value) -> Result<Value> {
         traces.push(json!({"job_id":p.job_id,"request_sha256":p.request_sha256,"panel_ids":p.panel_ids,"art":source.reference,"source_sha256":p.sha256,"original_encoding":source.encoding,"icc_policy":source.icc_policy,"working_png":source.working,"working_sha256":source.working_sha,"crop":crop.array(),"destination":[x,y,crop.w,crop.h]}));
     }
     let (art, sha256) = plate::save(&root, &output)?;
-    Ok(
-        json!({"plan_id":data.plan_id,"page_id":data.page_id,"art":art,"sha256":sha256,"width":data.width,"height":data.height,"parts":traces}),
-    )
+    let mut receipt = json!({"plan_id":data.plan_id,"page_id":data.page_id,"art":art,"sha256":sha256,"width":data.width,"height":data.height,"parts":traces});
+    if data.preserve_color {
+        receipt["preserve_color"] = json!(true);
+    }
+    Ok(receipt)
 }
