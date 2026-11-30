@@ -205,6 +205,8 @@ Accept user images mapped explicitly to character IDs, with multiple views, expr
 
 Reference sheets should preserve identity, hair, proportions, distinguishing marks, clothes and important props. Colored references can guide identity while publication stays monochrome. Retain color metadata for later user-requested colorization rather than destroying the reference colors.
 
+When usable visual evidence is missing, record the source-based character brief before the first image request. Cite the character's occupation or rank, duties, behavior and physical description where the text establishes them. Use the job, setting and scene to guide clothing, equipment, posture and expression. Record unknowns and design choices separately. Independent review compares the brief and sheet against the cited passages.
+
 ### 6.2 Stable identity and scene state
 
 Maintain character, location, prop and style bibles. Separate identity from outfit, injury, age, wetness, carried objects, lighting, hairstyle and expression at a particular story time. References from after a transformation must not leak into earlier chapters.

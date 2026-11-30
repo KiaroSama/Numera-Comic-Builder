@@ -19,9 +19,20 @@ Inspect labeled illustrations in the supplied edition. Search the native-script 
 | --- | --- |
 | Verified color art of this appearance | Use it to establish color and visible traits. |
 | Same-period monochrome portrait and a younger official color promo | Preserve the portrait as primary evidence. Record which features the promo can corroborate. Treat unseen hues and clothing as interpretations. |
-| Prose alone | Cite the physical page and lines or span IDs. Separate explicit traits from choices made for the adaptation. |
+| Prose alone | Write the source-based character brief below before preparing an image job. |
 
 For each source record its locator, edition and physical page or canonical URL, retrieval date, original project-relative file, SHA-256 of those bytes, rights basis and rights statement. Record any crop rectangle against the original. Keep separate notes on observed and inferred details. When identities remain ambiguous, look for a labeled view or use the prose-only branch for the uncertain features.
+
+## Design from prose when visual evidence is missing
+
+Read the selected scene and the relevant nearby passages. Before preparing a character image job, record a private brief for the character and scene. Cite physical pages, lines or indexed span IDs for these details:
+
+- **Occupation and rank.** Identify the character's trade, office or social position at this point in the story. Check who holds the title, what authority it carries, and how the speaker knows the person. Resolve conflicting titles using the text.
+- **Duties and actions.** Record what the character does, handles or oversees and what they are doing in this scene.
+- **Personality and appearance.** Record explicit physical traits and what speech, reactions and behavior show. Distinguish a mood in this scene from a recurring trait.
+- **Drawing choices.** Link the relevant clues to the clothing, work equipment, posture and expression in the prompt. Follow the setting and period. Mark unknown facts as unknown and label added details as adaptation choices.
+
+For an elder who receives petitions at a town church and calmly consults a register, the office can inform the clerical clothing, the register belongs to the petition scene, and the calm response can guide the expression. Use the rank the text supports. A reliable picture still governs the details it establishes when prose fills other gaps.
 
 ## Obtain the physical sheet
 
@@ -51,7 +62,8 @@ Pass the physical base PNG and the following private ledger to the sibling skill
 
 - Project ID, cast ID, revision, artist, identity, source records and the reason for color or monochrome authority.
 - Appearance `state_id`, costume, lighting, continuity and unresolved details.
+- The source-based brief and its cited design choices when prose informed the sheet.
 - Native width and height, original path and file digest, plus the job ID and request digest for a generated base.
 - Use the six native names `face_front`, `face_three_quarter`, `face_profile`, `body_front`, `body_side`, `body_back`. For each, record its file/hash and measured top-left `[x/W, y/H, width/W, height/H]`. Preserve the same map for the companion renditions.
 
-First, have a separate viewer confirm the base sheet against the original evidence. Check the same anatomical side across views, especially the rear hair fastening, asymmetric items and clothing construction. Record the base digest, views, evidence and decision. A wrong or unsupported identity needs a corrected base or an explicit design decision before you commission color or sketch companions. After the rendition skill registers and checks all three physical sheets, show the selected packet to the human for explicit approval before preparing story artwork.
+First, have a separate viewer confirm the base sheet against the original evidence. For a prose-based design, compare the brief and the visible choices with the cited passages. Check the same anatomical side across views, especially the rear hair fastening, asymmetric items and clothing construction. Record the base digest, views, evidence and decision. A wrong or unsupported identity needs a corrected base or an explicit design decision before you commission color or sketch companions. After the rendition skill registers and checks all three physical sheets, show the selected packet to the human for explicit approval before preparing story artwork.

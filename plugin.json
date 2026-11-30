@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "0.1.0",
-  "description": "Adapt novels into English comics with reusable character references, human cast approval, source-linked storyboards and editable lettering.",
+  "description": "Adapt novels into English comics with source-backed character designs, reusable references, human cast approval, source-linked storyboards and editable lettering.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"
@@ -24,7 +24,7 @@
       "interface": {
         "displayName": "Numera Comic Builder",
         "shortDescription": "Build comics with five authoring skills.",
-        "longDescription": "Adapt novels into English comics with reusable character references, human cast approval, source-linked storyboards and editable lettering.",
+        "longDescription": "Adapt novels into English comics with source-backed character designs, reusable references, human cast approval, source-linked storyboards and editable lettering.",
         "developerName": "KiaroSama",
         "category": "Productivity",
         "capabilities": [
