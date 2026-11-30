@@ -1,0 +1,23 @@
+name: Semgrep CE
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    name: Semgrep SAST (Rust & Workflows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan Rust and workflow files
+        run: |
+          semgrep scan --config p/rust --config p/github-actions \
+            --strict --error --metrics=off --disable-version-check rust .github/workflows

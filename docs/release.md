@@ -30,7 +30,7 @@ After unpacking, use the same detached-signature command on `bin/numera-comic-bu
 
 ## Build and publication evidence
 
-The release workflow accepts a dispatch on an existing tag. Its input is the successful CI run ID for a push to the default branch at the tag's commit. It also requires a green Gitleaks push job at that commit. It checks each downloaded artifact's digest and the architecture stored in the executable header, then copies the files listed in `install/skill-files.txt`. GitHub Actions runs the Rust packaging commands. PDFs, caches, workspace secrets and unrelated files have no route into the release allowlist.
+The release workflow accepts a dispatch on an existing tag. Supply the successful CI run ID for the exact commit on the default branch. CI runs on dispatch and the release workflow also accepts older push runs for the same commit. Gitleaks must have passed on the push to that commit. The release workflow checks each downloaded artifact's digest and executable architecture, then stages the files in `install/skill-files.txt`. GitHub Actions runs the Rust packaging commands.
 
 Dispatch after CI has uploaded all four `binary-<target>` artifacts. Each contains the single executable at its root. Use the real run ID returned by GitHub.
 

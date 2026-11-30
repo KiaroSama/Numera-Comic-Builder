@@ -15,6 +15,8 @@ Apply the bundled Humanizer guide to the English draft. Read each line aloud in 
 
 Choose the delivery before fitting the box. Start normal speech at `dejavu_sans_regular`. Use `dejavu_sans_oblique` for a thought, quiet aside or gentle stress. Use `dejavu_sans_bold` for a call or sharp command and `dejavu_sans_bold_oblique` for a strong emotional push or moving sound effect. Use `font_size` and `min_font_size` to keep that difference visible without making quiet words hard to read.
 
+Set short explanations with the speaker's usual lettering when that person says the line. Put narrator context in `caption` regions and keep a consistent look for remote speech. A supplemental reading note has its own page and heading after the story. Preserve its source spans and check that the reader learns the needed facts before the panels that rely on them.
+
 ## Place the words
 
 Put `composition.json` beside the page PNGs. Coordinates are native pixels from the top left. List pages and regions in reading order. Choose a box inside an existing empty balloon for `on_art_text`. Use `dialogue` with `tail_x` and `tail_y` when a new shell and tail are needed. Use `caption` for a caption box and `sfx` for lettering directly on art. Preserve existing page, panel, region, source-span and beat IDs.

@@ -1,6 +1,17 @@
 # Verification
 
-The CI workflow defines formatting, Clippy, native tests, package checks and four release builds. Linux and Windows builds run on x64 and arm64 runners. Tests cover input extraction, source revision integrity, image-job recovery, editable lettering and file exports. See the GitHub Actions run for the exact revision.
+Dispatch CI after pushing to `main`. The four workspace jobs run the same locked tests on native Linux and Windows x64 and arm64, then stage and smoke-test each portable executable. Separate jobs check repository hygiene, formatting, Clippy, Rustdoc and the package manifest. The offline acceptance job downloads the actual Linux x64 artifact and checks CLI initialization, source selection and planning. GitHub shows these results on the commit the workflow checked.
+
+```sh
+gh workflow run ci.yml --ref main
+sha=$(git rev-parse HEAD)
+gh run list --commit "$sha" --workflow ci.yml --event workflow_dispatch \
+  --json databaseId,headSha,status,conclusion
+gh api "repos/KiaroSama/Numera-Comic-Builder/commits/$sha/check-runs" \
+  --paginate --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'
+```
+
+Compare the returned SHA with the pushed commit. Follow the check links until each job finishes. Push workflows scan Git history with Gitleaks, Rust and workflows with CodeQL, and the Cargo lockfile with RustSec. Dependency review inspects pull requests. [CI](../.github/workflows/ci.yml) · [Gitleaks](../.github/workflows/gitleaks.yml) · [CodeQL](../.github/workflows/codeql.yml)
 
 For an end-to-end acceptance run, record the exact commit and successful CI run, then run the native CLI on a real source range. Keep the actual source, generated art and detailed private review outside the public repository. Bind the retained evidence to the native plan IDs, accepted original digests, assembled pages, paired editions and exported files. Record the physical pages covered, unresolved items and actual readback results. Each hardware, service or editorial claim needs an identifiable observation. [Build and verify a book](getting-started.md)
 
@@ -12,7 +23,7 @@ For an end-to-end acceptance run, record the exact commit and successful CI run,
 | Cast and reference capacity | Six-view review, three matching image renditions, stale reference revisions, five distinct references fitting, and a six-reference page split without dropped inputs. [Cast tests](../rust/builder-host/tests/cast.rs) · [Page capacity tests](../rust/builder-host/tests/page_capacity.rs) |
 | Book workflow | A CLI fixture records input spans, prepares image jobs, accepts supplied originals, assembles native pages, writes paired editions, checks review state and exports PDFs. Its generated test material is a fixture. [CLI integration](../rust/numera-comic-builder-cli/tests/workflow.rs) |
 | Text and exports | Reconstruction of both editions from actual layers, rejection of a forged mask, 16-bit RGB/alpha and PDF cross-reference readback, and preservation of editable inputs. [Publishing tests](../rust/builder-export/tests/publishing.rs) · [Snapshot and bundle tests](../rust/builder-delivery/tests/roundtrip.rs) |
-| Installer and release | The Rust quality job validates the package contract. Each target job checks the staged executable and plugins. Archive signing and release attestations belong to the separate publication workflow. [CI](../.github/workflows/ci.yml) · [Releases](release.md) |
+| Installer and release | Package and manifest integrity checks the portable contract. Each target job checks the staged executable and plugins. Archive signing and release attestations run in the release workflow. [CI](../.github/workflows/ci.yml) · [Releases](release.md) |
 
 ## Review a real book
 

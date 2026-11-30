@@ -48,6 +48,8 @@ Map each panel to the cast appearance for its event, including scenes shown out 
 
 Choose the page break after writing the beats. For a commercial manga, lay out the color cover and one or two color introductions first. Mark the start of the monochrome story and the final source-supported beat. Keep the story ending ahead of credits or extras. For each narrative page, record its dominant panel, the exact path through the frames and the reader's next question. Use a scene change, a reaction or a reveal to choose the number and size of frames. Leave an unlettered pause when the art carries the beat. [Opening, story and ending](../numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
 
+Map explanations to the panel where the reader first needs them. Record the speaker or narrator, the supporting span and whether it describes a witnessed event, a report or a guess. Use a separate reading note after the last story page for longer source-supported background. [Context and supplemental pages](../numera-comic-builder/references/story-and-style.md#give-the-reader-context)
+
 For a four-panel right-to-left candidate, inspect the actual slot coordinates with the following command. Keep the board's panels in reading order. Use custom rectangles, another layout or an extra page when a beat needs more space.
 
 ```sh

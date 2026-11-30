@@ -16,6 +16,12 @@ For manga, establish panel order right to left and rows top to bottom. Set Weste
 
 The study covered color opening material, monochrome story pages and separate back matter. Wide images were checked as spreads or wide artwork before drawing conclusions about the intended read or a physical turn. [Published manga volume](https://sevenseasentertainment.com/books/mushoku-tensei-jobless-reincarnation-manga-vol-23/)
 
+### Give the reader context
+
+Look for how the reference handles explanations, including a caption over a flashback, a character explaining a rule, and supplemental pages after the story. In the adaptation, put a necessary fact beside the first panel that depends on it. Keep source dialogue with its speaker. Use a short caption for a time jump, a place or a piece of background that the art cannot establish on its own. Keep the speaker or narrator and source span with each line. Show accounts of the past, speculation and facts observed in the present with distinct staging.
+
+If a longer explanation would interrupt an exchange, add a short, visibly titled reading note after the final story beat. Use only facts supported by the selected source. Give an authorized appendix or author contribution its own heading and attribution. Keep private source material and notes in the book workspace.
+
 The six workflow stages have eight review roles: source analyst; continuity planner; language reviewer; art director; visual reviewer; repair worker; independent re-reviewer; final delivery reviewer. A host with one worker can record sequential checks. Independent approval of a repair requires another observer. Attach the reviewed revision and exact asset hash to each finding.
 
 ## Register and review the cast

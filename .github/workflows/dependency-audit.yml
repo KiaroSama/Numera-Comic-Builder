@@ -1,0 +1,55 @@
+name: Dependency Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  cargo_audit:
+    name: RustSec vulnerability audit (cargo-audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Audit the committed Cargo.lock against live RustSec advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          lockfile="$GITHUB_WORKSPACE/Cargo.lock"
+          if [[ ! -f "$lockfile" || -L "$lockfile" ]]; then
+            echo "::error::Expected a regular committed Cargo.lock."
+            exit 1
+          fi
+
+          cargo --version
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          archive=cargo-audit-x86_64-unknown-linux-musl-v0.23.0
+          cd "$work"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --max-time 120 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/$archive.tgz" \
+            --output "$archive.tgz"
+          printf '%s  %s\n' 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811 "$archive.tgz" | sha256sum --check
+          tar -xzf "$archive.tgz" "$archive/cargo-audit"
+          test -x "$archive/cargo-audit"
+
+          export CARGO_HOME="$work/cargo-home"
+          mkdir -p "$CARGO_HOME/registry/index"
+          "./$archive/cargo-audit" audit --file "$lockfile" --db "$work/advisory-db" \
+            --url https://github.com/RustSec/advisory-db.git --deny unsound --deny yanked \
+            2>&1 | tee "$work/audit.log"
+          if grep -Eq "couldn't (update|open) crates.io index|couldn't check if the package is yanked" "$work/audit.log"; then
+            echo "::error::cargo-audit could not check for yanked dependencies."
+            exit 1
+          fi

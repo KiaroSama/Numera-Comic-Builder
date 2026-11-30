@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       ci_run_id:
-        description: Successful CI push run on the default branch at this tag's commit
+        description: Successful CI run on the default branch at this tag's commit
         required: true
         type: string
 permissions: {}
@@ -45,7 +45,7 @@ jobs:
           test "$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p;}' Cargo.toml)" = "$version"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" | jq -e \
             --arg sha "$GITHUB_SHA" --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" \
-            '.head_sha==$sha and .head_branch==$branch and .head_repository.full_name==$repo and .path==".github/workflows/ci.yml" and .event=="push" and .status=="completed" and .conclusion=="success"'
+            '.head_sha==$sha and .head_branch==$branch and .head_repository.full_name==$repo and .path==".github/workflows/ci.yml" and (.event=="workflow_dispatch" or .event=="push") and .status=="completed" and .conclusion=="success"'
           jobs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs?per_page=100")"
           jq -e '[.[].jobs[]] | length>0 and all(.conclusion=="success")' <<< "$jobs"
           scans="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/gitleaks.yml/runs" -f event=push -f head_sha="$GITHUB_SHA")"
