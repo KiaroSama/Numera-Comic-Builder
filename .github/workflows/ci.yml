@@ -21,8 +21,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - if: success() || failure()
-        run: cargo test --workspace --all-targets --all-features --locked
-      - run: cargo run --locked --package xtask -- verify-release
+        run: cargo test --workspace --all-targets --all-features --locked --no-fail-fast
+      - if: success() || failure()
+        run: cargo run --locked --package xtask -- verify-release
       - name: Confirm private paths are ignored
         run: |
           git check-ignore --quiet .ai/memory.md

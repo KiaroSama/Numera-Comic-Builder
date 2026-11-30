@@ -114,7 +114,12 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
     s["revision"] = json!(2);
     s["states"][0]["costume"] = json!("Raincoat");
     let next = cast_register(root, &put(root, "sheet2.json", &s)?)?;
-    assert!(provider_request(root, "courtyard-001").is_ok());
+    let superseded = provider_request(root, "courtyard-001").unwrap_err();
+    assert!(
+        superseded
+            .to_string()
+            .contains("Human cast approval is pending")
+    );
     cast_review(
         root,
         &put(root, "review2.json", &decision(&next, "visual-reviewer"))?,
