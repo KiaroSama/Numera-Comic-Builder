@@ -16,7 +16,16 @@ struct Metadata {
     license: String,
     keywords: Vec<String>,
     prompts: Vec<String>,
+    skills: Vec<String>,
 }
+
+pub(crate) const SKILLS: [&str; 5] = [
+    "numera-comic-builder",
+    "numera-comic-storyboard",
+    "numera-comic-cast",
+    "numera-comic-cast-renditions",
+    "numera-comic-lettering",
+];
 
 pub(crate) const COMMANDS: [&str; 8] = [
     "build",
@@ -34,18 +43,25 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
         meta.name == "numera-comic-builder" && meta.version == env!("CARGO_PKG_VERSION"),
         "Package identity differs from compiled metadata"
     );
+    ensure!(
+        meta.skills.iter().map(String::as_str).eq(SKILLS),
+        "Package skill list differs from the native registry"
+    );
     let base = json!({"name":meta.name,"version":meta.version,"description":meta.description,"author":{"name":meta.author,"url":format!("https://github.com/{}",meta.author)},"homepage":meta.repository,"repository":meta.repository,"license":meta.license,"keywords":meta.keywords});
-    let interface = json!({"displayName":meta.title,"shortDescription":"Adapt novels into editable English comics.","longDescription":meta.description,"developerName":meta.author,"category":"Productivity","capabilities":["Read","Write","Bash"],"websiteURL":meta.repository,"defaultPrompt":meta.prompts,"brandColor":"#34302B"});
+    let interface = json!({"displayName":meta.title,"shortDescription":"Build comics with five authoring skills.","longDescription":meta.description,"developerName":meta.author,"category":"Productivity","capabilities":["Read","Write","Bash"],"websiteURL":meta.repository,"defaultPrompt":meta.prompts,"brandColor":"#34302B"});
     let mut agent = base.clone();
     agent["$schema"] = json!("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
     agent["extensions"] = json!({"com.openai":{"skills":"./skills/","interface":interface}});
     let market_name = format!("{}-tools", meta.name);
-    let market = json!({"name":market_name,"interface":{"displayName":meta.title},"plugins":[{"name":meta.name,"source":{"source":"local","path":"./"},"policy":{"installation":"AVAILABLE","authentication":"ON_USE"},"category":"Productivity"}]});
+    let market = json!({"name":market_name,"interface":{"displayName":meta.title},"plugins":[{"name":meta.name,"version":meta.version,"description":meta.description,"source":{"source":"local","path":"./"},"policy":{"installation":"AVAILABLE","authentication":"ON_USE"},"category":"Productivity"}]});
     let mut claude = base.clone();
-    claude["skills"] = json!([
-        "./skills/numera-comic-builder/",
-        "./skills/numera-comic-builder/references/voice/humanizer/"
-    ]);
+    let mut claude_skills: Vec<_> = meta
+        .skills
+        .iter()
+        .map(|name| format!("./skills/{name}/"))
+        .collect();
+    claude_skills.push("./skills/numera-comic-builder/references/voice/humanizer/".into());
+    claude["skills"] = json!(claude_skills);
     claude["commands"] = json!("./commands/");
     let mut entry = base.clone();
     entry["source"] = json!("./");
@@ -71,6 +87,38 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
     ]))
 }
 
+fn verify_skill(root: &Path, path: &str, expected_name: &str) -> Result<()> {
+    let text = fs::read_to_string(crate::contained_file(root, path)?)?;
+    let mut lines = text.lines();
+    ensure!(
+        lines.next() == Some("---"),
+        "Missing skill frontmatter: {path}"
+    );
+    let headers: Vec<_> = lines.by_ref().take_while(|line| *line != "---").collect();
+    let names = headers
+        .iter()
+        .filter_map(|line| line.strip_prefix("name: "));
+    let mut descriptions = headers
+        .iter()
+        .filter_map(|line| line.strip_prefix("description: "));
+    ensure!(
+        names.eq([expected_name]),
+        "Skill name differs from its path: {path}"
+    );
+    ensure!(
+        descriptions.next().is_some_and(|value| {
+            let description = value.trim_matches(['\'', '"']).trim();
+            !description.is_empty() && description.chars().count() <= 1024
+        }) && descriptions.next().is_none(),
+        "Expected a single skill description: {path}"
+    );
+    ensure!(
+        lines.any(|line| !line.trim().is_empty()),
+        "Empty skill body: {path}"
+    );
+    Ok(())
+}
+
 pub fn verify_plugins(root: &Path) -> Result<Value> {
     let manifests = expected(root)?;
     let files = crate::file_list(root)?;
@@ -90,8 +138,12 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
             "Missing command {command}"
         );
     }
+    for skill in SKILLS {
+        let path = format!("skills/{skill}/SKILL.md");
+        ensure!(files.contains(&path), "Missing skill resource {path}");
+        verify_skill(root, &path, skill)?;
+    }
     for n in [
-        "skills/numera-comic-builder/SKILL.md",
         "skills/numera-comic-builder/references/voice/humanizer/SKILL.md",
         "skills/numera-comic-builder/references/voice/humanizer/LICENSE",
     ] {
@@ -101,6 +153,6 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
         crate::contained_file(root, filename)?;
     }
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"families":5,"manifests":manifests.len(),"listed_files":files.len(),"evidence":"static_manifest_verification"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"families":5,"manifests":manifests.len(),"skills":SKILLS,"listed_files":files.len(),"evidence":"static_manifest_verification"}),
     )
 }

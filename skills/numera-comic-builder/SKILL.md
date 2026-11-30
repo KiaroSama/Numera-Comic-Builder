@@ -1,17 +1,30 @@
 ---
 name: numera-comic-builder
-description: Adapt novels and illustrated prose into English manga, comics, manhwa, manhua or webtoons using source-linked page plans, a host image tool, editable lettering and paired exports.
+description: Use when a novel, illustrated PDF or other source needs to become a complete English manga, comic, manhwa, manhua or webtoon, or when a book build needs to resume from existing production artifacts.
 ---
 
 # Numera Comic Builder
 
-Use the portable `bin/numera-comic-builder` executable (`.exe` on Windows). Run `--help` on it and the requested subcommand to see the installed version's flags. Work in a private book directory. Ask the user before sharing source text or character references with an additional service.
+Start with a book directory, the source file, the selected physical pages or chapters, and the requested style. Use the portable `bin/numera-comic-builder` executable (`.exe` on Windows). Keep originals, briefs and reviews together in the private directory. Confirm that the active host can generate original images with references.
 
-1. **Read the selected source.** Record the physical pages or chapter range. Capture covers, contents and illustrations separately. Check extraction against the page, especially Persian direction, Japanese vertical runs, speaker changes, negatives and unresolved text. Preserve original assets and source locators.
-2. **Plan every scene.** Track character aliases, viewpoint, time, clothing, props and what each person actually knows. Connect each selected span to an ordered beat. Preserve thoughts, uncertainty and narrative causes. Add a page when the scene needs room. See [story and style](references/story-and-style.md).
-3. **Prepare imagery and English copy.** Before rendering any story page, prepare matching color, monochrome and sketch six-view turnarounds for every visible character. Use confirmed source designs and authorized references. Have a different reviewer compare the six views, record the decision, and pin each approved sheet and appearance state in the render request. See [cast registration and review](references/story-and-style.md#register-and-review-the-cast). Bind each image request to the page revision and the actual reference hashes. Keep dialogue, sound effects and captions as editable English strings. Apply the [English voice guide](references/voice/humanizer/SKILL.md) to prose while preserving names, facts, register and region IDs.
-4. **Generate original artwork.** Use the authenticated host image tool selected by the user. Request the planned monochrome art and keep letters out of the generated pixels. Save the returned original, record its real dimensions and route, and pass the receipt to the CLI. See [image jobs](references/image-jobs.md).
-5. **Compose, review and repair.** Place balloons in reading order. Check faces, hands, identity, actions and temporal state against the story. Have another reader inspect the repaired artwork before marking it final. Re-lettering operates on the original master. See [review and exports](references/review-and-exports.md).
-6. **Deliver both editions.** Export the lettered and empty-balloon pages from the same master. Include their page maps. Inspect the final pages at reading size. Give the user the files and state which capabilities were tested.
+## Start or resume a book
 
-The default is monochrome manga with English lettering. Define layout and reading order for each book. Discover the actual tool and model before claiming that image generation, editing, OCR or a GPU is available.
+```sh
+numera-comic-builder --project book init --title "The Water Clock" --style manga --direction rtl
+numera-comic-builder --project book import --input novel.pdf --first 1 --last 8
+numera-comic-builder --project book inspect
+numera-comic-builder --project book plan
+```
+
+Use the actual requested range. Read the source worklist, check physical-page order against the original, and submit `ocr --receipt` for unresolved text, illustrations and reading order. Keep covers, illustrations and contents in their original positions. For an existing book, start with `inspect` and continue from the current evidence.
+
+| Stage | Skill and handoff |
+| --- | --- |
+| Plot and panels | Use `numera-comic-storyboard` to produce ordered, source-linked panels and English lines. Verify that essential beats have a home. |
+| Visible cast | Use `numera-comic-cast` for researched six-view character bases and story appearance states. Use `numera-comic-cast-renditions` to register and review the matched color, monochrome and sketch. Attach each depicted character's approved revision. |
+| Page artwork | Use `jobs preflight-page`, then `jobs prepare-page` with the same page spec. Run the prepared `jobs payload` on the selected host after recording its submission intent. Accept the actual originals and use `jobs assemble-page` to obtain the art path, digest and placement trace. [Image jobs](references/image-jobs.md) |
+| Publication | Use `numera-comic-lettering` on the assembled originals for editable English dialogue, sound effects, captions, paired pages and PDF or editable export. Apply the [English voice guide](references/voice/humanizer/SKILL.md) to the script. |
+
+Five distinct references fit the built-in host route. If the native preflight splits a page, submit the returned parts and their own references. Inspect accepted art for the specified identity, scene action and reading order. Let the actual request and result receipts determine what can be reused. [Story and style](references/story-and-style.md)
+
+Use `plan --manifest` to audit the adaptation. Use `build --manifest` when the reviewed composition manifest is ready. Check `resume`, the paired page proof and current editorial approval before export. Tell the reader which range was covered and which files were delivered. [Review and exports](references/review-and-exports.md)

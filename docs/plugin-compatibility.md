@@ -1,18 +1,39 @@
 # Plugin compatibility
 
-Version 0.1.0 ships one skill and seven manifest documents covering five package formats. The CLI verifies the manifests against `config/plugin.json` and checks every entry in `install/skill-files.txt`. Native loaders can impose additional constraints.
+The Numera Comic Builder package exposes five comic skills through five manifest formats. Select a skill by name after installing the package. With a local checkout or extracted release, open the corresponding `SKILL.md` directly.
 
-| Family | Package | Observation on 2026-11-30, Linux x86_64 |
+| Callable skill | Starting material | Physical or native result |
 | --- | --- | --- |
-| Agent Plugins | `plugin.json` and `.agents/plugins/marketplace.json` | Root manifest passed the published 1.0.0 schema. Codex accepted the local marketplace entry. |
-| Claude Code | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code 2.1.332 validated the package, discovering the Builder and Humanizer skills and all eight commands. It suggested a directory listing icon. |
-| Codex | `.codex-plugin/plugin.json` plus the root manifest extension | Codex CLI 0.172.0-alpha.2 added the local marketplace and installed Builder 0.1.0. Its loader accepts `ON_USE` as the authentication policy. |
-| Cursor | `.cursor-plugin/plugin.json` | Manifest has the template’s directory-valued skills and commands. A native Cursor installation test is still open. |
-| Antigravity | `.antigravity-plugin/plugin.json` | Manifest passed the published v1 JSON schema. A native host installation test is still open. |
+| [numera-comic-builder](../skills/numera-comic-builder/SKILL.md) | Book, source range and requested editions | Private project, accepted art and review records, exported reader or translation edition. |
+| [numera-comic-storyboard](../skills/numera-comic-storyboard/SKILL.md) | Source spans, scene facts and reading order | Storyboard and native validation report with panel IDs, source coverage and approval status. |
+| [numera-comic-cast](../skills/numera-comic-cast/SKILL.md) | Visible character, source period and costume | Six-view base PNG with source records, original digest, appearance state and measured pose rectangles. |
+| [numera-comic-cast-renditions](../skills/numera-comic-cast-renditions/SKILL.md) | Physical base sheet and its provenance | Color, monochrome and sketch PNGs in `assets/cast/`, registered sheet revision and independent review decision. |
+| [numera-comic-lettering](../skills/numera-comic-lettering/SKILL.md) | Accepted art, reading order and editable copy | Page text maps, `layers/text-mask.png`, `lettered.png` and `clean.png`. |
 
-[Agent Plugins schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) · [Antigravity schema](https://antigravity.google/schemas/v1/plugin.json)
+The package includes the English Humanizer voice guide and eight command shortcuts. Claude Code and the Codex compatibility manifest also expose Humanizer directly. The Agent Plugins root manifest exposes the five comic skills in Codex. They can read the bundled voice guide during their workflows.
 
-In Claude Code, add the marketplace with `claude plugin marketplace add KiaroSama/Numera-Comic-Builder`, then run `claude plugin install numera-comic-builder@numera-comic-builder-tools`. For a local checkout, Codex accepts `codex plugin marketplace add /absolute/path/to/Numera-Comic-Builder` followed by `codex plugin add numera-comic-builder@numera-comic-builder-tools`. The installed skill uses whichever image tool the host actually supplies. Tool visibility, model access and live generation need separate evidence.
+## Host discovery
+
+The CLI checks `config/plugin.json`, the family manifests and the paths in `install/skill-files.txt`. Host evidence below describes observations on Linux x86_64 on November 30, 2026.
+
+| Family | Manifest or marketplace | Verification scope |
+| --- | --- | --- |
+| Agent Plugins | `plugin.json`, `.agents/plugins/marketplace.json` | The five-skill package manifest passed the published 1.0.0 JSON Schema. The Codex row covers the marketplace test. |
+| Claude Code | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code 2.1.332 passed `claude plugin validate .` and enumerated all five names above, Humanizer, eight commands and the native binary. It suggested adding a directory listing icon. |
+| Codex | `.codex-plugin/plugin.json` and the root manifest extension | Codex CLI 0.172.0-alpha.2 installed the allowlisted package in a fresh profile. `skills/list` returned all five names. A separate compatibility-manifest-only load also exposed Humanizer and the eight command proxies. |
+| Cursor | `.cursor-plugin/plugin.json` | The manifest points to the skill and command directories. Native installation and discovery remain unverified. |
+| Antigravity | `.antigravity-plugin/plugin.json` | The five-skill manifest passed the published v1 JSON Schema. Native installation and discovery remain unverified. |
+
+These fresh inventories supersede the earlier single-comic-skill inventory. Separate native fixtures exercised the standalone storyboard and lettering procedures. Image tool visibility, model access and actual generation require their own observations. [Agent Plugins schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) · [Antigravity schema](https://antigravity.google/schemas/v1/plugin.json)
+
+For a local Codex test, use the checkout of the revision you want to inspect. For Claude Code, install the corresponding version from its marketplace and reload the session.
+
+```sh
+claude plugin marketplace add KiaroSama/Numera-Comic-Builder
+claude plugin install numera-comic-builder@numera-comic-builder-tools
+codex plugin marketplace add /absolute/path/to/Numera-Comic-Builder
+codex plugin add numera-comic-builder@numera-comic-builder-tools
+```
 
 ## Portable installation
 

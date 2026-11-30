@@ -29,7 +29,7 @@ For traceability, the SHA-256 of the original UTF-8 design document is `326a5cc4
 - Preserve original input/provider bytes and native-resolution lossless PNG masters. Export presets never overwrite masters.
 - Commit the **lettered PNG**, the **same page with empty balloons and no lettering/SFX text**, and its **page-specific text map** together.
 - Distinguish canonical model IDs from routing aliases. Support **`gemini-3.1-flash-image`**, **`gpt-image-2.6-sunburst`**, and optional local backends through verified capabilities.
-- Provide the same **five plugin packaging families** used by Revayat Comic and Numera Comic Colorizer, sharing one skill/runtime.
+- Provide the same **five plugin packaging families** used by Revayat Comic and Numera Comic Colorizer. Each carries the five first-party authoring skills and the shared Rust runtime.
 - Every executable component and authored script logs timestamped **INFO**, **WARNING**, **ERROR**, and **DEBUG** events. Never log credentials or signed access URLs. All code comments are English; publication and machine-readable numbers use ASCII digits.
 - Prefer suitable hardware GPU execution. Explicit GPU requests must not silently become CPU execution. Distinguish local GPU computation from remote model inference.
 - Use **GPL-3.0-or-later** for first-party code; preserve third-party notices and verify code, model, font, and sample licenses separately.
@@ -72,7 +72,7 @@ The software can prove file, coordinate, revision, and pixel invariants. Literar
 | ID | Required behavior | Owning tasks |
 | --- | --- | --- |
 | R01 | Pure Rust, portable CLI, Windows-first experience and logging | 1, 2, 13, 16 |
-| R02 | Five plugin formats and one canonical skill/runtime | 13, 16 |
+| R02 | Five plugin formats, five independently discoverable authoring skills, and one Rust runtime | 13, 16 |
 | R03 | PDF/scans/images/EPUB and common document inputs | 3, 4 |
 | R04 | Language-independent intake, tested FA/EN/JA, English publication text | 4, 5, 9 |
 | R05 | Full adaptation, source coverage, variable page count | 5, 6, 15 |

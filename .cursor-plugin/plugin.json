@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "0.1.0",
-  "description": "Adapt a novel into illustrated English pages with editable lettering, source references and paired editions.",
+  "description": "Adapt novels into English comics with focused skills for storyboards, cast turnarounds, character renditions and editable lettering.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"

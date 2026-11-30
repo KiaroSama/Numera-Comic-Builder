@@ -1,0 +1,53 @@
+---
+name: numera-comic-cast
+description: Use when a comic needs character reference research, an era-specific model sheet or a six-view turnaround, especially when a cover, anime design or earlier image job gives conflicting evidence about the character's appearance.
+---
+
+# Source a character and draw the turnaround
+
+Record the selected physical pages or spans, cast ID and scene state. Identify who appears on screen. Note the age, event, costume and marks that date the design.
+
+## Find the right appearance
+
+Inspect labeled illustrations in the supplied edition. Search the native-script name and aliases with the volume, arc or episode. Open the publisher's book page, illustrator's release or official adaptation character page. Inspect the original image. In a group portrait, match the name, hairline, costume and asymmetric marks. Trace reposts to their source.
+
+| Available evidence | Choice |
+| --- | --- |
+| Verified color art of this appearance | Use it to establish color and visible traits. |
+| Same-period monochrome portrait and a younger official color promo | Preserve the portrait as primary evidence. Record which features the promo can corroborate. Treat unseen hues and clothing as interpretations. |
+| Prose alone | Cite the physical page and lines or span IDs. Separate explicit traits from choices made for the adaptation. |
+
+For each source record its locator, edition and physical page or canonical URL, retrieval date, original project-relative file, SHA-256 of those bytes, rights basis and rights statement. Record any crop rectangle against the original. Keep separate notes on observed and inferred details. When identities remain ambiguous, look for a labeled view or use the prose-only branch for the uncertain features.
+
+## Obtain the physical sheet
+
+A permitted, complete six-view PNG can serve as the base after inspection. Otherwise keep the source portraits as inputs and request a new turnaround. Adapt the native request example to the book's evidence, budget and actual host. Set `intent` to `character_sheet`, `cast_ids` to one ID and `cast_bindings` to an empty array. Supply ordered source files with their roles and hashes. A previous job ID alone supplies no pixels. [Native request example](https://github.com/KiaroSama/Numera-Comic-Builder/blob/f91a89e55c42684bb7aeef498987ff5257d59cc2/config/adapters/request.example.json)
+
+Ask the artist for one character, one costume state and a plain background. The upper row shows face front, three-quarter and true profile. The lower row shows the entire body front, side and back, including the feet. Keep the wearer's left and right consistent. Choose color or monochrome from the evidence above.
+
+Set `NCB` to the native executable, `BOOK` to the private project, and `JOB` to the request's job ID.
+
+```sh
+"$NCB" --project "$BOOK" jobs prepare --request "$BOOK/turnaround-request.json"
+"$NCB" --project "$BOOK" jobs payload --job "$JOB"
+"$NCB" --project "$BOOK" jobs reconcile --job "$JOB" --observation "$BOOK/submission-intent.json"
+```
+
+Use the returned request SHA-256 and `state: submission_intent` in the observation. Invoke the host image tool with its returned arguments. Keep the genuine original PNG and record the observed attempt, route, ordered reference hashes, dimensions and file digest in the result receipt. Reconcile an uncertain attempt before submitting another.
+
+```sh
+"$NCB" --project "$BOOK" jobs accept --job "$JOB" --receipt "$BOOK/result.json" --original "$RETURNED_PNG"
+```
+
+## Measure and hand off
+
+Open the accepted or supplied PNG at native size. Inspect each view. Different crop coordinates can still show the same angle. If the three-quarter view repeats the profile, the back shows a second front, or a foot was cut off, record the failed take and request a corrected base. The native test exercises repeated regions, missing views and altered files. [Cast registration cases](https://github.com/KiaroSama/Numera-Comic-Builder/blob/f91a89e55c42684bb7aeef498987ff5257d59cc2/rust/builder-host/tests/cast.rs)
+
+Pass the physical base PNG and the following private ledger to the sibling skill. [numera-comic-cast-renditions](../numera-comic-cast-renditions/SKILL.md)
+
+- Project ID, cast ID, revision, artist, identity, source records and the reason for color or monochrome authority.
+- Appearance `state_id`, costume, lighting, continuity and unresolved details.
+- Native width and height, original path and file digest, plus the job ID and request digest for a generated base.
+- Use the six native names `face_front`, `face_three_quarter`, `face_profile`, `body_front`, `body_side`, `body_back`. For each, record its file/hash and measured top-left `[x/W, y/H, width/W, height/H]`. Preserve the same map for the companion renditions.
+
+The rendition skill registers all three physical renditions and obtains independent review before a story job binds the cast revision.

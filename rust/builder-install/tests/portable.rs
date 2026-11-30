@@ -1,5 +1,6 @@
 use anyhow::Result;
 use builder_install::{install, uninstall, update, verify_plugins};
+use serde_json::json;
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
@@ -7,7 +8,17 @@ use tempfile::tempdir;
 #[test]
 fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    verify_plugins(&repo)?;
+    let listed = verify_plugins(&repo)?["skills"].clone();
+    assert_eq!(
+        listed,
+        json!([
+            "numera-comic-builder",
+            "numera-comic-storyboard",
+            "numera-comic-cast",
+            "numera-comic-cast-renditions",
+            "numera-comic-lettering"
+        ])
+    );
     let d = tempdir()?;
     let src = d.path().join("release");
     let dst = d.path().join("کتاب های من").join("Comic Builder");
@@ -34,6 +45,10 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     install(&src, &dst, true)?;
     assert!(!dst.exists());
     install(&src, &dst, false)?;
+    for name in listed.as_array().unwrap() {
+        let path = format!("skills/{}/SKILL.md", name.as_str().unwrap());
+        assert_eq!(fs::read(dst.join(&path))?, fs::read(src.join(&path))?);
+    }
     fs::write(dst.join("private-notes.txt"), b"Keep this")?;
     fs::write(src.join(p), b"test payload revision 2")?;
     update(&src, &dst, false)?;

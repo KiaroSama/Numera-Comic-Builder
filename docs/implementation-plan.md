@@ -175,7 +175,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 **Files:** `skills/numera-comic-builder/`, `commands/`, `plugin.json`, `.agents/plugins/marketplace.json`, `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.antigravity-plugin/`, `install/skill-files.txt`, `xtask/src/plugins.rs`.
 
-**Consumes:** Working CLI contracts and references. **Produces:** Five validated packaging families, one canonical skill, command wrappers, and optional shared Rust MCP surface.
+**Consumes:** Working CLI contracts and references. **Produces:** Five packaging families, standalone authoring skills for building, storyboarding, cast research, cast renditions and lettering, command wrappers, and the shared Rust MCP surface.
 
 - [ ] Implement one package metadata source and per-host manifest generation/validation, checking current schema differences. The five package families must not become five divergent copies of workflow logic.
 - [ ] Write the six-stage/eight-role workflow, honest capability discovery, direct-file guide fallback, review, recovery, and export instructions.
@@ -228,7 +228,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 - [ ] The repository builds from a clean checkout with the pinned Rust toolchain and documented platform prerequisites.
 - [ ] First-party product logic and installation tooling are Rust; no required hidden Python/Node/image-engine runtime exists.
-- [ ] All five plugin formats are packaged against their real schemas and share the canonical skill/runtime.
+- [ ] All five plugin formats use their supported manifest fields and include the same five authoring skills and Rust runtime. A host loader exposes the five skill IDs as independent choices.
 - [ ] Mandatory source formats preserve originals, order, language evidence, and illustration references.
 - [ ] Full adaptation retains the source coverage ledger; no fixed page cap or budget path silently abridges.
 - [ ] English-only text includes balloons, captions, signs, and on-art SFX; Humanizer preserves source meaning and locked terms.

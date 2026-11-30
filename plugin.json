@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "0.1.0",
-  "description": "Adapt a novel into illustrated English pages with editable lettering, source references and paired editions.",
+  "description": "Adapt novels into English comics with focused skills for storyboards, cast turnarounds, character renditions and editable lettering.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"
@@ -23,8 +23,8 @@
       "skills": "./skills/",
       "interface": {
         "displayName": "Numera Comic Builder",
-        "shortDescription": "Adapt novels into editable English comics.",
-        "longDescription": "Adapt a novel into illustrated English pages with editable lettering, source references and paired editions.",
+        "shortDescription": "Build comics with five authoring skills.",
+        "longDescription": "Adapt novels into English comics with focused skills for storyboards, cast turnarounds, character renditions and editable lettering.",
         "developerName": "KiaroSama",
         "category": "Productivity",
         "capabilities": [
@@ -34,9 +34,9 @@
         ],
         "websiteURL": "https://github.com/KiaroSama/Numera-Comic-Builder",
         "defaultPrompt": [
-          "Adapt my source into an English manga.",
-          "Re-letter a page using its text map.",
-          "Export the finished and translation editions."
+          "Adapt this novel into an English manga.",
+          "Find reference art and build a six-view character sheet.",
+          "Create color, monochrome and sketch versions of this sheet."
         ],
         "brandColor": "#34302B"
       }

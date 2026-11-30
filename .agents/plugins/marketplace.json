@@ -14,7 +14,9 @@
         "installation": "AVAILABLE",
         "authentication": "ON_USE"
       },
-      "category": "Productivity"
+      "category": "Productivity",
+      "description": "Adapt novels into English comics with focused skills for storyboards, cast turnarounds, character renditions and editable lettering.",
+      "version": "0.1.0"
     }
   ]
 }

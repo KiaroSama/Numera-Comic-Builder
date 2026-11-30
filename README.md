@@ -30,7 +30,7 @@ A reader edition and a translation edition come from the same artwork. The trans
 
 ## Install
 
-Look for the archive for your processor and operating system on the [Releases page](https://github.com/KiaroSama/Numera-Comic-Builder/releases). The trial and stable channels have different verification procedures. During development, a successful main-branch CI run offers time-limited, single-executable test artifacts. Use a checkout of that exact commit alongside a test executable for the skill and its package resources. [Verify a release](docs/release.md) · [Browse native CI artifacts](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+Look for the archive for your processor and operating system on the [Releases page](https://github.com/KiaroSama/Numera-Comic-Builder/releases). The trial and stable channels have different verification procedures. During development, a successful main-branch CI run offers time-limited, single-executable test artifacts. Use a checkout of that exact commit alongside a test executable for the skills and their package resources. [Verify a release](docs/release.md) · [Browse native CI artifacts](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 
 | Platform | Release archive suffix | Executable after extraction |
 | --- | --- | --- |
@@ -49,17 +49,19 @@ A portable archive needs no Rust toolchain. Run these from its extracted directo
 
 To copy the portable package to another directory, inspect the changes with `install --source . --destination DEST --dry-run`. Remove `--dry-run` when the destination is correct. Use `update --source . --destination DEST` for an existing installation and `uninstall --destination DEST` to remove files owned by Builder. Update and uninstall also accept `--dry-run`. Keep each book's work directory separate from the installation. [Installer ownership and recovery](docs/plugin-compatibility.md#portable-installation)
 
-### Use the skill in an agent host
+### Choose an agent skill
 
-| Host format | Entry point | Evidence |
+Install the **Numera Comic Builder** package once, then select the skill for the work at hand. Each name below opens its own instructions. The links also work when your host lets you read local files directly.
+
+| Skill | When to call it | What you get |
 | --- | --- | --- |
-| Agent Plugins | [Package](plugin.json) · [Marketplace](.agents/plugins/marketplace.json) | Public package schema validated. |
-| Claude Code | [Plugin](.claude-plugin/plugin.json) · [Marketplace](.claude-plugin/marketplace.json) | Native package validation found the skills and commands. |
-| Codex | [Plugin](.codex-plugin/plugin.json) | Local marketplace addition and installation tested. |
-| Cursor | [Plugin](.cursor-plugin/plugin.json) | Packaged manifest. Native installation needs a host test. |
-| Antigravity | [Plugin](.antigravity-plugin/plugin.json) | Public schema validated. Native installation needs a host test. |
+| [numera-comic-builder](skills/numera-comic-builder/SKILL.md) | Run a book from source selection through delivery. | A private project and, after composition, review and export, the requested book files. |
+| [numera-comic-storyboard](skills/numera-comic-storyboard/SKILL.md) | Turn selected passages into scenes and panels. | A storyboard with source span IDs, ordered beats and drawing prompts. Native validation reports unresolved facts and panel approvals. |
+| [numera-comic-cast](skills/numera-comic-cast/SKILL.md) | Find a character’s appearance for a particular arc or costume and make a turnaround. | A physical six-view PNG, its original sources and digest, measured view rectangles and appearance state. |
+| [numera-comic-cast-renditions](skills/numera-comic-cast-renditions/SKILL.md) | Produce and review the color, monochrome and sketch versions of that turnaround. | Three PNGs, their file digests and a separately hashed cast revision that an independent reviewer can approve for story jobs. |
+| [numera-comic-lettering](skills/numera-comic-lettering/SKILL.md) | Place or revise English dialogue, captions and sound effects on accepted art. | Editable text maps, a text mask and matching lettered and empty-balloon pages. |
 
-Use the following commands with the corresponding host installed. The binary and the host skill have separate entry points. For an agent without a package loader, open the [canonical skill](skills/numera-comic-builder/SKILL.md) from the checkout.
+For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same package has manifests for Agent Plugins, Claude Code, Codex, Cursor and Antigravity. Claude Code and Codex each discovered all five comic skills. The package also includes the English Humanizer guide. [Compatibility and loader tests](docs/plugin-compatibility.md)
 
 ```sh
 claude plugin marketplace add KiaroSama/Numera-Comic-Builder
@@ -122,7 +124,7 @@ The host handles language, OCR when needed, image generation and visual decision
 | --- | --- |
 | [rust/](rust/) | CLI and libraries for intake, storage, host jobs, layout, rendering, verification, delivery, installation and MCP. |
 | [xtask/](xtask/) | Release layout, dependency inventory and package checks. |
-| [skills/](skills/) and [commands/](commands/) | Canonical Builder skill, editorial and image-exchange references, voice guide and host commands. |
+| [skills/](skills/) and [commands/](commands/) | Five callable comic skills, shared references, the English voice guide and host commands. |
 | [config/](config/) and [install/](install/) | Plugin metadata, adapter examples and portable package allowlist. |
 | [docs/](docs/) | [Specification](docs/specification.md), [implementation plan](docs/implementation-plan.md), [acceptance register](docs/requirements.md) and [provenance](docs/upstream-provenance.md). |
 

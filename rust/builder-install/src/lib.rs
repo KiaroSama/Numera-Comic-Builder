@@ -73,6 +73,9 @@ fn allowed(s: &str) -> bool {
         ]
         .iter()
         .any(|prefix| s.starts_with(prefix))
+            || s.strip_prefix("skills/")
+                .and_then(|p| p.strip_suffix("/SKILL.md"))
+                .is_some_and(|skill| manifests::SKILLS.contains(&skill))
             || matches!(
                 s,
                 "docs/plugin-compatibility.md" | "docs/upstream-provenance.md"
