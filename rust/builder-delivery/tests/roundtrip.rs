@@ -22,7 +22,7 @@ fn fixture(root: &Path) -> Result<std::path::PathBuf> {
     let occlusion = root.join("foreground.png");
     let mut cover = Raster::load(&art)?;
     cover.pixels.fill(0);
-    for row in cover.pixels.chunks_exact_mut(200) {
+    for row in cover.pixels.as_chunks_mut::<200>().0 {
         row[95..105].fill(255);
     }
     cover.save(&occlusion)?;

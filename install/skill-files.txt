@@ -20,9 +20,16 @@ config/adapters/gemini.json
 config/adapters/request.example.json
 config/adapters/sunburst.json
 config/plugin.json
+docs/architecture.md
+docs/getting-started.md
+docs/known-limitations.md
 docs/plugin-compatibility.md
+docs/project-format.md
+docs/recovery.md
 docs/release.md
+docs/requirements.md
 docs/upstream-provenance.md
+docs/verification.md
 install/skill-files.txt
 plugin.json
 rust/builder-export/assets/NOTICE.txt
