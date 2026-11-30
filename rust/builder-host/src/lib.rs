@@ -100,6 +100,12 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
         req.budget.max_attempts > 0 && req.budget.max_attempts <= 10,
         "Choose one to ten bounded attempts"
     );
+    ensure!(
+        req.budget
+            .max_parallel_images
+            .is_none_or(|limit| (1..=16).contains(&limit)),
+        "Choose one to sixteen concurrent images"
+    );
     for cap in [req.budget.max_cost_usd, req.budget.max_image_cost_usd]
         .into_iter()
         .flatten()
@@ -133,6 +139,17 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn same_scope(r: &RenderJobRequest, q: &RenderJobRequest) -> bool {
+    let character_sheet = Some(types::Intent::CharacterSheet);
+    q.project_id == r.project_id
+        && q.chapter == r.chapter
+        && q.scene == r.scene
+        && q.page == r.page
+        && (q.intent == character_sheet) == (r.intent == character_sheet)
+        && (r.intent != character_sheet || q.cast_ids == r.cast_ids)
+        && (q.panel == r.panel || q.panel.is_none() || r.panel.is_none())
+}
+
 pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
     let j = l
         .jobs
@@ -141,15 +158,7 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
     let r = &j.request;
     let stale = l.jobs.values().any(|other| {
         let q = &other.request;
-        q.project_id == r.project_id
-            && q.chapter == r.chapter
-            && q.scene == r.scene
-            && q.page == r.page
-            && (q.intent == Some(types::Intent::CharacterSheet))
-                == (r.intent == Some(types::Intent::CharacterSheet))
-            && (r.intent != Some(types::Intent::CharacterSheet) || q.cast_ids == r.cast_ids)
-            && (q.panel == r.panel || q.panel.is_none() || r.panel.is_none())
-            && q.revision > r.revision
+        q.revision > r.revision && same_scope(r, q)
     });
     let planned_stale = r.intent != Some(types::Intent::CharacterSheet)
         && l.page_plans.values().any(|p| {
@@ -221,6 +230,8 @@ pub(crate) fn reserve(l: &Ledger, j: &Job) -> Result<()> {
     let mut total_cost = 0.0f64;
     let mut cost_cap = budget.max_cost_usd;
     let mut unknown_spend = false;
+    let mut active_count = 0u32;
+    let mut parallel_limit = budget.max_parallel_images.unwrap_or(1);
     for other in l
         .jobs
         .values()
@@ -257,19 +268,25 @@ pub(crate) fn reserve(l: &Ledger, j: &Job) -> Result<()> {
             chapter_limit = chapter_limit.min(b.chapter_images);
             chapter_count += u64::from(other.attempt);
         }
-        ensure!(
-            other.request.job_id == j.request.job_id
-                || !matches!(
-                    other.state,
-                    State::SubmissionIntent
-                        | State::Submitted
-                        | State::Running
-                        | State::UnknownOutcome
-                        | State::CancelRequested
-                ),
-            "Another image submission is unresolved"
-        );
+        match other.state {
+            State::UnknownOutcome | State::CancelRequested => {
+                bail!("Another image submission is unresolved");
+            }
+            State::SubmissionIntent | State::Submitted | State::Running => {
+                ensure!(
+                    !same_scope(&j.request, &other.request),
+                    "Another image submission for the same scope is unresolved"
+                );
+                active_count += 1;
+                parallel_limit = parallel_limit.min(b.max_parallel_images.unwrap_or(1));
+            }
+            _ => {}
+        }
     }
+    ensure!(
+        active_count < parallel_limit,
+        "Another image submission is unresolved and the concurrent image limit is reached"
+    );
     ensure!(
         book_count < u64::from(book_limit) && chapter_count < u64::from(chapter_limit),
         "Book or chapter image-count budget exhausted"

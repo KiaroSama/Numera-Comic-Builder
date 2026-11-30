@@ -21,6 +21,14 @@ bin/numera-comic-builder --project BOOK jobs accept --job courtyard-001 --receip
 
 An intent document contains the exact `request_sha256` and `state=submission_intent`. Use `attempt=1` for the first reserved attempt. A manual import directly from a prepared job uses attempt zero. Count limits apply to provider submissions; manual imports do not consume an image call. A result includes `provider_id`, `route_model_id`, optional `canonical_model_id`, `evidence`, `original`, `file_sha256`, `width`, `height`, and ordered `reference_sha256`. Copy the receipt's returned original path into the page manifest when the visual review is complete.
 
+## Concurrent image jobs
+
+A request's optional `budget.max_parallel_images` is a whole number from 1 through 16. Omitting it reserves one active image job per book. For example, `"budget": {"book_images": 24, "chapter_images": 8, "max_parallel_images": 3}` allows up to three distinct image jobs to be in flight together when the other active requests allow three. Use the same limit on related requests when they should share that capacity.
+
+The candidate and each active request in the same book contribute to the effective limit. The smallest limit applies across chapters. A job in `submission_intent`, `submitted` or `running` occupies one slot. Prepared requests wait outside the active count. Sibling panel jobs on one page can run together. A whole-page job overlaps every panel on that page. Different job IDs for the same panel or the same character-sheet scope also compete for one reservation. The ledger reserves the slot and attempt together. Image counts, per-job attempts, cost bounds and deadlines still apply, so a spare slot alone is insufficient to authorize another submission.
+
+A job in `unknown_outcome` or `cancel_requested` pauses new reservations for its book until the provider's state is reconciled. Check the existing job and handle. Replaying its observation keeps the same attempt; identify the corresponding provider result before deciding whether to retry. [Recovery](../../../docs/recovery.md)
+
 ## Local service
 
 A configured service on a literal loopback IP can accept the typed Numera HTTP envelope through `jobs submit-local`. See [local protocol](local-service.md). The request’s book/chapter image limits, optional cost ceiling, and deadline run before submitting. Unknown past costs block a priced budget unless the previous attempts had explicit upper bounds. No network access is required to prepare or manually accept jobs.

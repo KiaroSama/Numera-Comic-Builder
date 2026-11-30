@@ -33,6 +33,8 @@ pub struct Budget {
     pub deadline_unix_s: Option<u64>,
     #[serde(default = "one_attempt")]
     pub max_attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel_images: Option<u32>,
 }
 
 fn one_attempt() -> u32 {
