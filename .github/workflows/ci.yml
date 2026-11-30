@@ -7,7 +7,7 @@ jobs:
     name: Rust quality and fixtures
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup show
       - run: git diff --check HEAD
       - run: cargo fmt --all -- --check
@@ -39,7 +39,7 @@ jobs:
             suffix: .exe
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --locked --release -p numera-comic-builder --features gpu --target ${{ matrix.target }}
       - name: Stage and run the canonical binary
