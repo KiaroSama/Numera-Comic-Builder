@@ -68,7 +68,7 @@ fn copy_hash(mut from: impl Read, mut to: impl Write) -> Result<String> {
         to.write_all(&buf[..n])?;
         h.update(&buf[..n]);
     }
-    Ok(format!("{:x}", h.finalize()))
+    Ok(hex::encode(h.finalize()))
 }
 
 fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {

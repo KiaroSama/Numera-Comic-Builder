@@ -95,7 +95,7 @@ fn inspect_original(j: &Job, r: &ResultReceipt, bytes: &[u8]) -> Result<(&'stati
     }
     Ok((
         ext,
-        json!({"width":width,"height":height,"pixel_format":format_description,"pixel_sha256":format!("{:x}",hash.finalize()),"file_sha256":r.file_sha256,"encoded_bytes":bytes.len()}),
+        json!({"width":width,"height":height,"pixel_format":format_description,"pixel_sha256":hex::encode(hash.finalize()),"file_sha256":r.file_sha256,"encoded_bytes":bytes.len()}),
     ))
 }
 
@@ -111,6 +111,12 @@ pub fn accept(
         let checked = (|| -> Result<(_, _, _)> {
             let j = current(ledger, job_id)?;
             crate::check_request(&j.request, root)?;
+            if j.state != State::Succeeded
+                || j.request.intent.is_some()
+                || j.request.cast_ids.is_some()
+            {
+                crate::cast_gate::instructions(&j.request, ledger)?;
+            }
             let allowed = matches!(
                 j.state,
                 State::SubmissionIntent

@@ -49,7 +49,16 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
     };
     let job = observed(project, id, make_obs(State::SubmissionIntent, None), true)?;
     let root = project.canonicalize()?;
-    let payload = json!({"version":1,"request_sha256":job.request_sha256,"attempt":job.attempt,"project_directory":root,"request":job.request});
+    let effective_prompt = with_ledger(project, false, |l, _, _| {
+        let mut prompt = job.request.prompt.clone();
+        prompt.push_str(&crate::cast_gate::instructions(&job.request, l)?);
+        for constraint in &job.request.constraints {
+            prompt.push('\n');
+            prompt.push_str(constraint);
+        }
+        Ok(prompt)
+    })?;
+    let payload = json!({"version":1,"request_sha256":job.request_sha256,"attempt":job.attempt,"project_directory":root,"request":job.request,"effective_prompt":effective_prompt});
     let agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)

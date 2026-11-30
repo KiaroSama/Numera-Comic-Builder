@@ -6,6 +6,8 @@
   "page": "page-01",
   "panel": null,
   "revision": 1,
+  "intent": "environment",
+  "cast_ids": [],
   "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "bible_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",

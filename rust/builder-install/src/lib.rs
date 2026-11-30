@@ -116,7 +116,7 @@ pub(crate) fn digest(path: &Path) -> Result<String> {
         }
         hash.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 fn load_receipt(dst: &Path) -> Result<Option<Installation>> {
     let path = target(dst, RECEIPT)?;

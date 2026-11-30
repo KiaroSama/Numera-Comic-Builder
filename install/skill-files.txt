@@ -15,6 +15,7 @@ commands/inspect.md
 commands/repair.md
 commands/resume.md
 commands/review.md
+config/adapters/cast.example.json
 config/adapters/gemini.json
 config/adapters/request.example.json
 config/adapters/sunburst.json

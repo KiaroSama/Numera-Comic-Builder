@@ -89,7 +89,19 @@ fn rollback(root: &Path, j: &Journal) -> Result<()> {
         replacement(&dst, e.old.as_deref().map(|s| (backup.as_path(), s)))?;
     }
     fs::remove_file(target(root, JOURNAL)?)?;
-    fs::remove_dir_all(stage)?;
+    // A recovery journal can share its directory with manually saved user files.
+    // Delete only snapshots whose bytes still match the recorded package hashes.
+    for (i, change) in j.changes.iter().enumerate() {
+        for (prefix, hash) in [("old", &change.old), ("new", &change.new)] {
+            let snapshot = target(&stage, &format!("{prefix}-{i}"))?;
+            if hash.is_some() && current(&snapshot)? == *hash {
+                fs::remove_file(snapshot)?;
+            }
+        }
+    }
+    if fs::read_dir(&stage)?.next().is_none() {
+        fs::remove_dir(stage)?;
+    }
     Ok(())
 }
 pub(crate) fn recover(root: &Path) -> Result<()> {

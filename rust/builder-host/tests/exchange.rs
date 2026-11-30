@@ -21,7 +21,7 @@ fn request() -> Result<Value> {
 fn image(root: &Path) -> Result<(PathBuf, String)> {
     let p = root.join("returned.png");
     image::RgbaImage::from_pixel(2, 3, image::Rgba([240, 127, 32, 200])).save(&p)?;
-    Ok((p.clone(), format!("{:x}", Sha256::digest(fs::read(p)?))))
+    Ok((p.clone(), hex::encode(Sha256::digest(fs::read(p)?))))
 }
 fn receipt(hash: &Value, art: &str) -> Value {
     json!({"request_sha256":hash,"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":art,"width":2,"height":3,"reference_sha256":[]})

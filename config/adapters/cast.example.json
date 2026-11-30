@@ -1,0 +1,91 @@
+{
+  "project_id": "demo",
+  "cast_id": "traveller",
+  "revision": 1,
+  "artist_id": "concept-artist",
+  "identity": "Adult traveller with a long nose and a cropped fringe.",
+  "states": [
+    {
+      "state_id": "courtyard-rain",
+      "costume": "Wool cloak, hood down.",
+      "lighting": "Moonlight from the left.",
+      "continuity": "Fringe and shoulders are wet. The silver clasp is closed."
+    }
+  ],
+  "sources": [
+    {
+      "locator": "design-notes.txt#traveller",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "rights_basis": "original_creation",
+      "rights": "Original character design supplied by the artist for this project."
+    }
+  ],
+  "views": [
+    {
+      "view": "face_front",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0,
+        0,
+        0.33,
+        0.5
+      ]
+    },
+    {
+      "view": "face_three_quarter",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0.33,
+        0,
+        0.34,
+        0.5
+      ]
+    },
+    {
+      "view": "face_profile",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0.67,
+        0,
+        0.33,
+        0.5
+      ]
+    },
+    {
+      "view": "body_front",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0,
+        0.5,
+        0.33,
+        0.5
+      ]
+    },
+    {
+      "view": "body_side",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0.33,
+        0.5,
+        0.34,
+        0.5
+      ]
+    },
+    {
+      "view": "body_back",
+      "path": "references/traveller-turnaround.png",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rect": [
+        0.67,
+        0.5,
+        0.33,
+        0.5
+      ]
+    }
+  ]
+}

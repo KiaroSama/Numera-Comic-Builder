@@ -12,6 +12,7 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
         let r = &job.request;
         check_request(r, root)?;
         let mut prompt = r.prompt.clone();
+        prompt.push_str(&crate::cast_gate::instructions(r, ledger)?);
         for c in &r.constraints {
             prompt.push('\n');
             prompt.push_str(c);
@@ -48,7 +49,9 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
                 let files:Vec<_>=r.references.iter().map(|v|json!({"field":"image[]","path":v.path,"sha256":v.sha256,"role":v.role})).collect();
                 json!({"method":"POST","endpoint":"https://api.openai.com/v1/images/edits","encoding":"multipart/form-data","fields":{"model":"gpt-image-2.6-sunburst","prompt":prompt,"n":"1"},"files":files})
             }
-            "local" => json!({"adapter":"numera-loopback-v1","request":r}),
+            "local" => {
+                json!({"adapter":"numera-loopback-v1","request":r,"effective_prompt":prompt})
+            }
             _ => {
                 let paths: Vec<_> = r
                     .references

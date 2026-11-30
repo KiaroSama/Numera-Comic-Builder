@@ -62,6 +62,11 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             let gpu = json!({"status":"feature_disabled","selected":"cpu"});
             json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device":gpu,"host":{"planning":"requires_host","ocr":"requires_host","image_generation":"requires_host","live_model_identity":"unknown"},"editions":["lettered","clean"]})
         }
+        Command::Cast { action } => match action {
+            args::CastAction::Register { sheet } => builder_host::cast_register(&root, &sheet)?,
+            args::CastAction::Review { receipt } => builder_host::cast_review(&root, &receipt)?,
+            args::CastAction::List => builder_host::cast_list(&root)?,
+        },
         Command::Reference { action } => match action {
             RefAction::List => project::references(&root)?,
             RefAction::Add {

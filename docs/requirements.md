@@ -11,8 +11,8 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
 | R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
 | R05 | The planner supports a variable-length book and the audit checks selected source span IDs. Correct characterization, event coverage and a faithful translation require editorial review. |
-| R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. An editor identifies the subject and selects appropriate references. |
-| R07 | Roles, validity intervals and user locks can be recorded. Automatic cross-chapter continuity, conflict resolution and visual likeness assessment are incomplete. |
+| R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. The editor identifies each subject and records the source and story period for each reference. Approved six-view sheets are required before story panel generation. |
+| R07 | Cast continuity requires a reviewed model sheet for each character and applicable costume/state, plus explicit links from panel jobs to approved sheet revisions. The reviewer checks identity, age, clothing and asymmetry across views. Automatic visual likeness and full cross-chapter conflict detection remain open. |
 | R08 | The generation ledger accepts real host artifacts and supports an explicit local service. The two primary provider routes have request adapters. Account access and actual model identity need provider evidence. |
 | R09 | Project settings support manga, western comic, manhwa, manhua and webtoon. Monochrome is the default art instruction. The renderer preserves its source pixels. |
 | R10 | The compositor shapes editable English dialogue, captions, signs and SFX. On-art lettering can use a homography, bend, outline and occlusion mask. The host supplies an English adaptation and text-free art. |
@@ -35,7 +35,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | A02 | The index marks uncertain text order and scan regions. An OCR receipt identifies its source digest and affected region. Persian source order and Japanese vertical text need review against real pages. |
 | A03 | `builder-core::audit` checks selected span IDs. The host job ledger enforces configured limits. Budget accounting alone cannot demonstrate that every important event survived adaptation. |
 | A04 | The host writing workflow calls for locked names, figures, meaning and region IDs. There is no automatic semantic-equivalence test for a Humanizer edit. |
-| A05 | `reference add` persists role, lock and validity window. A full cross-chapter precedence and visual continuity test remains open. |
+| A05 | `reference add` persists role, lock and validity window. The cast workflow also requires a source comparison, approved state and six visible views. A full cross-chapter precedence and visual continuity test remains open. |
 | A06 | The host validates required reference inputs, capacity and ordered digests. Actual forwarding beyond the host boundary requires a provider receipt. |
 | A07 | The persisted submission intent and unknown-outcome state support reconciliation before a retry. The exchange tests own interrupted or ambiguous job status. |
 | A08 | The store and host verify asset hashes. Composition copies art bytes and exporters read the selected revision. Test non-PNG provider originals independently of working PNGs. |
@@ -53,6 +53,19 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | A20 | CLI logging records operational events. A comprehensive redaction test across credentials, signed URLs, private source and transitive host errors remains open. |
 | A21 | Installer tests cover portable ownership and transaction recovery. Real Windows Unicode paths, a locked executable and relocation need platform-specific evidence. |
 | A22 | Artifact acceptance records original bytes, provenance class, route and hashes. A named model claim requires its real service evidence. A fixture or manual import cannot establish that claim. |
+
+## Character sheet acceptance
+
+The production requirement extends R06, R07, A05 and A06. Before the first story panel, every visible character needs an approved, model-generated turnaround for the applicable outfit and physical state. The reviewer inspects the actual image. It must show the face from the front, three-quarter and profile angles and the whole body from the front, side and back. The full-body views must show the same outfit and character proportions from each angle. [Review criteria](architecture.md#character-turnarounds-and-panel-approval)
+
+Use the book’s process notes to preserve the following evidence.
+
+- Each cast/state ID, source page or official reference URL, applicable story period and rationale for resolving any conflicts. Preserve a user-locked assignment and label a detail inferred by the generator.
+- The original generated sheet's SHA-256 and revision, its six view regions, the reviewer, review date, decision and observations. Record the exact defect in any rejected draft and identify the replacement.
+- Roster approval time, the first subsequent story render, and each panel's bindings to approved states and sheet digests. Identify any pre-approval panel drafts as rejected in the production record.
+- Any source angle or costume detail that remained unseen in the references, plus the decision the reviewer made on the generated interpretation.
+
+A practical run supplies private, book-specific sheet images and its actual review notes. The host gate is responsible for verifying declared job bindings and image digests. Visual identity, a complete roster and the accuracy of the reviewer’s finding require inspection of the material for that book.
 
 ## Supplement scope
 

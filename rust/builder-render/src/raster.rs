@@ -16,7 +16,7 @@ pub struct Raster {
 }
 
 pub fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub fn file_sha(path: &Path) -> Result<String> {
@@ -30,7 +30,7 @@ pub fn file_sha(path: &Path) -> Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 impl Raster {
@@ -182,7 +182,7 @@ impl Raster {
             h.update(v.to_be_bytes());
         }
         h.update(&self.pixels);
-        format!("{:x}", h.finalize())
+        hex::encode(h.finalize())
     }
 }
 

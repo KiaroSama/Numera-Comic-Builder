@@ -42,6 +42,10 @@ pub enum Command {
         #[command(subcommand)]
         action: McpAction,
     },
+    Cast {
+        #[command(subcommand)]
+        action: CastAction,
+    },
     Reference {
         #[command(subcommand)]
         action: RefAction,
@@ -223,4 +227,17 @@ pub enum McpAction {
         #[arg(long)]
         export_root: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum CastAction {
+    Register {
+        #[arg(long)]
+        sheet: PathBuf,
+    },
+    Review {
+        #[arg(long)]
+        receipt: PathBuf,
+    },
+    List,
 }

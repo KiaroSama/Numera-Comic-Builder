@@ -1,0 +1,69 @@
+# Portable releases
+
+The unsigned trial uses tag `v0.1.0`. The first stable release may use `v0.1.1` or `v1.0.0` after the package and all host manifests carry that version. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+
+## Choose and verify a download
+
+| System | Target suffix | Archive |
+| --- | --- | --- |
+| Windows on Intel or AMD | x86_64-pc-windows-msvc | ZIP |
+| Windows on Arm | aarch64-pc-windows-msvc | ZIP |
+| Linux on Intel or AMD | x86_64-unknown-linux-gnu | tar.gz |
+| Linux on Arm | aarch64-unknown-linux-gnu | tar.gz |
+
+Each archive contains one native binary in `bin/`, the five host packaging formats, the skill, the shared configuration and eight command guides. Font and ICC notices travel with the installer. The SPDX inventory and Rust dependency notices are under `notices/`. The inventory includes optional and target-specific packages from the locked source tree. The four archives use the same product version. Release artifacts contain no source books, generated pages, model weights or credentials.
+
+Check the SHA-256 of your download against its line in `SHA256SUMS`. For a signed release, obtain the expected certificate fingerprint from the publisher through a trusted channel. The published certificate, detached signatures and GitHub attestations let you verify an archive before opening it. Replace the archive name and fingerprint below. OpenSSL and GitHub CLI are used here for verification.
+
+```sh
+archive=numera-comic-builder-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+openssl x509 -in publisher-cert.pem -noout -fingerprint -sha256
+# Compare the fingerprint before trusting this key.
+openssl x509 -in publisher-cert.pem -noout -pubkey > verified-publisher.pem
+openssl dgst -sha256 -verify verified-publisher.pem -signature SHA256SUMS.sig SHA256SUMS
+openssl dgst -sha256 -verify verified-publisher.pem -signature "$archive.sig" "$archive"
+sha256sum "$archive"
+gh attestation verify "$archive" --repo KiaroSama/Numera-Comic-Builder
+```
+
+After unpacking, use the same detached-signature command on `bin/numera-comic-builder` or `bin/numera-comic-builder.exe` with the adjacent `.sig`. Windows also exposes the Authenticode signer and RFC 3161 timestamp through `Get-AuthenticodeSignature`. A self-signed publisher needs an independently trusted certificate fingerprint.
+
+## Build and publication evidence
+
+The release workflow accepts a dispatch on an existing tag. Its input is the successful CI run ID for a push to the default branch at the tag's commit. It also requires a green Gitleaks push job at that commit. It checks each downloaded artifact's digest and the architecture stored in the executable header, then copies the files listed in `install/skill-files.txt`. GitHub Actions runs the Rust packaging commands. PDFs, caches, workspace secrets and unrelated files have no route into the release allowlist.
+
+Dispatch after CI has uploaded all four `binary-<target>` artifacts. Each contains the single executable at its root. Use the real run ID returned by GitHub.
+
+```powershell
+gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref v0.1.0 -f ci_run_id=RUN_ID
+```
+
+The trial publishes as a prerelease. Stable signing requires the existing protected environment `numera-signing`, an assigned reviewer, exact deployment tag policies for the chosen stable tag, and the package version on that tag. Stable jobs extract the PKCS#12 identity only on the ephemeral signing runner. The workflow checks its pinned certificate hash, signs the PE executables with a SHA-256 RFC 3161 timestamp, and verifies the signed files. It signs every executable, archive and the checksum list with detached SHA-256 signatures. A modified checksum list must fail verification. The release is published from a draft after all four target bundles pass. A failed publish may leave a draft. Inspect its CI run and assets before removing a draft and dispatching again.
+
+The repository's release data does not establish a user-approved logo. The workflow makes no binary-logo verification claim.
+
+## Repository administrator setup
+
+Run the following PowerShell 7 block as one command with an authenticated GitHub CLI account that administers this repository. It enables dependency alerts, Dependabot security updates and CodeQL default setup on this public repository, and disables automatic merging. Gitleaks and version update schedules are defined in the repository. GitHub App installations require the account owner's selection of this repository in each app. The last three calls open those permission screens. Check each requested permission before accepting.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $true
+    $repo = 'KiaroSama/Numera-Comic-Builder'
+    gh api --method PUT "repos/$repo/vulnerability-alerts"
+    gh api --method PUT "repos/$repo/automated-security-fixes"
+    gh api --method PATCH "repos/$repo" -F allow_auto_merge=false --silent
+    $analysis = gh api "repos/$repo/code-scanning/default-setup" | ConvertFrom-Json
+    if ($analysis.state -ne 'configured') {
+        '{"state":"configured","query_suite":"default"}' | gh api --method PATCH "repos/$repo/code-scanning/default-setup" --input -
+    }
+    Start-Process 'https://github.com/apps/socket-security/installations/new'
+    Start-Process 'https://github.com/apps/semgrep-code/installations/new'
+    Start-Process 'https://github.com/apps/coderabbitai/installations/new'
+}
+```
+
+In repository Settings → Environments, protect `numera-signing` with at least one reviewer. Under deployment branches and tags choose selected tags, then allow the literal tag `v0.1.1` or `v1.0.0`. Use the same approved signing identity and custody process as the publisher's reference workflow. Add the non-secret environment variable `NUMERA_CERT_SHA256` as the expected DER certificate SHA-256 in hex, without colons. Add the environment secrets `NUMERA_SIGNING_PFX_BASE64` and `NUMERA_SIGNING_PASSWORD` directly through the account's trusted secret-management process. GitHub scopes environment secrets to their own repository. Do not pass private keys or passwords through a chat or commit. [Reference deployment](https://github.com/KiaroSama/Numera-Emoji-Mapper/deployments/numera-signing)
+
+Protect stable tags with an active repository ruleset restricting tag creation, updates and deletion to release maintainers. Configure GitHub Actions to allow the pinned workflow actions and the release job's explicit permissions. Once an app is installed, use an actual pull request to confirm that it ran. Review the real check conclusions and findings before recording a bot or platform as verified.

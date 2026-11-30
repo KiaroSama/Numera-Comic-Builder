@@ -1,3 +1,4 @@
+pub use crate::cast_types::{CastBinding, Intent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -92,6 +93,12 @@ pub struct RenderJobRequest {
     pub budget: Budget,
     #[serde(default)]
     pub capabilities: Capabilities,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Intent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cast_bindings: Vec<CastBinding>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -162,4 +169,6 @@ pub struct Job {
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Ledger {
     pub jobs: BTreeMap<String, Job>,
+    #[serde(default)]
+    pub cast: crate::cast_types::CastLedger,
 }

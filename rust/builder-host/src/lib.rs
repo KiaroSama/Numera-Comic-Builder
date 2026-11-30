@@ -1,5 +1,8 @@
 //! File-backed exchange between a book project and its image-generation host.
 mod artifact;
+mod cast;
+mod cast_gate;
+mod cast_types;
 mod local;
 mod provider;
 mod storage;
@@ -12,6 +15,7 @@ use storage::{bounded, content, document, sha, timestamp, with_ledger};
 use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
 pub use artifact::accept;
+pub use cast::{cast_list, cast_register, cast_review};
 pub use local::submit_local;
 pub use provider::provider_request;
 
@@ -134,6 +138,9 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
             && q.chapter == r.chapter
             && q.scene == r.scene
             && q.page == r.page
+            && (q.intent == Some(types::Intent::CharacterSheet))
+                == (r.intent == Some(types::Intent::CharacterSheet))
+            && (r.intent != Some(types::Intent::CharacterSheet) || q.cast_ids == r.cast_ids)
             && q.panel == r.panel
             && q.revision > r.revision
     });
@@ -144,15 +151,20 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
 pub fn prepare(project: &Path, request_json: &Path) -> Result<Value> {
     let req: RenderJobRequest = document(request_json)?;
     with_ledger(project, true, |l, root, _| {
-        check_request(&req, root)?;
         let hash = sha(&serde_json::to_vec(&req)?);
         if let Some(job) = l.jobs.get(&req.job_id) {
             ensure!(
                 job.request_sha256 == hash,
                 "Job ID already binds a different request"
             );
+            if req.intent.is_some() || req.cast_ids.is_some() {
+                check_request(&req, root)?;
+                cast_gate::instructions(&req, l)?;
+            }
             return Ok(serde_json::to_value(current(l, &req.job_id)?)?);
         }
+        check_request(&req, root)?;
+        cast_gate::instructions(&req, l)?;
         let job = Job {
             prompt_sha256: sha(req.prompt.as_bytes()),
             request: req,
@@ -291,6 +303,7 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                         "Attempt budget exhausted"
                     );
                     check_request(&job.request, root)?;
+                    cast_gate::instructions(&job.request, l)?;
                     reserve(l, &job)?;
                     job.attempt += 1;
                     job.handle = None;
