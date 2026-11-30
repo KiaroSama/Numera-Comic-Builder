@@ -2,7 +2,7 @@
   "name": "numera-comic-builder",
   "title": "Numera Comic Builder",
   "version": "0.1.0",
-  "description": "Adapt novels into English comics with source-backed character designs, reusable references, human cast approval, source-linked storyboards and editable lettering.",
+  "description": "Adapt novels into English comics with source-backed character designs, reusable scene-specific references, human cast approval, source-linked storyboards and editable lettering.",
   "author": "KiaroSama",
   "repository": "https://github.com/KiaroSama/Numera-Comic-Builder",
   "license": "GPL-3.0-or-later",

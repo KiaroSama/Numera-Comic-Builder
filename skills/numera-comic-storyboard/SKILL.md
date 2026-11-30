@@ -44,6 +44,8 @@ Save `planning/storyboard.json` with `schema_version: 1` and `source_digest` cop
 
 Set all four `flow` strings. `reader_enters_with` records what the reader knows on arrival. `story_job` states the change shown. `reader_leaves_with` records the new knowledge. `handoff` points to the next panel or closes the scene. Only include people visible in the shot. Mark a memory or imagined outcome in the staging so it reads differently from a witnessed event.
 
+Map each panel to the cast appearance for its event, including scenes shown out of chronological order. Use the stable story identity to track continuity and the approved appearance ID for the panel's visible design. If the appearance is still in question, follow the Cast skill's clarification step before preparing the affected artwork. [Scene appearance selection](../numera-comic-cast/SKILL.md#choose-an-appearance-for-each-scene)
+
 Choose the page break after writing the beats. For a four-panel right-to-left candidate, inspect the actual slot coordinates with the following command. Keep the board's panels in reading order. Use another layout or add a page when a beat needs more space.
 
 ```sh

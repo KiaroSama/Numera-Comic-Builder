@@ -7,9 +7,19 @@ description: Use when a comic needs character reference research, an era-specifi
 
 Record the selected physical pages or spans, cast ID and scene state. Identify who appears on screen. Note the age, event, costume and marks that date the design.
 
+## Choose an appearance for each scene
+
+Keep one story identity for the character. Record each needed appearance separately with its `state_id`, the scenes or panels that use it, the story event or time, the source spans, and the approved reference paths and hashes. Record the age, outfit, hairstyle, injuries, disguise and other visible changes that matter in those scenes. Use the time of the event for memories and flashbacks. Apply a locked reference within its assigned scope.
+
+If the evidence leaves materially different appearances plausible, name the character and affected scene, explain what is unclear, and ask the user to choose between the supported looks or supply a reference. Save the answer with the scene and evidence. Wait for it before preparing affected character or story image jobs. Continue work on confirmed appearances. Keep small inferred details in the design notes.
+
+Scenes can share an atlas when its six images still represent the same design. For different ages, outfits or conditions that require different six-view images, register each atlas under its own native `cast_id` and map those IDs to the same story identity. Give each panel the applicable `cast_id`, `state_id`, revision and sheet digest. A named state on one native sheet shares that sheet's images.
+
 ## Start with the user's files
 
 Use `reference add --character ID --input FILE --locked` for each supplied PNG, JPEG or WebP. Keep the original file digest and put its `assets/sha256/DIGEST` path into a reference manifest. Use `cast reference-plan --manifest FILE` to check the six-view inventory. Record measured crops only where the actual image shows that angle. With a complete set or a complete atlas, keep the supplied six views. With one photo or an incomplete set, attach the original evidence and request only the missing views. Show reconstructed rear, costume or proportion details during review. [Reference manifest and modes](../../docs/getting-started.md#reuse-supplied-character-photos)
+
+Run the reference plan separately for each appearance. Use only views that fit that outfit, age and condition in its manifest.
 
 ## Find the right appearance
 

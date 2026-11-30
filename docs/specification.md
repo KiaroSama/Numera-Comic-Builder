@@ -211,6 +211,8 @@ When usable visual evidence is missing, record the source-based character brief 
 
 Maintain character, location, prop and style bibles. Separate identity from outfit, injury, age, wetness, carried objects, lighting, hairstyle and expression at a particular story time. References from after a transformation must not leak into earlier chapters.
 
+Map appearances to scenes and referenced source spans. Follow event chronology even when flashbacks appear later in the storyboard. Each approved atlas can describe several states that share its images. Distinct images for different appearances use distinct native bindings associated with the same editorial identity. Where the text and available images leave a material choice open, present the alternatives to the user, record the decision against that scene, and hold affected artwork until the answer.
+
 Render jobs bind active state IDs and reference digests. Reference roles include `identity`, `costume`, `location`, `prop`, `pose` and `style`; pose must not replace identity. Record which references actually reached the tool, distinguishing observed forwarding from a host's declaration.
 
 Validate reference capacity before submission. If required references exceed a route's capacity, use a documented alternate route, split the scene, or prepare a reviewed composite sheet retaining mappings. A crowded composite is not automatically equivalent to independent references. Never silently drop a character/reference. Block with an actionable reason when no acceptable route exists.
