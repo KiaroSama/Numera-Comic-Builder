@@ -1,0 +1,7 @@
+.ai/
+.specify/
+specs/
+target/
+bin/
+work/
+output/

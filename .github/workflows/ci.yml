@@ -1,0 +1,17 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  repository:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: git diff --check HEAD
+      - name: Verify license and private-path exclusions
+        run: |
+          test -s LICENSE
+          git check-ignore --quiet .ai/memory.md
+          git check-ignore --quiet .cargo/config.toml
+          git check-ignore --quiet output/sample.pdf
