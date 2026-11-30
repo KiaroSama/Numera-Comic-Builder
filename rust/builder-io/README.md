@@ -1,0 +1,25 @@
+# Native source intake
+
+The builder-io library imports a one-based, inclusive source range. PDF numbers are physical PDF pages, including covers. For EPUB the unit is a spine item. DOCX uses the main document, footnotes and endnotes as separate logical parts. FB2 uses body sections, plaintext uses form-feed boundaries and multipage TIFF uses frame numbers. An image folder or CBZ defaults to natural numeric order. A UTF-8 order.json array can list all members in another order.
+
+The project retains source bytes in sources/originals/, embedded assets in assets/sha256/, and source evidence in sources/extraction/revisions/. Read the active revision through builder_io::inspect. Import rejects encrypted or unsafe archive entries and never executes HTML scripts or retrieves remote images. Local HTML image links must resolve inside the source directory. The RTF adapter handles paragraphs, Unicode, single-byte codepages and embedded PNG/JPEG pict groups. Unsupported pictures stay visible in the review queue alongside the immutable original.
+
+PDF text has line geometry in native PDF points. Embedded illustrations retain their placement, available stream bytes and display asset. Scan-only pages stay blocked_capability until a vision/OCR reviewer supplies a receipt. A page containing both text and images stays needs_review. Persian bidirectional passages and vertical Japanese need reading-order review even when a machine finds a text layer.
+
+## Review receipts
+
+Pass a UTF-8 JSON object or array to builder_io::apply_ocr. Read the exact source digest and region ID from the active index. A batch advances one revision after every receipt validates. Repeating the same receipt is safe. Conflicting reviews fail without replacing an existing decision.
+
+~~~json
+{
+  "source_digest": "<64 lowercase hexadecimal digits from the index>",
+  "region_id": "p000001-r0001",
+  "reviewer": "editor-1",
+  "method": "source-image visual review",
+  "disposition": "transcribed",
+  "transcription": "Reviewed text in the language of the source.",
+  "replaces_span_ids": ["p000001-s00001"]
+}
+~~~
+
+Set additional_text to true only when a newly transcribed region contributes separate text on a page with an existing text layer. A replacement keeps original transcriptions and suppresses stale spans in the reading view. To classify a region without adding words, use illustration_only, blank, covered_by_text_layer or verified_text_order. The last two require an existing text layer. These receipts record extraction review. Literary fidelity still needs a source-aware editorial review.

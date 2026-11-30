@@ -1,0 +1,34 @@
+{
+  "job_id": "courtyard-001",
+  "project_id": "demo",
+  "chapter": "chapter-01",
+  "scene": "courtyard",
+  "page": "page-01",
+  "panel": null,
+  "revision": 1,
+  "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "bible_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "provider_id": "host",
+  "canonical_model_id": null,
+  "route_model_id": "host-image-tool",
+  "prompt": "A monochrome manga panel of an empty courtyard after rain, the stone reflecting the moon. Leave the upper-right sky clear for a caption. No words or lettering.",
+  "constraints": [
+    "Keep the stones wet."
+  ],
+  "canvas": {
+    "width": 1024,
+    "height": 1536,
+    "accept_native_dimensions": true
+  },
+  "references": [],
+  "budget": {
+    "book_images": 8,
+    "chapter_images": 4,
+    "max_attempts": 1
+  },
+  "capabilities": {
+    "generation": "unknown",
+    "original_retrieval": "unknown"
+  }
+}

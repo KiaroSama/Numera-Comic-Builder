@@ -1,0 +1,199 @@
+//! PNG sample storage. Compositing operates on straight alpha at the source precision.
+use anyhow::{Context, Result, ensure};
+use png::{BitDepth, ColorType, Info};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{BufReader, BufWriter, Read, Write},
+    path::Path,
+};
+
+pub const MAX_PIXELS: usize = 64 * 1024 * 1024;
+
+pub struct Raster {
+    pub info: Info<'static>,
+    pub pixels: Vec<u8>,
+}
+
+pub fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn file_sha(path: &Path) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 32768];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+impl Raster {
+    pub fn load(path: &Path) -> Result<Self> {
+        let mut decoder = png::Decoder::new(BufReader::new(
+            File::open(path).with_context(|| format!("Open {}", path.display()))?,
+        ));
+        decoder.set_limits(png::Limits {
+            bytes: 512 * 1024 * 1024,
+        });
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut reader = decoder.read_info()?;
+        let mut info = reader.info().clone();
+        ensure!(
+            info.animation_control.is_none(),
+            "Animated PNG requires an explicit frame selection"
+        );
+        let count = (info.width as usize)
+            .checked_mul(info.height as usize)
+            .context("Image size overflows")?;
+        ensure!(
+            count > 0 && count <= MAX_PIXELS,
+            "PNG exceeds the per-page pixel limit"
+        );
+        let mut pixels = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .context("Unsupported PNG buffer length")?
+        ];
+        let output = reader.next_frame(&mut pixels)?;
+        reader.finish()?;
+        pixels.truncate(output.buffer_size());
+        ensure!(
+            matches!(output.bit_depth, BitDepth::Eight | BitDepth::Sixteen),
+            "Expected 8- or 16-bit expanded PNG"
+        );
+        ensure!(
+            output.color_type != ColorType::Indexed,
+            "Palette expansion failed"
+        );
+        if output.color_type != info.color_type || output.bit_depth != info.bit_depth {
+            info.sbit = None;
+            info.bkgd = None;
+        }
+        info.color_type = output.color_type;
+        info.bit_depth = output.bit_depth;
+        info.trns = None;
+        info.palette = None;
+        info.interlaced = false;
+        Ok(Self { info, pixels })
+    }
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut sink = BufWriter::new(File::create(path)?);
+        let mut writer = png::Encoder::with_info(&mut sink, self.info.clone())?.write_header()?;
+        writer.write_image_data(&self.pixels)?;
+        writer.finish()?;
+        sink.flush()?;
+        Ok(())
+    }
+    pub fn has_alpha(&self) -> bool {
+        matches!(
+            self.info.color_type,
+            ColorType::GrayscaleAlpha | ColorType::Rgba
+        )
+    }
+    pub fn bytes_per_sample(&self) -> usize {
+        if self.info.bit_depth == BitDepth::Sixteen {
+            2
+        } else {
+            1
+        }
+    }
+    pub fn channels(&self) -> usize {
+        self.info.color_type.samples()
+    }
+    pub fn max_sample(&self) -> u64 {
+        if self.bytes_per_sample() == 2 {
+            65535
+        } else {
+            255
+        }
+    }
+    pub fn sample(&self, byte: usize) -> u64 {
+        if self.bytes_per_sample() == 1 {
+            u64::from(self.pixels[byte])
+        } else {
+            u64::from(u16::from_be_bytes([
+                self.pixels[byte],
+                self.pixels[byte + 1],
+            ]))
+        }
+    }
+    fn write_sample(&mut self, byte: usize, v: u64) {
+        if self.bytes_per_sample() == 1 {
+            self.pixels[byte] = v as u8;
+        } else {
+            self.pixels[byte..byte + 2].copy_from_slice(&(v as u16).to_be_bytes());
+        }
+    }
+    pub fn paint(&mut self, x: u32, y: u32, ink: u8, coverage: u8) {
+        if coverage == 0 {
+            return;
+        }
+        let ch = self.channels();
+        let step = self.bytes_per_sample();
+        let max = self.max_sample();
+        let base = (y as usize * self.info.width as usize + x as usize) * ch * step;
+        let alpha = self.has_alpha();
+        let colors = ch - usize::from(alpha);
+        let sa = u64::from(coverage) * max / 255;
+        let da = if alpha {
+            self.sample(base + colors * step)
+        } else {
+            max
+        };
+        let denominator = sa * max + da * (max - sa);
+        let src = u64::from(ink) * max / 255;
+        for c in 0..colors {
+            let b = base + c * step;
+            let v =
+                (src * sa * max + self.sample(b) * da * (max - sa) + denominator / 2) / denominator;
+            self.write_sample(b, v);
+        }
+        if alpha {
+            self.write_sample(base + colors * step, (denominator + max / 2) / max);
+        }
+    }
+    pub fn pixel_sha(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(b"NumeraPNG-v1/straight-alpha/big-endian");
+        h.update(self.info.width.to_be_bytes());
+        h.update(self.info.height.to_be_bytes());
+        h.update([self.info.color_type as u8, self.info.bit_depth as u8]);
+        if let Some(p) = &self.info.icc_profile {
+            h.update(b"icc");
+            h.update(Sha256::digest(p));
+        }
+        if let Some(v) = self.info.srgb {
+            h.update(b"srgb");
+            h.update([v as u8]);
+        }
+        if let Some(v) = self.info.source_gamma {
+            h.update(b"gamma");
+            h.update(v.into_scaled().to_be_bytes());
+        }
+        if let Some(v) = self.info.source_chromaticities {
+            h.update(b"chrm");
+            h.update(v.to_be_bytes());
+        }
+        h.update(&self.pixels);
+        format!("{:x}", h.finalize())
+    }
+}
+
+pub fn save_mask(path: &Path, width: u32, height: u32, bytes: &[u8]) -> Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    let mut enc = png::Encoder::new(&mut file, width, height);
+    enc.set_color(ColorType::Grayscale);
+    enc.set_depth(BitDepth::Eight);
+    let mut w = enc.write_header()?;
+    w.write_image_data(bytes)?;
+    w.finish()?;
+    file.flush()?;
+    Ok(())
+}

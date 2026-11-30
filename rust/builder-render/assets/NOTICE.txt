@@ -1,0 +1,3 @@
+Barlow Semi Condensed SemiBold and SemiBold Italic. Copyright 2017 The Barlow Project Authors. SIL Open Font License 1.1.
+Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed
+The font binaries are distributed unchanged. See OFL.txt.

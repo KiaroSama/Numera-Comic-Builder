@@ -1,0 +1,26 @@
+# Image tools and original artifacts
+
+Prepare a request from the accepted plan. The fixture in `config/adapters/request.example.json` shows the supported fields. Replace example digests with hashes of the book's real evidence. The job digest covers normalized request fields, including the exact prompt, ordered reference roles and canvas. Use the request digest returned by `jobs prepare` in every observation and result.
+
+For the built-in host tool, use `provider_id=host` and the observed tool name as `route_model_id`. Leave an undisclosed model ID null. The `jobs payload` command prepares tool arguments. Use `jobs reconcile` with `submission_intent` **before** invoking the image tool. Record the provider handle when one exists. A connection loss leaves the attempt reserved. Record `unknown_outcome` and query the original handle. Avoid an automatic second generation.
+
+For Gemini, the prepared JSON uses the image model’s `generateContent` endpoint and ordered inline image parts. For Sunburst, generation uses the images endpoint and editing uses multipart image files. Sending these cloud payloads and handling credentials belongs to the selected host. An endpoint listed in a model card supplies documentary evidence. Record the actual model identity and a returned original before claiming live compatibility. [Gemini](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image) · [Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst.md)
+
+With references, provide an evidence string, observed maximum reference count, and `reference_inputs=supported` under `capabilities`. Keep the ordered reference hashes on the return receipt. Never drop a reference to fit an undocumented host limit. `accept_native_dimensions=true` allows the recorded original canvas to differ from the request. Compute text geometry on that returned canvas before composing.
+
+Pass the original PNG, JPEG or WebP and `ResultReceipt` to `jobs accept`. The CLI verifies full decoding, file and pixel digests, dimensions, model, request and reference bindings. A mismatch puts a copy of the artifact and its failure reason under `jobs/host/quarantine/`. Accepted originals live under `assets/host-originals/`. Acceptance means that the bytes passed transport checks. Visual approval belongs to the reviewer. For a supplied image with unknown execution history, use `manual_import`; never label it a verified model call.
+
+## CLI sequence
+
+```text
+bin/numera-comic-builder --project BOOK jobs prepare --request job.json
+bin/numera-comic-builder --project BOOK jobs payload --job courtyard-001
+bin/numera-comic-builder --project BOOK jobs reconcile --job courtyard-001 --observation intent.json
+bin/numera-comic-builder --project BOOK jobs accept --job courtyard-001 --receipt result.json --original returned.png
+```
+
+An intent document contains the exact `request_sha256` and `state=submission_intent`. Use `attempt=1` for the first reserved attempt. A manual import directly from a prepared job uses attempt zero. Count limits apply to provider submissions; manual imports do not consume an image call. A result includes `provider_id`, `route_model_id`, optional `canonical_model_id`, `evidence`, `original`, `file_sha256`, `width`, `height`, and ordered `reference_sha256`. Copy the receipt's returned original path into the page manifest when the visual review is complete.
+
+## Local service
+
+A configured service on a literal loopback IP can accept the typed Numera HTTP envelope through `jobs submit-local`. See [local protocol](local-service.md). The request’s book/chapter image limits, optional cost ceiling, and deadline run before submitting. Unknown past costs block a priced budget unless the previous attempts had explicit upper bounds. No network access is required to prepare or manually accept jobs.

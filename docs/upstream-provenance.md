@@ -1,0 +1,19 @@
+# Upstream provenance
+
+The project uses the following repositories as design references. The dates and commit IDs identify the material inspected on 2026-11-30. The presence of a paper or model card does not establish that a local checkpoint works on a particular GPU. No model weights are bundled.
+
+| Project and inspected revision | License at inspection | Material used in Builder |
+| --- | --- | --- |
+| [Revayat Comic Skill](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) | GPL-3.0 family | Five host package families, nested voice guide, structured handoff and artifact-bound editorial review. Current Codex rejected its marketplace authentication value; Builder uses the value accepted by the tested client. |
+| [Numera Comic Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905) | GPL-3.0 family | Immutable originals, typed host exchanges and native-dimension checks in `builder-host`. |
+| [Humanizer 4.0.0](https://github.com/blader/humanizer/tree/b48c832f0f809c1b5658edbb838c2521b72f2413) | MIT | English editorial skill in `skills/numera-comic-builder/references/voice/humanizer/`. The original guide and its license are distributed together. |
+| [MangaFlow](https://github.com/flare200020/MangaFlow/tree/b517986089c0a726d0ff90a46911098d2af289b3) | Apache-2.0 | The layout agent separates story-page content from panel geometry. Builder's story guide uses separate cast/location references and page layout before composition. |
+| [manga-generator](https://github.com/stockedge/manga-generator/tree/d194672ad387220dc8fac46eb98c38ce9d899c4d) | MIT | Separate artwork and lettering artifacts, their digests, and a reviewable workflow package. |
+| [TT_AutoManga](https://github.com/TTDiang2/TT_AutoManga/tree/3ad631803871016e5b6c5c3c69dd59f9491f521a) | MIT | Editable storyboard inputs and a separate local generator. The loopback adapter accepts an explicit workflow bridge. |
+| [Codex Novel-to-Comic Studio](https://github.com/lhfer/codex-novel-to-comic-studio/tree/7c64ef96b0ccb28a55ae514e185e92cb2364daac) | MIT | Character sheets, scene-bound art briefs and ordered panels in the canonical skill. |
+| [Inkstone](https://github.com/phaethix/inkstone/tree/c7e1c939e12757ce1b25bea36d3d1751497169ee) | MIT | Reconciliation with persisted work, scoped paths and render invalidation. Builder binds jobs to a request digest and rejects superseded revisions. |
+| [DiffSensei](https://github.com/jianzongwu/DiffSensei/tree/9fed2ab50c89f19da12d7796edfa6a41eebf23c8) | Source license unconfirmed. Model card separately labels weights MIT. | Ordered character references and explicit reference-capacity checks. A local attention-based workflow still needs its own bridge and license review. |
+| [StoryDiffusion](https://github.com/HVision-NKU/StoryDiffusion/tree/8de45e424887766fdd84dc917436ff8605f00149) | Apache-2.0 | Maintain continuity anchors across a sequence and verify identity on the rendered pages. The optional local-service guide explains the SDXL/SD1.5 workflow boundary. |
+| [Story2Board](https://github.com/DavidDinkevich/Story2Board/tree/92ef11077c3a596a32241e434b0c527ec54f2546) | MIT code. FLUX.1-dev weights have separate terms. | Bind a reference panel to each applicable shot and vary composition in the page plan. Local FLUX workflows require their own tested configuration. |
+
+The Gemini and Sunburst model cards identify different image endpoints. The provider payload command prepares their documented wire shapes offline. A host-reported or manually imported artifact carries that provenance explicitly. No named hosted model run is implied by an offline contract test. [Gemini model card](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image) · [Sunburst model card](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst.md)

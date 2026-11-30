@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["xtask",
+    "rust/builder-core",
+    "rust/builder-store",
+    "rust/builder-io",
+    "rust/builder-render",
+    "rust/builder-export",
+    "rust/builder-delivery",
+    "rust/builder-host",
+    "rust/builder-install",
+    "rust/builder-gpu",
+    "rust/numera-comic-builder-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/KiaroSama/Numera-Comic-Builder"
+
+[profile.release]
+strip = "symbols"
+lto = "thin"

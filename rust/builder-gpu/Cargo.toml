@@ -1,0 +1,16 @@
+[package]
+name = "builder-gpu"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+anyhow = "1"
+png = "0.18"
+pollster = "1"
+serde_json = "1"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
+
+[dev-dependencies]
+tempfile = "3"
+naga = { version = "30", features = ["wgsl-in"] }

@@ -1,0 +1,8 @@
+{
+  "canonical_model_id": "gpt-image-2.6-sunburst",
+  "documentation": "https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst.md",
+  "transport": "images/generations, images/edits",
+  "execution": "host-managed",
+  "live_verification": "requires a returned original",
+  "observed_reference_limit": null
+}

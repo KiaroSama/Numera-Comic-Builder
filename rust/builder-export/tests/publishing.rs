@@ -1,0 +1,180 @@
+use anyhow::{Context, Result};
+use builder_export::export;
+use builder_render::{Book, compose, raster::Raster};
+use serde_json::json;
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+fn fixture(root: &Path) -> Result<()> {
+    let mut e = png::Encoder::new(File::create(root.join("original.png"))?, 240, 144);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Sixteen);
+    let mut data = Vec::new();
+    for y in 0..144u16 {
+        for x in 0..240u16 {
+            for sample in [
+                x * 113 + 1,
+                y * 79 + 3,
+                x * 71 + 31,
+                if x == 0 { 0 } else { u16::MAX },
+            ] {
+                data.extend_from_slice(&sample.to_be_bytes());
+            }
+        }
+    }
+    let mut f = e.write_header()?;
+    f.write_image_data(&data)?;
+    f.finish()?;
+    let spec = json!({"title":"A & B","dpi":144,"pages":[{"id":"page-7","title":"Two friends","source_pages":[6,7],"art":"original.png",
+     "regions":[{"id":"r1","kind":"speech","text":"On my way.","x":54,"y":42,"w":150,"h":67,"tail_x":190,"tail_y":122}]}]});
+    fs::write(root.join("layout.json"), serde_json::to_vec(&spec)?)?;
+    Ok(())
+}
+#[test]
+fn both_editions_share_exact_16_bit_art_and_only_masked_ink_changes() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    fixture(d.path())?;
+    let out = d.path().join("book");
+    compose(&d.path().join("layout.json"), &out)?;
+    let book: Book = serde_json::from_reader(File::open(out.join("book.json"))?)?;
+    let e = &book.pages[0];
+    let clean = Raster::load(&out.join(&e.clean))?;
+    let reader = Raster::load(&out.join(&e.lettered))?;
+    let mask = Raster::load(
+        &out.join(&e.clean)
+            .parent()
+            .context("revision")?
+            .join("layers/text-mask.png"),
+    )?;
+    let art = Raster::load(&d.path().join("original.png"))?;
+    assert_eq!(clean.info.bit_depth, png::BitDepth::Sixteen);
+    assert_eq!(&clean.pixels[..8], &art.pixels[..8]);
+    let mut changed = 0;
+    for ((c, r), &m) in clean
+        .pixels
+        .chunks_exact(8)
+        .zip(reader.pixels.chunks_exact(8))
+        .zip(&mask.pixels)
+    {
+        if c != r {
+            assert_ne!(m, 0);
+            changed += 1;
+        }
+    }
+    assert!(changed > 20);
+    let before = fs::read(out.join("book.json"))?;
+    let mut bad: serde_json::Value =
+        serde_json::from_slice(&fs::read(d.path().join("layout.json"))?)?;
+    bad["pages"][0]["regions"][0]["w"] = json!(3);
+    fs::write(d.path().join("bad.json"), serde_json::to_vec(&bad)?)?;
+    assert!(compose(&d.path().join("bad.json"), &out).is_err());
+    assert_eq!(fs::read(out.join("book.json"))?, before);
+    Ok(())
+}
+#[test]
+fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    fixture(d.path())?;
+    let out = d.path().join("book");
+    compose(&d.path().join("layout.json"), &out)?;
+    let book: Book = serde_json::from_reader(File::open(out.join("book.json"))?)?;
+    let master = Raster::load(&out.join(&book.pages[0].clean))?;
+    let pdf = d.path().join("max.pdf");
+    export(&out, &pdf, "clean", "max")?;
+    let bytes = fs::read(pdf)?;
+    let color: Vec<u8> = master
+        .pixels
+        .chunks_exact(8)
+        .flat_map(|p| p[..6].iter().copied())
+        .collect();
+    let alpha: Vec<u8> = master
+        .pixels
+        .chunks_exact(8)
+        .flat_map(|p| p[6..8].iter().copied())
+        .collect();
+    fn stream_present(pdf: &[u8], expected: &[u8]) -> bool {
+        let marker = b"\nstream\n";
+        pdf.windows(marker.len())
+            .enumerate()
+            .filter(|(_, s)| *s == marker)
+            .any(|(i, _)| pdf[i + marker.len()..].starts_with(expected))
+    }
+    assert!(stream_present(&bytes, &color) && stream_present(&bytes, &alpha));
+    assert!(!bytes.windows(7).any(|s| s == b"/Filter"));
+    let marker = b"startxref\n";
+    let index = bytes
+        .windows(marker.len())
+        .rposition(|s| s == marker)
+        .context("xref")?
+        + marker.len();
+    let start = std::str::from_utf8(&bytes[index..])?
+        .lines()
+        .next()
+        .context("offset")?
+        .parse::<usize>()?;
+    assert!(std::str::from_utf8(&bytes[start..start + 35])?.contains("/Type /XRef"));
+    for ext in ["cbz", "epub", "zip"] {
+        let path = d.path().join(format!("out.{ext}"));
+        export(&out, &path, "clean", "max")?;
+        let mut z = zip::ZipArchive::new(File::open(path)?)?;
+        if ext == "epub" {
+            let mime = z.by_index(0)?;
+            assert_eq!(mime.name(), "mimetype");
+            assert_eq!(mime.compression(), zip::CompressionMethod::Stored);
+        }
+        let mut embedded = Vec::new();
+        let name = match ext {
+            "cbz" => "000001.png",
+            "epub" => "EPUB/images/p000001.png",
+            _ => book.pages[0].clean.as_str(),
+        };
+        z.by_name(name)?.read_to_end(&mut embedded)?;
+        assert_eq!(embedded, fs::read(out.join(&book.pages[0].clean))?);
+    }
+    Ok(())
+}
+
+#[test]
+fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    fixture(d.path())?;
+    // The right half of the frame is held in front of the detachable lettering.
+    let mask: Vec<u8> = (0..240 * 144)
+        .map(|i| if i % 240 >= 120 { 255 } else { 0 })
+        .collect();
+    builder_render::raster::save_mask(&d.path().join("cover.png"), 240, 144, &mask)?;
+    let spec = json!({"title":"Motion","pages":[{"id":"a","art":"original.png","regions":[{
+        "id":"fx","text":"WHAM","kind":"sfx","x":32,"y":34,"w":178,"h":88,"font_size":42,
+        "effect":{"matrix":[1.0,0.12,-4.0,-0.10,1.0,8.0,0.0002,0.0,1.0],"bend_px":5.0,"outline_px":2,"outline_ink":255,"occlusion":"cover.png"}
+    }]}]});
+    fs::write(d.path().join("layout.json"), serde_json::to_vec(&spec)?)?;
+    let out = d.path().join("book");
+    compose(&d.path().join("layout.json"), &out)?;
+    let book: Book = serde_json::from_reader(File::open(out.join("book.json"))?)?;
+    let p = &book.pages[0];
+    let clean = Raster::load(&out.join(&p.clean))?;
+    let reader = Raster::load(&out.join(&p.lettered))?;
+    assert!(reader.pixels != clean.pixels);
+    for ((a, b), &occluded) in clean
+        .pixels
+        .chunks_exact(8)
+        .zip(reader.pixels.chunks_exact(8))
+        .zip(&mask)
+    {
+        if occluded == 255 {
+            assert_eq!(a, b);
+        }
+    }
+    let archive = d.path().join("bundle.zip");
+    export(&out, &archive, "lettered", "lossless")?;
+    let extracted = d.path().join("editable");
+    zip::ZipArchive::new(File::open(archive)?)?.extract(&extracted)?;
+    let revision = d.path().join("edited");
+    compose(&extracted.join("composition.json"), &revision)?;
+    let next: Book = serde_json::from_reader(File::open(revision.join("book.json"))?)?;
+    assert_eq!(p.lettered_sha256, next.pages[0].lettered_sha256);
+    Ok(())
+}

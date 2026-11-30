@@ -1,0 +1,153 @@
+//! Decoding stays at source precision. Published page masters are single-frame PNG.
+use anyhow::{Context, Result, ensure};
+use png::{BitDepth, ColorType, Info, Reader};
+use std::{fs::File, io::BufReader, path::Path};
+
+use crate::{Pixel, TILE_PIXELS};
+
+type Rows = Reader<BufReader<File>>;
+
+// Three decoder scanlines plus a fixed-size compute tile, independent of page height.
+const MAX_ROW_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) struct Pages {
+    clean: Rows,
+    lettered: Rows,
+    mask: Rows,
+    pub width: u32,
+    pub height: u32,
+    pub bits: BitDepth,
+    pub color: ColorType,
+    page_stride: usize,
+    mask_stride: usize,
+}
+
+fn open(path: &Path) -> Result<Rows> {
+    let file = File::open(path).with_context(|| format!("Open {}", path.display()))?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_limits(png::Limits { bytes: 32 << 20 });
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let reader = decoder
+        .read_info()
+        .with_context(|| format!("Read PNG header {}", path.display()))?;
+    let info = reader.info();
+    ensure!(
+        !info.interlaced,
+        "Page verification requires non-interlaced publication PNGs: {}",
+        path.display()
+    );
+    ensure!(
+        info.animation_control.is_none(),
+        "A publication page must have one frame"
+    );
+    ensure!(
+        matches!(info.bit_depth, BitDepth::Eight | BitDepth::Sixteen),
+        "Expected 8- or 16-bit publication PNG samples"
+    );
+    ensure!(
+        info.color_type != ColorType::Indexed,
+        "A publication page must have direct samples"
+    );
+    let stride = stride(info);
+    ensure!(
+        u64::from(info.width) * stride as u64 <= MAX_ROW_BYTES as u64,
+        "PNG scanline exceeds the verification memory limit"
+    );
+    Ok(reader)
+}
+
+fn stride(info: &Info<'_>) -> usize {
+    info.color_type.samples()
+        * if info.bit_depth == BitDepth::Sixteen {
+            2
+        } else {
+            1
+        }
+}
+
+fn comparable(a: &Info<'_>, b: &Info<'_>) -> bool {
+    a.bit_depth == b.bit_depth
+        && a.color_type == b.color_type
+        && a.sbit == b.sbit
+        && a.trns == b.trns
+        && a.srgb == b.srgb
+        && a.source_gamma == b.source_gamma
+        && a.source_chromaticities == b.source_chromaticities
+        && a.icc_profile == b.icc_profile
+        && a.coding_independent_code_points == b.coding_independent_code_points
+        && a.mastering_display_color_volume == b.mastering_display_color_volume
+        && a.content_light_level == b.content_light_level
+}
+
+impl Pages {
+    pub fn open(clean: &Path, lettered: &Path, mask: &Path) -> Result<Self> {
+        let clean = open(clean)?;
+        let lettered = open(lettered)?;
+        let mask = open(mask)?;
+        let a = clean.info();
+        let b = lettered.info();
+        let m = mask.info();
+        let (width, height) = (a.width, a.height);
+        ensure!(
+            (width, height) == (b.width, b.height) && (width, height) == (m.width, m.height),
+            "Clean page, lettered page and text mask dimensions must match"
+        );
+        ensure!(
+            comparable(a, b),
+            "Page sample type, alpha semantics or color profile differs between editions"
+        );
+        ensure!(
+            m.color_type == ColorType::Grayscale && m.trns.is_none(),
+            "Text mask must have one grayscale channel and no transparent key"
+        );
+        Ok(Self {
+            width,
+            height,
+            bits: a.bit_depth,
+            color: a.color_type,
+            page_stride: stride(a),
+            mask_stride: stride(m),
+            clean,
+            lettered,
+            mask,
+        })
+    }
+
+    pub fn scan(&mut self, mut visit: impl FnMut(&[Pixel]) -> Result<()>) -> Result<()> {
+        let mut tile = Vec::with_capacity(TILE_PIXELS);
+        for _ in 0..self.height {
+            let a = self.clean.next_row()?.context("Clean PNG ended early")?;
+            let b = self
+                .lettered
+                .next_row()?
+                .context("Lettered PNG ended early")?;
+            let m = self.mask.next_row()?.context("Text mask ended early")?;
+            let width = self.width as usize;
+            ensure!(
+                a.data().len() == width * self.page_stride
+                    && b.data().len() == width * self.page_stride
+                    && m.data().len() == width * self.mask_stride,
+                "Unexpected PNG scanline length"
+            );
+            for ((a, b), m) in a
+                .data()
+                .chunks_exact(self.page_stride)
+                .zip(b.data().chunks_exact(self.page_stride))
+                .zip(m.data().chunks_exact(self.mask_stride))
+            {
+                tile.push(Pixel::new(a, b, m.iter().any(|&v| v != 0)));
+                if tile.len() == TILE_PIXELS {
+                    visit(&tile)?;
+                    tile.clear();
+                }
+            }
+        }
+        if !tile.is_empty() {
+            visit(&tile)?;
+        }
+        self.clean.finish()?;
+        self.lettered.finish()?;
+        self.mask.finish()?;
+        Ok(())
+    }
+}

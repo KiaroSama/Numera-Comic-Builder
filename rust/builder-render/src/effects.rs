@@ -1,0 +1,207 @@
+//! Map detachable lettering through a local homography and curved baseline.
+//! White occlusion-mask pixels hide lettering. Zero leaves it visible.
+use super::{Region, raster::Raster};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+fn identity() -> [f64; 9] {
+    [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+}
+fn white() -> u8 {
+    255
+}
+#[derive(Serialize, Deserialize)]
+pub struct TextEffect {
+    #[serde(default = "identity")]
+    pub matrix: [f64; 9],
+    #[serde(default)]
+    pub bend_px: f64,
+    #[serde(default)]
+    pub outline_px: u8,
+    #[serde(default = "white")]
+    pub outline_ink: u8,
+    #[serde(default)]
+    pub occlusion: Option<String>,
+}
+fn project(m: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
+    let d = m[6] * x + m[7] * y + m[8];
+    if d <= 1e-8 {
+        return None;
+    }
+    Some((
+        (m[0] * x + m[1] * y + m[2]) / d,
+        (m[3] * x + m[4] * y + m[5]) / d,
+    ))
+}
+fn inverse(m: &[f64; 9]) -> Result<[f64; 9]> {
+    let [a, b, c, d, e, f, g, h, i] = *m;
+    let inv = [
+        e * i - f * h,
+        c * h - b * i,
+        b * f - c * e,
+        f * g - d * i,
+        a * i - c * g,
+        c * d - a * f,
+        d * h - e * g,
+        b * g - a * h,
+        a * e - b * d,
+    ];
+    let det = a * inv[0] + b * inv[3] + c * inv[6];
+    ensure!(
+        det.is_finite() && det.abs() > 1e-10,
+        "Text homography is singular"
+    );
+    Ok(inv.map(|v| v / det))
+}
+fn sample(mask: &[u8], width: usize, height: usize, x: f64, y: f64) -> u8 {
+    let x = x - 0.5;
+    let y = y - 0.5;
+    let ix = x.floor() as i64;
+    let iy = y.floor() as i64;
+    let dx = x - ix as f64;
+    let dy = y - iy as f64;
+    let mut v = 0.;
+    for (by, fy) in [(0, 1. - dy), (1, dy)] {
+        for (bx, fx) in [(0, 1. - dx), (1, dx)] {
+            let u = ix + bx;
+            let vpos = iy + by;
+            if u >= 0 && vpos >= 0 && (u as usize) < width && (vpos as usize) < height {
+                v += f64::from(mask[vpos as usize * width + u as usize]) * fx * fy;
+            }
+        }
+    }
+    v.round().clamp(0., 255.) as u8
+}
+pub fn render(
+    page: &mut Raster,
+    support: &mut [u8],
+    r: &Region,
+    effect: &TextEffect,
+    mut base: Vec<u8>,
+    occlusion: Option<&Raster>,
+) -> Result<Option<[u32; 4]>> {
+    ensure!(
+        effect.matrix.iter().all(|x| x.is_finite())
+            && effect.bend_px.is_finite()
+            && effect.outline_px <= 16,
+        "Invalid text effect parameters"
+    );
+    if let Some(m) = occlusion {
+        ensure!(
+            m.info.width == page.info.width
+                && m.info.height == page.info.height
+                && m.info.color_type == png::ColorType::Grayscale
+                && m.info.bit_depth == png::BitDepth::Eight,
+            "Occlusion requires an 8-bit grayscale mask matching the page"
+        );
+    }
+    let inv = inverse(&effect.matrix)?;
+    let rad = usize::from(effect.outline_px);
+    let pad = rad + 1;
+    let width = r.w as usize + 2 * pad;
+    let height = r.h as usize + 2 * pad;
+    let len = width
+        .checked_mul(height)
+        .context("Effect mask exceeds memory limits")?;
+    ensure!(
+        len <= super::raster::MAX_PIXELS,
+        "Effect mask exceeds the per-page pixel limit"
+    );
+    let mut padded = vec![0; len];
+    for (row, src) in base.chunks_exact(r.w as usize).enumerate() {
+        let start = (row + pad) * width + pad;
+        padded[start..start + src.len()].copy_from_slice(src);
+    }
+    base.clear();
+    drop(base);
+    let outline = if rad > 0 {
+        let mut mask = vec![0; len];
+        for y in pad..height - pad {
+            for x in pad..width - pad {
+                let cov = padded[y * width + x];
+                if cov == 0 {
+                    continue;
+                }
+                for dy in -(rad as isize)..=rad as isize {
+                    let radius = ((rad * rad) as f64 - (dy * dy) as f64).sqrt().floor() as usize;
+                    let start = (y.wrapping_add_signed(dy)) * width + x - radius;
+                    for dst in &mut mask[start..start + radius * 2 + 1] {
+                        *dst = (*dst).max(cov);
+                    }
+                }
+            }
+        }
+        Some(mask)
+    } else {
+        None
+    };
+    let outside = pad as f64;
+    let left = -outside;
+    let right = f64::from(r.w) + outside;
+    let top = -outside + effect.bend_px.min(0.);
+    let bottom = f64::from(r.h) + outside + effect.bend_px.max(0.);
+    let mut bounds = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
+        let (dx, dy) =
+            project(&effect.matrix, x, y).context("Text warp crosses projection horizon")?;
+        let px = dx + f64::from(r.x);
+        let py = dy + f64::from(r.y);
+        ensure!(
+            px.is_finite() && py.is_finite(),
+            "Text warp has non-finite bounds"
+        );
+        bounds = (
+            bounds.0.min(px),
+            bounds.1.min(py),
+            bounds.2.max(px),
+            bounds.3.max(py),
+        );
+    }
+    let x0 = bounds.0.floor().max(0.) as u32;
+    let y0 = bounds.1.floor().max(0.) as u32;
+    let x1 = (bounds.2.ceil() as u32).min(page.info.width);
+    let y1 = (bounds.3.ceil() as u32).min(page.info.height);
+    ensure!(x1 > x0 && y1 > y0, "Text transform lies outside the canvas");
+    let mut coverage = [u32::MAX, u32::MAX, 0, 0];
+    let mut any = false;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let Some((sx, mut sy)) = project(
+                &inv,
+                f64::from(x) + 0.5 - f64::from(r.x),
+                f64::from(y) + 0.5 - f64::from(r.y),
+            ) else {
+                continue;
+            };
+            let t = (sx / f64::from(r.w)).clamp(0., 1.);
+            sy -= 4. * effect.bend_px * t * (1. - t);
+            let index = y as usize * page.info.width as usize + x as usize;
+            let visible = occlusion.map_or(255, |m| 255 - m.pixels[index]);
+            let attenuate = |a: u8| ((u16::from(a) * u16::from(visible) + 127) / 255) as u8;
+            let outline_alpha = outline.as_ref().map_or(0, |m| {
+                attenuate(sample(m, width, height, sx + outside, sy + outside))
+            });
+            let fill = attenuate(sample(&padded, width, height, sx + outside, sy + outside));
+            let cov = fill.max(outline_alpha);
+            if cov == 0 {
+                continue;
+            }
+            page.paint(x, y, effect.outline_ink, outline_alpha);
+            page.paint(x, y, r.ink.unwrap_or(19), fill);
+            support[index] = support[index].max(cov);
+            any = true;
+            coverage = [
+                coverage[0].min(x),
+                coverage[1].min(y),
+                coverage[2].max(x + 1),
+                coverage[3].max(y + 1),
+            ];
+        }
+    }
+    Ok(any.then_some(coverage))
+}

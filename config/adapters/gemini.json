@@ -1,0 +1,8 @@
+{
+  "canonical_model_id": "gemini-3.1-flash-image",
+  "documentation": "https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image",
+  "transport": "generateContent",
+  "execution": "host-managed",
+  "live_verification": "requires a returned original",
+  "observed_reference_limit": null
+}

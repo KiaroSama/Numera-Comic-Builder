@@ -1,0 +1,336 @@
+use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
+use anyhow::{Context, Result, ensure};
+use builder_render::{ComposedPage, paint_shell, raster::Raster};
+use fontdue::{Font, FontSettings};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::Path,
+};
+
+struct Typeface {
+    bytes: Vec<u8>,
+    raster: Font,
+}
+type Fonts = BTreeMap<String, Typeface>;
+
+fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
+    let mut declared = HashSet::new();
+    for entry in &map.fonts {
+        let key = &entry.sha256;
+        ensure!(
+            model::is_hash(key) && declared.insert(key),
+            "Malformed or duplicate font entry"
+        );
+        if !fonts.contains_key(key) {
+            let path = format!("assets/fonts/{key}.ttf");
+            let bytes = fs::read(snapshot.path(&path)?)?;
+            ensure!(
+                builder_render::raster::sha(&bytes) == *key,
+                "Font digest mismatch: {path}"
+            );
+            let raster = Font::from_bytes(bytes.as_slice(), FontSettings::default())
+                .map_err(anyhow::Error::msg)?;
+            fonts.insert(key.clone(), Typeface { bytes, raster });
+        }
+    }
+    for region in &map.regions {
+        ensure!(
+            declared.contains(&region.font_sha256),
+            "Region {} uses an undeclared font",
+            region.region_id
+        );
+    }
+    Ok(())
+}
+
+fn replay_region(
+    r: &MappedRegion,
+    font: &Typeface,
+    painted: &mut Raster,
+    support: &mut [u8],
+    occlusion: Option<&Raster>,
+) -> Result<()> {
+    let bounds = r.bounds_px;
+    ensure!(
+        r.font_size_px.is_finite() && (6.0..=512.0).contains(&r.font_size_px),
+        "Invalid type size"
+    );
+    let face =
+        rustybuzz::Face::from_slice(&font.bytes, 0).context("Font shaping data is unreadable")?;
+    let editable = r.editable();
+    match &r.transform {
+        model::Transform::Affine(m) => ensure!(
+            *m == [1., 0., 0., 1., 0., 0.],
+            "Unsupported affine encoding"
+        ),
+        model::Transform::Effect { local_origin, .. } => ensure!(
+            *local_origin == [bounds.x, bounds.y],
+            "Inconsistent local effect origin"
+        ),
+    }
+    let mut base = editable
+        .effect
+        .as_ref()
+        .map(|_| vec![0u8; bounds.width as usize * bounds.height as usize]);
+    let mut extent: Option<(u32, u32, u32, u32)> = None;
+    let words = r.lines.iter().flat_map(|l| l.text.split_whitespace());
+    ensure!(
+        words.eq(r.text.split_whitespace()),
+        "Line text differs from editable text"
+    );
+    for line in &r.lines {
+        let mut buf = rustybuzz::UnicodeBuffer::new();
+        buf.push_str(&line.text);
+        buf.guess_segment_properties();
+        let shaped = rustybuzz::shape(&face, &[], buf);
+        ensure!(
+            shaped
+                .glyph_infos()
+                .iter()
+                .map(|x| x.glyph_id)
+                .eq(line.glyphs.iter().map(|g| u32::from(g.id))),
+            "Glyph sequence does not match the font and text"
+        );
+        for g in &line.glyphs {
+            ensure!(g.id != 0, "Unresolved font glyph");
+            let (metrics, coverage) = font.raster.rasterize_indexed(g.id, r.font_size_px);
+            ensure!(
+                (g.width, g.height) == (metrics.width, metrics.height),
+                "Glyph dimensions disagree with font"
+            );
+            if metrics.width == 0 || metrics.height == 0 {
+                continue;
+            }
+            let x = u32::try_from(g.x)?;
+            let y = u32::try_from(g.y)?;
+            let w = u32::try_from(metrics.width)?;
+            let h = u32::try_from(metrics.height)?;
+            ensure!(
+                x >= bounds.x
+                    && y >= bounds.y
+                    && x.checked_add(w)
+                        .is_some_and(|n| n <= bounds.x + bounds.width)
+                    && y.checked_add(h)
+                        .is_some_and(|n| n <= bounds.y + bounds.height),
+                "Glyph outside its region"
+            );
+            for (offset, &a) in coverage.iter().enumerate().filter(|(_, a)| **a != 0) {
+                let gx = x + (offset % metrics.width) as u32;
+                let gy = y + (offset / metrics.width) as u32;
+                if let Some(raw) = &mut base {
+                    let i =
+                        (gy - bounds.y) as usize * bounds.width as usize + (gx - bounds.x) as usize;
+                    raw[i] = raw[i].max(a);
+                    continue;
+                }
+                let i = gy as usize * painted.info.width as usize + gx as usize;
+                support[i] = support[i].max(a);
+                painted.paint(gx, gy, r.ink, a);
+                extent = Some(match extent {
+                    None => (gx, gy, gx + 1, gy + 1),
+                    Some((l, t, rr, b)) => (l.min(gx), t.min(gy), rr.max(gx + 1), b.max(gy + 1)),
+                });
+            }
+        }
+    }
+    if let (Some(raw), Some(effect)) = (base, &editable.effect) {
+        extent =
+            builder_render::paint_text_effect(painted, support, &editable, effect, raw, occlusion)?
+                .map(|[x, y, right, bottom]| (x, y, right, bottom));
+    }
+    let extent = extent.map(|(x, y, r, b)| Bounds {
+        x,
+        y,
+        width: r - x,
+        height: b - y,
+    });
+    ensure!(
+        extent == r.raster_support_px,
+        "Recorded support bounds differ from actual glyphs"
+    );
+    Ok(())
+}
+
+fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value> {
+    let prefix = model::revision_dir(p);
+    let map = s.map(p)?;
+    ensure!(
+        map.schema_version == 1
+            && map.page_id == p.id
+            && map.revision == p.revision
+            && map.source_pages == p.source_pages
+            && (map.width, map.height) == (p.width, p.height),
+        "Map does not match published page"
+    );
+    ensure!(
+        map.origin == "top-left"
+            && map.bounds == "half-open"
+            && map.text_support == "layers/text-mask.png",
+        "Unsupported coordinates or mask path"
+    );
+    let manifest: Value = model::read_json(&s.path(&format!("{prefix}/manifest.json"))?)?;
+    let index: Value = model::read_json(&s.path(&format!("{prefix}/index-entry.json"))?)?;
+    ensure!(
+        index == serde_json::to_value(p)?,
+        "Revision entry differs from published book"
+    );
+    ensure!(
+        manifest["page_id"] == p.id
+            && manifest["revision"] == p.revision
+            && manifest["width"] == p.width
+            && manifest["height"] == p.height
+            && manifest["source_pages"] == serde_json::to_value(&p.source_pages)?,
+        "Manifest belongs to a different revision or canvas"
+    );
+    let mask_path = format!("{prefix}/{}", map.text_support);
+    for (path, key, expected) in [
+        (&p.clean, "clean_sha256", &p.clean_sha256),
+        (&p.lettered, "lettered_sha256", &p.lettered_sha256),
+    ] {
+        ensure!(
+            model::field(&manifest, key)? == expected,
+            "Manifest has a stale {key}"
+        );
+        model::match_hash(s, path, expected)?;
+    }
+    ensure!(
+        map.clean_sha256 == p.clean_sha256
+            && map.lettered_sha256 == p.lettered_sha256
+            && map.art_sha256 == model::field(&manifest, "art_sha256")?,
+        "Text map has stale asset digests"
+    );
+    let art_path = format!("{prefix}/art.png");
+    model::match_hash(s, &art_path, &map.art_sha256)?;
+    model::match_hash(s, &mask_path, model::field(&manifest, "mask_sha256")?)?;
+    for (suffix, digest_key) in [
+        ("text-map.json", "text_map_sha256"),
+        ("text-map.md", "text_map_md_sha256"),
+        ("text-map.csv", "text_map_csv_sha256"),
+    ] {
+        let name = format!("{prefix}/{suffix}");
+        s.path(&name)?;
+        if manifest.get(digest_key).is_some() {
+            model::match_hash(s, &name, model::field(&manifest, digest_key)?)?;
+        }
+    }
+    load_fonts(s, &map, fonts)?;
+    let mut canvas = Raster::load(&s.path(&art_path)?)?;
+    ensure!(
+        (canvas.info.width, canvas.info.height) == (p.width, p.height),
+        "Original artwork dimensions differ"
+    );
+    let mut ids = HashSet::new();
+    for (i, r) in map.regions.iter().enumerate() {
+        ensure!(
+            model::valid_id(&r.region_id) && ids.insert(&r.region_id),
+            "Invalid or duplicate region ID"
+        );
+        ensure!(
+            r.reading_order == i + 1 && r.language == "en" && r.bounds_px.fits(p.width, p.height),
+            "Invalid region order, language or geometry"
+        );
+        ensure!(
+            r.tail.is_none_or(|[x, y]| x < p.width && y < p.height),
+            "Balloon tail outside canvas"
+        );
+        paint_shell(&mut canvas, &r.editable());
+    }
+    let clean = Raster::load(&s.path(&p.clean)?)?;
+    ensure!(
+        canvas.pixel_sha() == map.clean_pixel_sha256 && clean.pixel_sha() == map.clean_pixel_sha256,
+        "Disabling text does not reproduce the accepted clean page"
+    );
+    let mask = Raster::load(&s.path(&mask_path)?)?;
+    ensure!(
+        (mask.info.width, mask.info.height) == (p.width, p.height)
+            && mask.info.color_type == png::ColorType::Grayscale
+            && mask.info.bit_depth == png::BitDepth::Eight,
+        "Text mask must be an 8-bit coverage plane at native size"
+    );
+    let mut support = vec![0; mask.pixels.len()];
+    for r in &map.regions {
+        let font = fonts.get(&r.font_sha256).context("Missing region font")?;
+        ensure!(
+            r.occlusion_asset.is_some() == r.occlusion_sha256.is_some(),
+            "Incomplete occlusion asset digest"
+        );
+        let occlusion = if let (Some(asset), Some(hash)) = (&r.occlusion_asset, &r.occlusion_sha256)
+        {
+            ensure!(
+                *asset == format!("layers/{}-occlusion.png", r.region_id),
+                "Invalid occlusion asset"
+            );
+            let path = format!("{prefix}/{asset}");
+            model::match_hash(s, &path, hash)?;
+            Some(Raster::load(&s.path(&path)?)?)
+        } else {
+            None
+        };
+        replay_region(r, font, &mut canvas, &mut support, occlusion.as_ref())
+            .with_context(|| format!("Region {}", r.region_id))?;
+    }
+    ensure!(
+        support == mask.pixels,
+        "Stored mask differs from the union of rendered glyph coverage"
+    );
+    let stride = canvas.channels() * canvas.bytes_per_sample();
+    let mut changed = 0_u64;
+    for ((a, b), m) in clean
+        .pixels
+        .chunks_exact(stride)
+        .zip(canvas.pixels.chunks_exact(stride))
+        .zip(&support)
+    {
+        if a != b {
+            ensure!(*m > 0, "Unmasked pixel change");
+            changed += 1;
+        }
+    }
+    drop(clean);
+    let lettered = Raster::load(&s.path(&p.lettered)?)?;
+    ensure!(
+        canvas.pixel_sha() == map.lettered_pixel_sha256
+            && lettered.pixel_sha() == map.lettered_pixel_sha256,
+        "Applying recorded text does not reproduce the accepted lettered page"
+    );
+    ensure!(
+        manifest["bits_per_component"] == canvas.info.bit_depth as u8
+            && manifest["color_type"] == format!("{:?}", canvas.info.color_type)
+            && manifest["changed_pixels"] == changed
+            && manifest["unmasked_changed_pixels"] == 0,
+        "Manifest verification totals or sample model disagree"
+    );
+    let current_path = s.root.join("pages").join(&p.id).join("current.json");
+    let pointer_state = if !current_path.exists() {
+        "absent"
+    } else {
+        let pointer: Value = model::read_json(&s.path(&format!("pages/{}/current.json", p.id))?)?;
+        if pointer["revision"] == p.revision {
+            "current"
+        } else {
+            "differs_from_published_book"
+        }
+    };
+    Ok(
+        json!({"page_id":p.id,"revision":p.revision,"changed_pixels":changed,"unmasked_changed_pixels":0,"regions":map.regions.len(),"page_pointer":pointer_state}),
+    )
+}
+
+pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
+    let mut fonts = Fonts::new();
+    let pages = s
+        .book
+        .pages
+        .iter()
+        .map(|p| check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)))
+        .collect::<Result<Vec<_>>>()?;
+    s.finish()?;
+    Ok(
+        json!({"schema_version":1,"status":"verified","book_sha256":builder_render::raster::sha(&s.book_bytes),"page_count":pages.len(),"pages":pages}),
+    )
+}
+pub fn verify(book_dir: &Path) -> Result<Value> {
+    verify_snapshot(&Snapshot::open(book_dir)?)
+}

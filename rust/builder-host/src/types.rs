@@ -1,0 +1,165 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub role: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub accept_native_dimensions: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Budget {
+    pub book_images: u32,
+    pub chapter_images: u32,
+    #[serde(default)]
+    pub max_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub max_image_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub deadline_unix_s: Option<u64>,
+    #[serde(default = "one_attempt")]
+    pub max_attempts: u32,
+}
+
+fn one_attempt() -> u32 {
+    1
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Support {
+    Supported,
+    Unsupported,
+    #[default]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Capabilities {
+    pub evidence: Option<String>,
+    pub observed_unix_s: Option<u64>,
+    pub planning: Support,
+    pub ocr: Support,
+    pub vision: Support,
+    pub generation: Support,
+    pub editing: Support,
+    pub reference_inputs: Support,
+    pub max_references: Option<usize>,
+    pub original_retrieval: Support,
+    pub cancellation: Support,
+    pub idempotency: Support,
+    pub independent_review: Support,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderJobRequest {
+    pub job_id: String,
+    pub project_id: String,
+    pub chapter: String,
+    pub scene: String,
+    pub page: String,
+    #[serde(default)]
+    pub panel: Option<String>,
+    pub revision: u64,
+    pub source_sha256: String,
+    pub bible_sha256: String,
+    pub layout_sha256: String,
+    pub provider_id: String,
+    #[serde(default)]
+    pub canonical_model_id: Option<String>,
+    pub route_model_id: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    pub canvas: Canvas,
+    #[serde(default)]
+    pub references: Vec<Reference>,
+    pub budget: Budget,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Prepared,
+    SubmissionIntent,
+    Submitted,
+    Running,
+    UnknownOutcome,
+    CancelRequested,
+    Cancelled,
+    Failed,
+    Succeeded,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub request_sha256: String,
+    pub state: State,
+    #[serde(default)]
+    pub handle: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Evidence {
+    ManualImport,
+    HostReported,
+    LocalServiceReported,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultReceipt {
+    pub request_sha256: String,
+    pub attempt: u32,
+    pub provider_id: String,
+    pub route_model_id: String,
+    #[serde(default)]
+    pub canonical_model_id: Option<String>,
+    pub evidence: Evidence,
+    pub original: bool,
+    pub file_sha256: String,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub reference_sha256: Vec<String>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Job {
+    pub request: RenderJobRequest,
+    pub request_sha256: String,
+    pub prompt_sha256: String,
+    pub state: State,
+    pub attempt: u32,
+    pub updated_unix_s: u64,
+    pub handle: Option<String>,
+    pub result: Option<Value>,
+    #[serde(default)]
+    pub history: Vec<Value>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub(crate) struct Ledger {
+    pub jobs: BTreeMap<String, Job>,
+}

@@ -1,0 +1,305 @@
+use super::*;
+use image::{ImageDecoder, ImageReader};
+use pdf_oxide::PdfDocument;
+use std::cmp::Ordering;
+
+pub(super) fn image_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "jpg" | "jpeg" | "png" | "bmp" | "webp" | "tiff" | "tif"
+    )
+}
+pub(super) fn metadata(bytes: &[u8]) -> Result<(u32, u32, u8, String)> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let format = reader.format().context("Unknown image encoding")?;
+    let mut decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    ensure!(
+        w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS,
+        "Image dimensions exceed the supported bounds"
+    );
+    let rot = decoder.orientation()?.to_exif();
+    Ok((w, h, rot, format.to_mime_type().to_owned()))
+}
+fn frames(bytes: &[u8]) -> Result<Vec<(u32, u32, u8)>> {
+    let (w, h, o, m) = metadata(bytes)?;
+    if m != "image/tiff" {
+        return Ok(vec![(w, h, o)]);
+    }
+    let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes))?;
+    let mut out = vec![];
+    loop {
+        let (width, height) = d.dimensions()?;
+        ensure!(
+            u64::from(width) * u64::from(height) <= MAX_PIXELS,
+            "TIFF frame exceeds pixel limit"
+        );
+        let orientation = d
+            .find_tag_unsigned::<u16>(tiff::tags::Tag::Orientation)?
+            .unwrap_or(1);
+        ensure!((1..=8).contains(&orientation), "Invalid TIFF orientation");
+        out.push((width, height, orientation as u8));
+        ensure!(out.len() <= MAX_PAGES, "Too many TIFF frames");
+        if !d.more_images() {
+            break;
+        }
+        d.next_image()?;
+    }
+    Ok(out)
+}
+pub(super) fn append_image(
+    bytes: &[u8],
+    project: &Path,
+    sel: Selection,
+    label: &str,
+    offset: usize,
+    pages: &mut Vec<SourcePage>,
+) -> Result<usize> {
+    let fmt = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()?
+        .format()
+        .context("Unknown image format")?;
+    let frame_data = frames(bytes)?;
+    let count = frame_data.len();
+    for (i, (w, h, orientation)) in frame_data.into_iter().enumerate() {
+        let n = offset + i + 1;
+        if !sel.contains(n) {
+            continue;
+        }
+        let mut p = SourcePage::new(n, label);
+        let loc = json!({"member":label,"frame":i+1,"orientation":orientation,"coordinate_space":"encoded_pixels","rect":[0,0,w,h]});
+        p.geometry = Some(loc.clone());
+        let key = picture(
+            &mut p,
+            project,
+            bytes,
+            fmt.to_mime_type(),
+            (w, h),
+            loc.clone(),
+        )?;
+        review(
+            &mut p,
+            "Image page needs vision or reviewed OCR",
+            json!({"asset":key,"source":loc}),
+        );
+        pages.push(p);
+    }
+    Ok(count)
+}
+pub(super) fn single_image(
+    bytes: &[u8],
+    project: &Path,
+    sel: Selection,
+    label: &str,
+) -> Result<(usize, Vec<SourcePage>)> {
+    let mut p = vec![];
+    let n = append_image(bytes, project, sel, label, 0, &mut p)?;
+    Ok((n, p))
+}
+pub(super) fn natural(a: &str, b: &str) -> Ordering {
+    fn chunks(s: &str) -> Vec<&str> {
+        let mut out = vec![];
+        let mut start = 0;
+        let mut prev = None;
+        for (i, c) in s.char_indices() {
+            let digit = c.is_ascii_digit();
+            if prev.is_some_and(|v| v != digit) {
+                out.push(&s[start..i]);
+                start = i;
+            }
+            prev = Some(digit)
+        }
+        out.push(&s[start..]);
+        out
+    }
+    let ac = chunks(a);
+    let bc = chunks(b);
+    for (a, b) in ac.iter().zip(&bc) {
+        let ord = if a.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && b.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        {
+            let left = a.trim_start_matches('0');
+            let right = b.trim_start_matches('0');
+            left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+        } else {
+            a.to_lowercase().cmp(&b.to_lowercase())
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    ac.len().cmp(&bc.len()).then_with(|| a.cmp(b))
+}
+pub(super) fn ordered(mut members: Vec<String>, manifest: Option<&[u8]>) -> Result<Vec<String>> {
+    members.sort_by(|a, b| natural(a, b));
+    if let Some(bytes) = manifest {
+        let order: Vec<String> = serde_json::from_slice(bytes)
+            .context("order.json must contain an array of image names")?;
+        ensure!(
+            order.len() == members.len()
+                && order.iter().collect::<HashSet<_>>() == members.iter().collect(),
+            "order.json must list each image exactly once"
+        );
+        return Ok(order);
+    }
+    Ok(members)
+}
+pub(super) fn folder(
+    root: &Path,
+    project: &Path,
+    sel: Selection,
+) -> Result<(Vec<u8>, usize, Vec<SourcePage>)> {
+    let mut list = vec![];
+    for entry in fs::read_dir(root)? {
+        let e = entry?;
+        if e.file_type()?.is_file() && image_ext(&extension(&e.path())) {
+            list.push(name(&e.path())?)
+        }
+    }
+    ensure!(
+        !list.is_empty() && list.len() <= MAX_PAGES,
+        "Image folder is empty or exceeds the file limit"
+    );
+    let manifest = root.join("order.json");
+    let order = if manifest.is_file() {
+        Some(bounded(fs::File::open(manifest)?, MAX_ENTRY)?)
+    } else {
+        None
+    };
+    let mut inventory = vec![];
+    let mut pages = vec![];
+    let mut total = 0;
+    let mut consumed = 0u64;
+    for label in ordered(list, order.as_deref())? {
+        let bytes = read_member_path(root, &label)?;
+        consumed += bytes.len() as u64;
+        ensure!(consumed <= MAX_FILE, "Image folder exceeds input limit");
+        let path = original(project, &bytes)?;
+        inventory.push(json!({"name":label,"original":path}));
+        total += append_image(&bytes, project, sel, &label, total, &mut pages)?;
+    }
+    Ok((serde_json::to_vec(&inventory)?, total, pages))
+}
+
+pub(super) fn pdf(
+    bytes: &[u8],
+    project: &Path,
+    sel: Selection,
+) -> Result<(usize, Vec<SourcePage>)> {
+    let doc = PdfDocument::from_bytes(bytes.to_vec())
+        .context("Cannot open PDF; encrypted documents need an authorized unencrypted copy")?;
+    let count = doc.page_count()?;
+    let [first, last] = sel.check(count)?;
+    let mut pages = vec![];
+    for n in first..=last {
+        let i = n - 1;
+        let mut page = SourcePage::new(n, format!("pdf:page:{n}"));
+        let media = doc.get_page_visible_box(i)?;
+        let rotation = doc.get_page_rotation(i)?;
+        page.geometry = Some(
+            json!({"visible_box":[media.0,media.1,media.2,media.3],"units":"points","coordinate_space":"PDF native user space","rotation":rotation}),
+        );
+        match doc.extract_text_lines(i) {
+            Ok(lines) => {
+                for (k, line) in lines.into_iter().enumerate() {
+                    let b = line.bbox;
+                    span(
+                        &mut page,
+                        &line.text,
+                        "unclassified",
+                        "pdf_text_layer",
+                        json!({"page":n,"line":k+1,"rect":[b.x,b.y,b.width,b.height],"units":"PDF points"}),
+                    );
+                }
+            }
+            Err(e) => page
+                .warnings
+                .push(format!("Text layer could not be decoded: {e}")),
+        }
+        if page.spans.iter().any(|span| {
+            matches!(
+                span.script.as_str(),
+                "Arabic-script" | "mixed" | "Japanese-or-Han-script"
+            )
+        }) {
+            review(
+                &mut page,
+                "Verify script-specific reading order against the original page",
+                json!({"page":n,"scope":"text_reading_order"}),
+            );
+        }
+        let suspicious = page
+            .spans
+            .iter()
+            .any(|s| s.transcription.contains('\u{fffd}'));
+        if suspicious {
+            review(
+                &mut page,
+                "Text layer contains unmapped characters",
+                json!({"page":n}),
+            );
+        }
+        match doc.page_image_handles(i) {
+            Ok(images) => {
+                for image in images {
+                    let b = image.bbox;
+                    let loc = json!({"page":n,"paint_order":image.paint_order,"rect":[b.x,b.y,b.width,b.height],"rotation":image.rotation_degrees,"bits_per_component":image.bits_per_component});
+                    let region = json!({"page":n,"image":image.paint_order,"rect":[b.x,b.y,b.width,b.height]});
+                    if u64::from(image.width) * u64::from(image.height) > MAX_PIXELS
+                        || image.byte_size_compressed > MAX_ENTRY
+                    {
+                        review(&mut page, "Embedded image exceeds decode limits", region);
+                        continue;
+                    }
+                    let extracted = (|| -> Result<()> {
+                        let raw = image.raw_compressed_bytes()?;
+                        let raw_hash = asset(project, &raw)?;
+                        let mut locator = loc;
+                        locator["stream_sha256"] = json!(raw_hash);
+                        let (data, kind) = if raw.starts_with(&[255, 216, 255]) {
+                            (raw, "image/jpeg")
+                        } else {
+                            (image.decode()?.to_png_bytes()?, "image/png")
+                        };
+                        picture(
+                            &mut page,
+                            project,
+                            &data,
+                            kind,
+                            (image.width, image.height),
+                            locator,
+                        )?;
+                        Ok(())
+                    })();
+                    if let Err(e) = extracted {
+                        page.warnings
+                            .push(format!("Embedded image unavailable: {e}"));
+                    }
+                    review(
+                        &mut page,
+                        "Classify the image as illustration, scan, or text already covered by the PDF text layer",
+                        region,
+                    );
+                }
+            }
+            Err(e) => {
+                page.warnings
+                    .push(format!("PDF image extraction failed: {e}"));
+                review(
+                    &mut page,
+                    "Review PDF visually for unextracted images",
+                    json!({"page":n}),
+                );
+            }
+        }
+        if page.spans.is_empty() && page.review_regions.is_empty() {
+            review(
+                &mut page,
+                "No usable text; review the rendered page",
+                json!({"page":n}),
+            );
+        }
+        pages.push(page);
+    }
+    Ok((count, pages))
+}

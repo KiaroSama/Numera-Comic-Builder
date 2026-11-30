@@ -1,0 +1,20 @@
+{
+  "name": "numera-comic-builder-tools",
+  "interface": {
+    "displayName": "Numera Comic Builder"
+  },
+  "plugins": [
+    {
+      "name": "numera-comic-builder",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

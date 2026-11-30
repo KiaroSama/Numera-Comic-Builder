@@ -1,0 +1,214 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+#[derive(Parser)]
+#[command(
+    name = "numera-comic-builder",
+    version,
+    about = "Adapt a novel with a host agent, letter original art and export paired editions."
+)]
+pub struct Cli {
+    #[arg(long, global = true, default_value = ".")]
+    pub project: PathBuf,
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub cmd: Command,
+}
+#[derive(Subcommand)]
+pub enum Command {
+    Init {
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "manga")]
+        style: String,
+        #[arg(long, default_value = "rtl")]
+        direction: String,
+    },
+    Import {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        first: usize,
+        #[arg(long)]
+        last: Option<usize>,
+    },
+    Ocr {
+        #[arg(long)]
+        receipt: PathBuf,
+    },
+    Inspect,
+    Doctor,
+    Reference {
+        #[command(subcommand)]
+        action: RefAction,
+    },
+    Plan {
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+    },
+    Jobs {
+        #[command(subcommand)]
+        action: Job,
+    },
+    Compose {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    Build {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    Resume {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    Text {
+        #[command(subcommand)]
+        action: TextAction,
+    },
+    Review {
+        #[arg(long)]
+        book: Option<PathBuf>,
+        #[arg(long)]
+        reviewer: Option<String>,
+        #[arg(long)]
+        decision: Option<String>,
+        #[arg(long)]
+        evidence: Option<PathBuf>,
+    },
+    Repair {
+        #[arg(long)]
+        finding: String,
+        #[arg(long)]
+        worker: String,
+        #[arg(long)]
+        book: Option<PathBuf>,
+    },
+    Verify {
+        #[arg(long)]
+        book: Option<PathBuf>,
+    },
+    Export {
+        #[arg(long)]
+        book: Option<PathBuf>,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value = "lettered")]
+        edition: String,
+        #[arg(long, default_value = "max")]
+        quality: String,
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    DeviceCheck {
+        #[arg(long)]
+        clean: PathBuf,
+        #[arg(long)]
+        lettered: PathBuf,
+        #[arg(long)]
+        mask: PathBuf,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    VerifyPlugins {
+        #[arg(long, default_value = ".")]
+        source: PathBuf,
+    },
+    Install {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        destination: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    Update {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        destination: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    Uninstall {
+        #[arg(long)]
+        destination: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+#[derive(Subcommand)]
+pub enum RefAction {
+    Add {
+        #[arg(long)]
+        character: String,
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long, default_value = "identity")]
+        role: String,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long)]
+        locked: bool,
+    },
+    List,
+}
+#[derive(Subcommand)]
+pub enum Job {
+    Prepare {
+        #[arg(long)]
+        request: PathBuf,
+    },
+    List,
+    Payload {
+        #[arg(long)]
+        job: String,
+    },
+    Reconcile {
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        observation: PathBuf,
+    },
+    Accept {
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        receipt: PathBuf,
+        #[arg(long)]
+        original: PathBuf,
+    },
+    SubmitLocal {
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        endpoint: String,
+    },
+}
+#[derive(Subcommand)]
+pub enum TextAction {
+    Set {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        page: String,
+        #[arg(long)]
+        region: String,
+        #[arg(long)]
+        text: String,
+    },
+    Import {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        changes: PathBuf,
+    },
+}

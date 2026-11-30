@@ -1,0 +1,27 @@
+{
+  "name": "numera-comic-builder",
+  "version": "0.1.0",
+  "description": "Adapt a novel into illustrated English pages with editable lettering, source references and paired editions.",
+  "author": {
+    "name": "KiaroSama",
+    "url": "https://github.com/KiaroSama"
+  },
+  "homepage": "https://github.com/KiaroSama/Numera-Comic-Builder",
+  "repository": "https://github.com/KiaroSama/Numera-Comic-Builder",
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "manga",
+    "comics",
+    "manhwa",
+    "storyboard",
+    "lettering",
+    "rust"
+  ],
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "displayName": "Numera Comic Builder",
+  "suggestedPrompts": [
+    "Adapt my source into an English manga.",
+    "Re-letter a page using its text map.",
+    "Export the finished and translation editions."
+  ]
+}

@@ -1,0 +1,3 @@
+sGrey-v4.icc and sRGB-v4.icc, by Clinton Ingram, are distributed under CC0-1.0.
+https://github.com/saucecontrol/Compact-ICC-Profiles/tree/bdd84663061bc4ae95ca70decff54f581e27f702
+https://creativecommons.org/publicdomain/zero/1.0/
