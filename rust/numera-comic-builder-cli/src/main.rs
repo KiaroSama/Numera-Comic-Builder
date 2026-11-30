@@ -78,14 +78,26 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 locked,
             } => project::reference(&root, character, &input, role, from, until, locked)?,
         },
-        Command::Plan { manifest } => {
-            if let Some(p) = manifest {
-                builder_core::audit(&builder_io::inspect(&root)?, &p)?
-            } else {
-                project::prepare_plan(&root)?
+        Command::Plan {
+            manifest,
+            storyboard,
+            beat_brief,
+        } => match (manifest, storyboard, beat_brief) {
+            (Some(path), _, _) => builder_core::audit(&builder_io::inspect(&root)?, &path)?,
+            (_, Some(path), _) => {
+                builder_core::storyboard(&builder_io::inspect(&root)?, &root, &path)?
             }
-        }
+            (_, _, Some(path)) => builder_host::beat_brief(&root, &path)?,
+            _ => project::prepare_plan(&root)?,
+        },
         Command::Jobs { action } => match action {
+            Job::LayoutTemplate {
+                template,
+                width,
+                height,
+                direction,
+            } => builder_host::layout_template(&template, width, height, &direction)?,
+            Job::Brief { spec, dialect } => builder_host::geometry_recipe(&root, &spec, &dialect)?,
             Job::PreflightPage { spec } => builder_host::page_preflight(&root, &spec)?,
             Job::PreparePage { spec } => builder_host::page_prepare(&root, &spec)?,
             Job::PageAssets { plan } => builder_host::page_assets(&root, &plan)?,

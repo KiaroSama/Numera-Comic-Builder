@@ -8,7 +8,7 @@ A project directory holds private source material, working decisions and generat
 | `sources/originals/` | Byte-preserved imported source files. |
 | `sources/extraction/current.json`, `sources/extraction/revisions/` | Pointer and immutable source indexes, with an inclusive selected range, locators, spans, illustrations and review regions. |
 | `assets/sha256/` | Immutable content-addressed assets including imported illustrations or reference material. |
-| `assets/cast/<sha256>.png` | Original turnaround PNGs by file digest. A sheet registration digest also binds its six views, sources and appearance states. |
+| `assets/cast/<sha256>.png` | Exact color, monochrome and sketch PNGs stored by file digest. A separate sheet registration digest binds view rectangles, origin, source records and appearance states. |
 | `assets/assembled/<sha256>.png` | Native-scale grayscale page or panel assembly. Its returned receipt lists the source digest, crop and destination for each part. |
 | `references/history/` | Revisioned references with character ID, role, digest, optional validity interval and lock flag. |
 | `planning/source-work.json` | Worklist for external story planning. Span IDs connect the source to an editorial plan. |

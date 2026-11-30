@@ -32,3 +32,9 @@ Use `jobs preflight-page --spec FILE` before sending any image. The spec contain
 If the union fits, use the single page job. If it exceeds capacity, or the same character needs two appearance states on one page, the planner creates a job for each panel. A panel that exceeds capacity on its own must be replanned. The error names that panel and its reference files. Do not omit a character or sheet to make it fit.
 
 Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the normal payload, receipt and visual-review steps. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.
+
+## Upstream layout and style data
+
+TT_AutoManga's `hero-br-4`, `hero-br-wide`, and `hero-splash` layouts provide native pixel placements for the chosen canvas. Choose the reading direction before assigning story beats to the slots. Retain the returned `source_slot` and `rect` when turning the template into a page plan.
+
+To request StoryDiffusion's bundled line-art or comic-book art direction, set `style_preset` on the job to `storydiffusion_line_art` or `storydiffusion_comic_book`. The payload lists the selected upstream data under `style_guidance`. Its drawing prompt includes the exact selected positive style and the visual exclusions. This works through the current host image tool.

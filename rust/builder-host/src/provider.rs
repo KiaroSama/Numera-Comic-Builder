@@ -11,12 +11,7 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
         let job = current(ledger, id)?;
         let r = &job.request;
         check_request(r, root)?;
-        let mut prompt = r.prompt.clone();
-        prompt.push_str(&crate::cast_gate::instructions(r, ledger, root)?);
-        for c in &r.constraints {
-            prompt.push('\n');
-            prompt.push_str(c);
-        }
+        let (prompt, style) = crate::upstream::effective_prompt(r, ledger, root)?;
         let parameters = match r.provider_id.as_str() {
             "google" => {
                 let mut parts = vec![json!({"text":prompt})];
@@ -66,7 +61,7 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
             }
         };
         Ok(
-            json!({"job_id":id,"request_sha256":job.request_sha256,"target_canvas":r.canvas,"transport":parameters,"execution":"prepared_only"}),
+            json!({"job_id":id,"request_sha256":job.request_sha256,"target_canvas":r.canvas,"transport":parameters,"execution":"prepared_only","style_guidance":style}),
         )
     })
 }

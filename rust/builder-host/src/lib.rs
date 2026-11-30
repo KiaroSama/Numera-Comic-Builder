@@ -9,7 +9,9 @@ mod page_types;
 mod pages;
 mod provider;
 mod storage;
+pub mod story_geometry;
 pub mod types;
+mod upstream;
 
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
@@ -22,6 +24,8 @@ pub use cast::{cast_list, cast_register, cast_review};
 pub use local::submit_local;
 pub use pages::{page_assets, page_preflight, page_prepare};
 pub use provider::provider_request;
+pub use story_geometry::geometry_recipe;
+pub use upstream::{beat_brief, layout_template};
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -52,6 +56,9 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
             valid_id(s),
             "Invalid job, book, scene, page or provider identifier"
         );
+    }
+    if let Some(style) = req.style_preset.as_deref() {
+        upstream::style(style)?;
     }
     if let Some(s) = &req.panel {
         ensure!(valid_id(s), "Invalid panel identifier");

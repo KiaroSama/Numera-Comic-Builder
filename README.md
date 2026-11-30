@@ -1,51 +1,166 @@
+<div align="center">
+
 # Numera Comic Builder
 
-[![CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/ci.yml?label=CI&branch=main&style=flat-square&color=1B5E20)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
-[![Gitleaks](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/gitleaks.yml?label=Gitleaks&branch=main&style=flat-square&color=7B1FA2)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/gitleaks.yml)
-[![Release](https://img.shields.io/github/v/release/KiaroSama/Numera-Comic-Builder?include_prereleases&label=release&style=flat-square&color=2354A4)](https://github.com/KiaroSama/Numera-Comic-Builder/releases)
-[![Rust](https://img.shields.io/badge/Rust-1.100.1-B7410E?logo=rust&style=flat-square&color=B7410E)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/rust-toolchain.toml)
-[![Release targets](https://img.shields.io/badge/targets-Windows%20%7C%20Linux%20x64%20%26%20arm64-005A9E?style=flat-square&color=005A9E)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/release.md)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-775500?style=flat-square&color=775500)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/LICENSE)
-[![Repository size](https://img.shields.io/github/repo-size/KiaroSama/Numera-Comic-Builder?label=repo%20size&style=flat-square&color=6A4C93)](https://github.com/KiaroSama/Numera-Comic-Builder/tree/main)
-[![PDF](https://img.shields.io/badge/export-PDF-9F1739?style=flat-square&color=9F1739)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/project-format.md)
-[![Comics](https://img.shields.io/badge/export-CBZ%20%7C%20EPUB-315845?style=flat-square&color=315845)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/project-format.md)
-[![Lettering](https://img.shields.io/badge/lettering-English-6A4700?style=flat-square&color=6A4700)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/architecture.md)
-[![Plug-in packages](https://img.shields.io/badge/packages-5%20host%20formats-3D3F99?style=flat-square&color=3D3F99)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md)
-[![Sponsor](https://img.shields.io/badge/Donate-support%20the%20author-A23878?style=flat-square&color=A23878)](#donate)
+Adapt novels into English manga, comics and webtoons with original artwork, editable lettering and a matching clean edition.
 
-Numera Comic Builder adapts novels into monochrome English manga and comics. The Rust CLI keeps the original artwork, renders editable lettering onto a second edition and exports both editions for reading and translation.
+[![CI status](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/ci.yml?branch=main&style=flat-square&color=16a34a)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/KiaroSama/Numera-Comic-Builder?style=flat-square&color=2563eb)](LICENSE)
+[![Latest tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Comic-Builder/tags)
+[![Latest release](https://img.shields.io/github/v/release/KiaroSama/Numera-Comic-Builder?include_prereleases&style=flat-square&color=dc2626&label=release)](https://github.com/KiaroSama/Numera-Comic-Builder/releases)
+[![Workspace tests](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520quality%2520and%2520fixtures%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
+[![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](rust-toolchain.toml)
+[![Windows and Linux, x64 and arm64](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%28x64%20%7C%20arm64%29-0891b2?style=flat-square)](#install)
+[![Five plugin formats and portable CLI](https://img.shields.io/badge/install-5%20plugins%20%7C%20portable%20CLI-4f46e5?style=flat-square)](#install)
+[![English documentation](https://img.shields.io/badge/docs-English-0284c7?style=flat-square)](docs/specification.md)
+[![Repository size](https://img.shields.io/github/repo-size/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ca8a04)](#workspace-layout)
+[![Rust and optional wgpu](https://img.shields.io/badge/runtime-Rust%20%7C%20optional%20wgpu-059669?style=flat-square)](#architecture)
+[![Manga, manhwa, manhua, and comics](https://img.shields.io/badge/scope-manga%20%7C%20manhwa%20%7C%20manhua%20%7C%20comics-e11d48?style=flat-square)](#overview)
+[![Six stages and eight editorial roles](https://img.shields.io/badge/workflow-6%20stages%20%7C%208%20roles-7c3aed?style=flat-square)](docs/specification.md#142-six-stages-eight-role-entries)
+[![Trial and stable release policy](https://img.shields.io/badge/releases-trial%20%7C%20stable%20policy-b45309?style=flat-square)](#releases-and-tags)
+[![Support donations](https://img.shields.io/badge/Support-donations-d04a9a)](#donate)
 
-## Installation
+</div>
 
-Download a platform archive from [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) after the corresponding CI and publication checks pass. Extract it to a directory you control. The executable is under `bin/`. See [release verification](docs/release.md) for checksums and signature evidence.
+## Overview
 
-For an agent workflow, install the Claude Code plug-in or load the Codex skill. Cursor, Antigravity and Agent Plugins manifests use the same skill bundle. [Platform checks and install locations](docs/plugin-compatibility.md)
+Builder takes a source range, keeps its original files and gives the agent a worklist of passages that need adaptation. The host reads the story, plans the panels, generates text-free art and submits the actual results. The Rust CLI ties them to their sources, places English lettering and exports the book.
 
-## Build a book
+A reader edition and a translation edition come from the same artwork. The translation edition retains the balloon shells with their wording removed. Each page has editable text and maps in JSON, CSV and Markdown. Manga, Western comic, manhwa, manhua and webtoon are available project styles. The default is monochrome manga with right-to-left reading order. [See the finished book structure](docs/project-format.md)
 
-Use a project directory for the source and model artwork. The internal project preserves imported originals, the selected physical page range, the English script and rendered editions.
+## Install
+
+Look for the archive for your processor and operating system on the [Releases page](https://github.com/KiaroSama/Numera-Comic-Builder/releases). The trial and stable channels have different verification procedures. During development, a successful main-branch CI run offers time-limited, single-executable test artifacts. Use a checkout of that exact commit alongside a test executable for the skill and its package resources. [Verify a release](docs/release.md) · [Browse native CI artifacts](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+
+| Platform | Release archive suffix | Executable after extraction |
+| --- | --- | --- |
+| Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` | `bin/numera-comic-builder` |
+| Linux arm64 | `aarch64-unknown-linux-gnu.tar.gz` | `bin/numera-comic-builder` |
+| Windows x64 | `x86_64-pc-windows-msvc.zip` | `bin/numera-comic-builder.exe` |
+| Windows arm64 | `aarch64-pc-windows-msvc.zip` | `bin/numera-comic-builder.exe` |
+
+A portable archive needs no Rust toolchain. Run these from its extracted directory on Linux. On Windows, use `.\bin\numera-comic-builder.exe` in PowerShell 7.
 
 ```sh
-numera-comic-builder --project my-book init --title "Example novel"
-numera-comic-builder --project my-book import --input source.pdf --first 1 --last 40
+./bin/numera-comic-builder --version
+./bin/numera-comic-builder doctor
+./bin/numera-comic-builder verify-plugins --source .
+```
+
+To copy the portable package to another directory, inspect the changes with `install --source . --destination DEST --dry-run`. Remove `--dry-run` when the destination is correct. Use `update --source . --destination DEST` for an existing installation and `uninstall --destination DEST` to remove files owned by Builder. Update and uninstall also accept `--dry-run`. Keep each book's work directory separate from the installation. [Installer ownership and recovery](docs/plugin-compatibility.md#portable-installation)
+
+### Use the skill in an agent host
+
+| Host format | Entry point | Evidence |
+| --- | --- | --- |
+| Agent Plugins | [Package](plugin.json) · [Marketplace](.agents/plugins/marketplace.json) | Public package schema validated. |
+| Claude Code | [Plugin](.claude-plugin/plugin.json) · [Marketplace](.claude-plugin/marketplace.json) | Native package validation found the skills and commands. |
+| Codex | [Plugin](.codex-plugin/plugin.json) | Local marketplace addition and installation tested. |
+| Cursor | [Plugin](.cursor-plugin/plugin.json) | Packaged manifest. Native installation needs a host test. |
+| Antigravity | [Plugin](.antigravity-plugin/plugin.json) | Public schema validated. Native installation needs a host test. |
+
+Use the following commands with the corresponding host installed. The binary and the host skill have separate entry points. For an agent without a package loader, open the [canonical skill](skills/numera-comic-builder/SKILL.md) from the checkout.
+
+```sh
+claude plugin marketplace add KiaroSama/Numera-Comic-Builder
+claude plugin install numera-comic-builder@numera-comic-builder-tools
+
+codex plugin marketplace add /absolute/path/to/Numera-Comic-Builder
+codex plugin add numera-comic-builder@numera-comic-builder-tools
+```
+
+The host supplies its authenticated image-generation tool. For a local workflow, connect a service implementing Builder's loopback exchange contract. The package includes the CLI and skills. Model accounts, weights, and OCR services have their own requirements. [Model and host matrix](docs/compatibility.md) · [Loopback service contract](skills/numera-comic-builder/references/local-service.md)
+
+## Usage
+
+The examples below assume the executable is on `PATH`. Start a book in a private directory. With a PDF, `--first` and `--last` include both physical pages and count covers.
+
+```sh
+numera-comic-builder --project my-book init --title "The Water Clock" --style manga --direction rtl
+numera-comic-builder --project my-book import --input novel.pdf --first 1 --last 40
+numera-comic-builder --project my-book inspect
 numera-comic-builder --project my-book plan
 ```
 
-1. Resolve extraction and reading-order issues. Prepare the script and page plan with the host.
-2. Render and review the depicted characters from six angles before making scene artwork. Bind the accepted cast revisions and costume states to the corresponding image job.
-3. Check the image host's reference capacity. When a whole page exceeds it, use bounded panel jobs. Keep the returned art, including any artwork revised during review.
-4. Assemble and letter the page. Use the printed text maps and readback to review the lettered and empty-balloon editions. Export with the desired format and quality.
+1. Resolve missing text, mixed reading order and source uncertainties. Link the English story beats to the span IDs in `planning/source-work.json`. Add panels and pages as the story requires.
+2. Approve each depicted character in the applicable story state before rendering that panel. The sheet needs color, monochrome and a drawn sketch with matching face front, three-quarter and profile views and full-body front, side and back views. Record the authority for the design and any inferred colors.
+3. Preflight the page against the selected host's reference capacity. The built-in host accepts up to five distinct images per request. If a whole page exceeds the limit, Builder can prepare individual panel jobs. Obtain the original art from the host, record the receipt and inspect the scene.
+4. Assemble at native scale, place lettering, verify both editions and review the exact revision. Export the named edition or an editable bundle. [Follow the walkthrough with actual JSON contracts](docs/getting-started.md)
 
-Follow the [native walkthrough](docs/getting-started.md) or load the [canonical skill](skills/numera-comic-builder/SKILL.md) for the full workflow. [Architecture](docs/architecture.md) · [Project format](docs/project-format.md) · [Known limitations](docs/known-limitations.md) · [Requirements and evidence](docs/requirements.md)
+| Command | Purpose |
+| --- | --- |
+| `init`, `doctor`, `inspect` | Create the project, inspect local capabilities, and read current source or book status. |
+| `import`, `ocr`, `plan` | Index the source, record reviewed OCR, prepare a worklist, prepare an Inkstone source-span beat brief or validate a scene storyboard against source facts and editorial approvals. |
+| `reference add/list`, `cast register/review/list` | Store source references and record six-view sheet revisions, appearance states and approval. |
+| `jobs layout-template` | Resolve a named TT_AutoManga panel layout into pixel rectangles for the current canvas and reading direction. |
+| `jobs preflight-page/prepare-page` | Check reference capacity and retain a whole-page or panel job plan. |
+| `jobs brief` | Prepare a DiffSensei or Story2Board recipe from a stored job and its geometry, ready for a separately installed compatible runner. |
+| `jobs prepare/list/payload/reconcile/accept/submit-local` | Prepare a request, inspect its payload, reconcile attempts, accept original bytes or call an explicit loopback service. |
+| `jobs page-assets/assemble-page`, `layout` | Recheck accepted originals, assemble a page and place panels and editable lettering regions. |
+| `compose`, `build`, `resume`, `text set/import` | Compose an edition pair from a manifest, resume composition or revise editable strings. |
+| `verify`, `device-check`, `review`, `repair` | Replay page composition, run the optional device comparison, inspect the book and record findings or decisions. |
+| `export` | Write a PDF, PNG, CBZ, fixed-layout EPUB, sliced webtoon or editable ZIP. |
+| `mcp serve`, `verify-plugins`, `install/update/uninstall` | Run the stdio MCP service, validate package resources and manage the portable installation. |
+
+Slash-separated command names in the table show alternatives. For example, run `numera-comic-builder jobs accept --help` for the arguments to accept a returned image. Use the global `--json` flag for compact JSON output.
+
+After composing, verifying and approving the book, choose an export. For a lossless PDF, compressed data retain the frozen page samples. MAX uses uncompressed page image streams and may need substantially more disk space. [Output details and file size](docs/performance.md)
+
+```sh
+numera-comic-builder --project my-book export --edition lettered --quality lossless --output delivery/reader.pdf
+numera-comic-builder --project my-book export --edition clean --quality lossless --output delivery/translation.pdf
+numera-comic-builder --project my-book export --kind editable --output delivery/book-editable.zip
+```
+
+## Architecture
+
+The host handles language, OCR when needed, image generation and visual decisions. Rust handles the source index, immutable files, request and review history, native page layout, lettering, paired-edition verification and export. The optional wgpu path compares clean and lettered page pixels against their mask. The output records whether hardware actually executed the comparison. [Data flow](docs/architecture.md) · [Reference selection and character review](docs/architecture.md#character-turnarounds-and-panel-approval)
+
+## Workspace layout
+
+| Path | Contents |
+| --- | --- |
+| [rust/](rust/) | CLI and libraries for intake, storage, host jobs, layout, rendering, verification, delivery, installation and MCP. |
+| [xtask/](xtask/) | Release layout, dependency inventory and package checks. |
+| [skills/](skills/) and [commands/](commands/) | Canonical Builder skill, editorial and image-exchange references, voice guide and host commands. |
+| [config/](config/) and [install/](install/) | Plugin metadata, adapter examples and portable package allowlist. |
+| [docs/](docs/) | [Specification](docs/specification.md), [implementation plan](docs/implementation-plan.md), [acceptance register](docs/requirements.md) and [provenance](docs/upstream-provenance.md). |
+
+## Logging
+
+An initialized book records command events in `logs/builder.jsonl`. Each record contains an RFC 3339 UTC timestamp, level and message. Warnings and errors also go to stderr. When reporting a problem, include the CLI version, command, exit status and a relevant log excerpt. A job ledger or provider payload can contain the original prompt, file paths or image data. Share a redacted excerpt when requesting support. [Recovery steps](docs/recovery.md) · [Issue tracker](https://github.com/KiaroSama/Numera-Comic-Builder/issues)
+
+## Testing and verification
+
+Main-branch CI checks formatting, Clippy, the locked Cargo workspace tests, and the release package contract. The four architecture jobs build the native executable, run its version command and check the packaged plugins. Gitleaks and CodeQL run in separate workflows. The badges link to current source and check results. [CI runs](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml) · [Gitleaks](.github/workflows/gitleaks.yml) · [CodeQL](.github/workflows/codeql.yml)
+
+A real-book test also needs the source range, reviewed cast, actual image receipts and an editorial readback of the final pages. The structural verifier checks both editions and their masks. A reader checks the translation, depicted action, speaker and balloon placement. [Verification and evidence](docs/verification.md) · [Requirements and remaining checks](docs/requirements.md)
+
+## Releases and tags
+
+Tags identify source revisions. The release workflow checks the tagged commit against a successful main-branch push build and a passing Gitleaks scan before staging archives. The initial trial channel uses unsigned packages. Stable publication requires protected signing, checksums, archive signatures and provenance. Use the tag, executable version and verification material from the release you download. [Tags](https://github.com/KiaroSama/Numera-Comic-Builder/tags) · [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [Verification commands](docs/release.md)
+
+## Limitations
+
+Scanned pages, vertical Japanese and complex Persian or mixed reading order need confirmed text and reading order from a capable host or reader. Automatic comparisons cannot authenticate visual likeness, translator judgment or reviewer independence. Native loader coverage varies by host. Whole-book peak memory, GPU speedups and named online model access need workload-specific measurement. [Known limitations](docs/known-limitations.md) · [Compatibility](docs/compatibility.md) · [Performance](docs/performance.md)
 
 ## Author
 
-KiaroSama and contributors.
+Kiaro Sama maintains Numera Comic Builder. [GitHub profile](https://github.com/KiaroSama)
 
 ## License
 
-GPL-3.0-or-later. Font and skill licenses accompany their resources.
+Copyright (c) Kiaro Sama. Released under the [GNU General Public License v3.0 or later](LICENSE).
 
 ## Donate
 
-See the repository owner's profile for support options.
+| Currency | Network | Address |
+| --- | --- | --- |
+| Bitcoin (BTC) | Bitcoin | `bc1qmth5m03pu5hujw5xw5jmywam3jj3sqwqupesdt` |
+| USDT, BNB, USDC, etc. | BEP20 | `0x0Bd0BA443a8B9cf15922bf7f0Bb0a4b495fD06Ef` |
+| USDT, TRX, USDC, etc. | TRC20 | `TWBA3xFTqgZAeAYMxqo85xWnzvty3DcAhw` |
+| Ethereum (ETH) | ERC20 | `0x0Bd0BA443a8B9cf15922bf7f0Bb0a4b495fD06Ef` |
+| TON | TON | `UQCN8Umo_OfOWqImZetQsrNStPcmLkMAKajFyiCOhso23NDb` |
+| Litecoin (LTC) | LTC | `ltc1qntqnnrunadurnw4cshv3qgspywrueyyeyngwuy` |
+| Solana (SOL) | Solana | `7B2wkczUjmkDhETwQuknBL8sUsbuV7nErxc317TmQuwR` |
+| Polygon (POL) | Polygon | `0x0Bd0BA443a8B9cf15922bf7f0Bb0a4b495fD06Ef` |

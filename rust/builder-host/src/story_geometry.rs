@@ -1,0 +1,268 @@
+//! Panel-local subject placement and continuity evidence shared by hosted and local renderers.
+mod recipes;
+
+use crate::page_types::Panel;
+use crate::storage::{bounded, content, sha};
+use crate::types::{Intent, Ledger, RenderJobRequest, State};
+use crate::{current, valid_id};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, fmt::Write, path::Path};
+
+pub use recipes::geometry_recipe;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoryGeometry {
+    panels: Vec<Shot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<Anchor>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Shot {
+    id: String,
+    frame: [u32; 4],
+    prompt: String,
+    #[serde(default)]
+    subjects: Vec<Subject>,
+    #[serde(default)]
+    dialogue: Vec<[f64; 4]>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Subject {
+    cast_id: String,
+    rect: [f64; 4],
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Anchor {
+    job_id: String,
+    request_sha256: String,
+    original_sha256: String,
+    panel_id: String,
+}
+
+impl Shot {
+    fn cast(&self) -> BTreeSet<&str> {
+        self.subjects.iter().map(|s| s.cast_id.as_str()).collect()
+    }
+}
+
+impl StoryGeometry {
+    pub(crate) fn check_plan(&self, panels: &[Panel]) -> Result<()> {
+        ensure!(
+            self.panels.len() == panels.len(),
+            "Geometry must describe every planned panel in reading order"
+        );
+        for (s, p) in self.panels.iter().zip(panels) {
+            ensure!(
+                s.id == p.id && s.frame == p.rect && s.prompt == p.prompt,
+                "Geometry differs from panel {} in ID, frame or drawing prompt",
+                p.id
+            );
+            ensure!(
+                s.cast() == p.cast_bindings.iter().map(|b| b.cast_id.as_str()).collect(),
+                "Subject placement differs from the visible cast in panel {}",
+                p.id
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn for_panel(&self, index: usize) -> Self {
+        let mut shot = self.panels[index].clone();
+        shot.frame[0] = 0;
+        shot.frame[1] = 0;
+        Self {
+            panels: vec![shot],
+            anchor: self.anchor.clone(),
+        }
+    }
+
+    fn validate(&self, r: &RenderJobRequest) -> Result<()> {
+        let panel_job = r.intent == Some(Intent::StoryPanel);
+        ensure!(
+            panel_job || r.intent == Some(Intent::StoryPage),
+            "Only a story request may carry subject geometry"
+        );
+        ensure!(
+            (1..=128).contains(&self.panels.len()),
+            "Expected one to 128 shot geometries"
+        );
+        if panel_job {
+            let first = &self.panels[0];
+            ensure!(
+                self.panels.len() == 1
+                    && r.panel.as_deref() == Some(&first.id)
+                    && first.frame == [0, 0, r.canvas.width, r.canvas.height],
+                "A panel job needs its own full-canvas shot"
+            );
+        }
+        let mut ids = BTreeSet::new();
+        let mut cast = BTreeSet::new();
+        for (i, s) in self.panels.iter().enumerate() {
+            ensure!(
+                valid_id(&s.id)
+                    && ids.insert(&s.id)
+                    && !s.prompt.trim().is_empty()
+                    && s.prompt.len() <= 8000,
+                "Invalid shot ID or prompt"
+            );
+            let [x, y, w, h] = s.frame;
+            ensure!(
+                w > 0
+                    && h > 0
+                    && x.checked_add(w).is_some_and(|n| n <= r.canvas.width)
+                    && y.checked_add(h).is_some_and(|n| n <= r.canvas.height),
+                "Shot {} falls outside the canvas",
+                s.id
+            );
+            ensure!(
+                self.panels[..i].iter().all(|p| {
+                    let [px, py, pw, ph] = p.frame;
+                    x + w <= px || px + pw <= x || y + h <= py || py + ph <= y
+                }),
+                "Overlapping shot frames at {}",
+                s.id
+            );
+            let visible = s.cast();
+            ensure!(
+                visible.len() == s.subjects.len() && visible.len() <= 64 && s.dialogue.len() <= 64,
+                "Duplicate subject or too many boxes in shot {}",
+                s.id
+            );
+            for rect in s.subjects.iter().map(|s| &s.rect).chain(&s.dialogue) {
+                corners(*rect)?;
+            }
+            cast.extend(visible);
+        }
+        ensure!(
+            cast == r.cast_bindings.iter().map(|b| b.cast_id.as_str()).collect(),
+            "The placed subjects must match the request's reviewed cast bindings"
+        );
+        Ok(())
+    }
+}
+
+fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
+    let [x, y, w, h] = rect;
+    ensure!(
+        rect.iter().all(|n| n.is_finite())
+            && x >= 0.0
+            && y >= 0.0
+            && w > 0.0
+            && h > 0.0
+            && x + w <= 1.0 + f64::EPSILON
+            && y + h <= 1.0 + f64::EPSILON,
+        "A panel-local box must be positive and within [0,1]"
+    );
+    Ok([x, y, (x + w).min(1.0), (y + h).min(1.0)])
+}
+
+fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Result<Shot> {
+    let previous = current(l, &a.job_id)?;
+    let p = &previous.request;
+    let different_scope = p.chapter != r.chapter
+        || p.scene != r.scene
+        || p.page != r.page
+        || p.panel
+            .as_ref()
+            .zip(r.panel.as_ref())
+            .is_some_and(|(a, b)| a != b);
+    ensure!(
+        p.job_id != r.job_id
+            && different_scope
+            && p.project_id == r.project_id
+            && matches!(p.intent, Some(Intent::StoryPage | Intent::StoryPanel))
+            && previous.state == State::Succeeded
+            && previous.request_sha256 == a.request_sha256,
+        "Continuity anchor needs a different accepted current story job in this project"
+    );
+    let result = previous
+        .result
+        .as_ref()
+        .context("Anchor has no accepted original")?;
+    let path = result["original"]
+        .as_str()
+        .context("Anchor original path missing")?;
+    ensure!(
+        result["receipt"]["request_sha256"] == a.request_sha256
+            && result["receipt"]["file_sha256"] == a.original_sha256
+            && result["receipt"]["width"] == p.canvas.width
+            && result["receipt"]["height"] == p.canvas.height
+            && sha(&bounded(&content(root, path)?, 128 << 20)?) == a.original_sha256,
+        "Anchor receipt or accepted original changed"
+    );
+    ensure!(
+        r.references
+            .iter()
+            .any(|rf| rf.role == "continuity" && rf.path == path && rf.sha256 == a.original_sha256),
+        "Attach the accepted anchor original as a continuity reference"
+    );
+    let shot = p
+        .geometry
+        .as_ref()
+        .and_then(|geometry| geometry.panels.iter().find(|s| s.id == a.panel_id))
+        .cloned()
+        .context("Anchor panel was not described by the original story job")?;
+    for cast in r
+        .cast_bindings
+        .iter()
+        .filter(|b| shot.subjects.iter().any(|s| s.cast_id == b.cast_id))
+    {
+        ensure!(
+            p.cast_bindings.iter().any(|b| b.cast_id == cast.cast_id
+                && b.revision == cast.revision
+                && b.sheet_sha256 == cast.sheet_sha256),
+            "Anchor depicts a superseded sheet for {}",
+            cast.cast_id
+        );
+    }
+    Ok(shot)
+}
+
+pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
+    let Some(g) = &r.geometry else {
+        return Ok(String::new());
+    };
+    g.validate(r)?;
+    let mut prompt = String::from(
+        "\nPanel frames use page pixels. Inside each panel, subject and empty dialogue boxes use normalized [left,top,right,bottom]. Preserve this placement and leave dialogue boxes unlettered.\n",
+    );
+    if let Some(a) = &g.anchor {
+        let s = anchor_shot(r, a, l, root)?;
+        let index = r
+            .references
+            .iter()
+            .position(|rf| rf.role == "continuity" && rf.sha256 == a.original_sha256)
+            .context("Missing continuity reference")?;
+        writeln!(
+            prompt,
+            "Continuity reference {} shows panel {} at pixel frame {:?}: {}.",
+            index + 1,
+            s.id,
+            s.frame,
+            s.prompt
+        )?;
+    }
+    for s in &g.panels {
+        writeln!(prompt, "Panel {} at {:?}: {}", s.id, s.frame, s.prompt)?;
+        for subject in &s.subjects {
+            writeln!(
+                prompt,
+                "Place {} at {:?}.",
+                subject.cast_id,
+                corners(subject.rect)?
+            )?;
+        }
+        for rect in &s.dialogue {
+            writeln!(prompt, "Reserve {:?} for dialogue.", corners(*rect)?)?;
+        }
+    }
+    Ok(prompt)
+}

@@ -1,0 +1,44 @@
+# Performance and resource use
+
+Image generation runs in the selected host or local service. Native layout, lettering and export run on the machine holding the project. Record the two costs separately. A host timeout can leave a job pending after service work has begun. [Image-job recovery](recovery.md#ambiguous-image-submission)
+
+## What has been timed
+
+GitHub's Linux quality job on revision `1541e2861365f2753611050178546744a263eb30` recorded the following step durations on 30 November 2026. The workspace test step included compilation and fixture execution. These timings describe that runner, cache and revision. [CI run 46478289979](https://github.com/KiaroSama/Numera-Comic-Builder/actions/runs/46478289979)
+
+| Hosted CI step | Elapsed time |
+| --- | ---: |
+| Clippy, workspace, all targets and features | 48 s |
+| Workspace tests, all targets and features | 107 s |
+| Verify release package contract | 4 s |
+
+For production measurements, record the exact binary version and SHA, CPU/GPU and driver, OS, image dimensions and sample depth, page count, output profile, elapsed time, peak resident memory and output bytes. Report the maximum page dimensions and number of pages for each run. This project has no measured production page rate, whole-book memory ceiling or GPU speedup in the public performance record.
+
+## CPU and GPU comparison
+
+The optional `device-check` command reads clean, lettered and mask PNGs and compares their decoded samples in tiles of 16,384 pixels. It records the first uncovered changed pixel, tile counts per device, the adapter, fallback reason and elapsed milliseconds. The PNG readers restrict a scanline to 8 MiB. The tile limit applies to this comparison. Other stages allocate buffers appropriate to their own operation. [Verifier](../rust/builder-gpu/src/lib.rs) · [PNG row handling](../rust/builder-gpu/src/read.rs)
+
+```sh
+numera-comic-builder --json device-check --device cpu --clean clean.png --lettered lettered.png --mask layers/text-mask.png
+numera-comic-builder --json device-check --device auto --clean clean.png --lettered lettered.png --mask layers/text-mask.png
+```
+
+Use the same three original files for both runs. Compare `valid`, `pixels_checked`, `changed_pixels` and `unmasked_changed_pixels` before comparing time. For a repeatable hardware claim, require positive `gpu_tiles`, the identified adapter and the exact binary digest. With the GPU feature enabled, explicit `--device gpu` fails when usable hardware cannot complete the check. An `auto` run can use CPU, GPU or both. [Cross-tile and transparent-pixel tests](../rust/builder-gpu/tests/verification.rs)
+
+## PDF storage and memory
+
+| PDF quality | Image data written |
+| --- | --- |
+| `low` | 8-bit JPEG, quality 65. Downsample long edges over 1,200 px. |
+| `medium` | 8-bit JPEG, quality 85. Downsample long edges over 2,400 px. |
+| `high` | 8-bit JPEG, quality 95 at native size. |
+| `lossless` | Native samples with Flate compression. Preserve supported color precision and alpha. |
+| `max` | Native uncompressed samples. A page with alpha gets a separate uncompressed mask. |
+
+For the JPEG presets, the exporter composites transparency over white. For a 2,000 × 3,000 page, 8-bit grayscale samples take 6,000,000 bytes before PDF objects and metadata. At the same dimensions, 16-bit RGBA uses 48,000,000 bytes including alpha. These are calculated sample sizes. The actual output also includes profiles, page structures and other metadata. [PDF implementation](../rust/builder-export/src/pdf.rs)
+
+The PDF exporter processes one page at a time and keeps a PDF object offset table. It materializes decoded page data and can allocate additional page-sized buffers for colors, masks, compression or resampling. MAX estimates free space before writing and publishes through a temporary file. Available RAM, free disk during the write and the largest individual page all matter. CPU/GPU selection does not change PDF encoding. [Exporter](../rust/builder-export/src/lib.rs) · [16-bit readback checks](../rust/builder-export/tests/publishing.rs)
+
+## Intake bounds
+
+The importer currently caps an encoded source at 512 MiB, an archive entry at 64 MiB, an image at 100 million pixels, and a selection's source inventory at 50,000 units where enforced. These are input checks. Production timing and memory still depend on the document, extraction needs and decoded page size. [Intake limits](../rust/builder-io/src/lib.rs)

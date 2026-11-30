@@ -136,6 +136,9 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         "Place cast identities in each visible panel's cast bindings"
     );
     let capacity = reference_capacity(base).unwrap_or(0);
+    if let Some(geometry) = &base.geometry {
+        geometry.check_plan(&spec.panels)?;
+    }
     let plan_id = sha(&serde_json::to_vec(spec)?);
     let mut refs = Vec::new();
     let mut ids = BTreeSet::new();
@@ -155,6 +158,9 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         r.job_id = format!("page-{}-p{}", plan_id, i + 1);
         r.panel = Some(p.id.clone());
         r.intent = Some(Intent::StoryPanel);
+        if let Some(geometry) = &base.geometry {
+            r.geometry = Some(geometry.for_panel(i));
+        }
         set_cast(&mut r, p.cast_bindings.clone());
         r.prompt = format!("{}\nDraw only panel {}. {}", base.prompt, p.id, p.prompt);
         // Retain the intended roles even when two requests refer to the same physical PNG.

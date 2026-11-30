@@ -225,8 +225,10 @@ name = "builder-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "builder-store",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -283,6 +285,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "builder-io",
  "builder-render",
  "hex",
  "image",

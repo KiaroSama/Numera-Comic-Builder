@@ -1,0 +1,41 @@
+# Compatibility
+
+Compare the installed version's `--help` output and its actual host and hardware before beginning a book. Each part of the workflow has its own evidence. Opening an input, validating a host manifest and receiving a generated image are different checks.
+
+## Input and language
+
+| Source | Unit and behavior | What the reader checks |
+| --- | --- | --- |
+| Searchable, mixed or scanned PDF | Physical page number, one-based and inclusive. The index preserves original bytes, extracted spans, illustration occurrences and regions awaiting review. | Reading order, missing glyphs, image-only passages and repeated text from mixed layers. |
+| EPUB, DOCX, FB2 | The importer uses format-specific logical units. EPUB follows its spine. | Compare chapter boundaries, ordering and presentation-only material against the source. |
+| TXT, Markdown, HTML/XHTML, RTF | The source index retains the selected text and its original file. | Confirm section order, encoding, sidebars and footnotes. |
+| JPEG, PNG, BMP, WebP, TIFF, image folders, CBZ and image ZIP | Individual images, ordered collections and TIFF frames can form the source pages. | Check order, rotation, transcription and whether an illustration contains story text. |
+| Persian, English and Japanese sources | Unicode source text and reviewed OCR receipts can feed an English adaptation. The importer has a segmented-Persian PDF fixture. | Resolve script, dialect, right-to-left or vertical reading order and uncertain names against the original. |
+
+The story range controls intake and coverage. The output can take more or fewer illustrated pages. DRM-protected or unsupported inputs need an authorized readable source. [Source adapters](../rust/builder-io/src/) · [Intake tests](../rust/builder-io/tests/) · [Native operator guide](getting-started.md)
+
+## Hosts, image models and local workflows
+
+| Route | Available interface | Evidence needed for a production claim |
+| --- | --- | --- |
+| Agent host with an image tool | The operator submits the prepared prompt and actual ordered reference images, then returns the original, request identity, dimensions and receipt. The built-in host route enforces at most five distinct references per request. | A successful response for that account and page. Record the reported model ID when available. |
+| Google `gemini-3.1-flash-image` | An offline request adapter prepares `generateContent` with image response modality and any eligible reference data. | An authenticated host/service submission and returned original. |
+| OpenAI `gpt-image-2.6-sunburst` | An offline adapter prepares an image-generation request or an image edit with reference files. | An authenticated host/service submission, actual route/model information and returned original. |
+| External local service | The CLI can submit a declared job to an explicit loopback URL. A separately managed bridge must implement Builder's protocol and reference ordering. | Actual service version, pinned workflow/checkpoint, accessible original and receipt for that job. |
+| Pinned upstream planning tools | `plan --beat-brief FILE` resolves the Inkstone beat prompt against actual imported source spans. `jobs layout-template` scales the TT_AutoManga panel slots to the requested canvas. Optional StoryDiffusion prompt presets apply the selected style text to a real image request. | The returned source, template and prompt digests establish the plan or payload that was prepared. Generating artwork needs a separate image result. |
+| DiffSensei or Story2Board recipes | `jobs brief --spec FILE --dialect diffsensei` or `story2board` resolves the prepared job, panel geometry and its declared subjects. DiffSensei exports call arguments with checked reference crops. Story2Board exports arguments with optional startup seed and a selected reference panel or accepted continuity anchor. | Verify the specific installed workflow, model, reference capacity and output before assigning it a live result. |
+
+Keep the exact generation original in its encoded format. The page assembler supports PNG, JPEG and WebP inputs, retains the original and uses a native-resolution working image. The final composition takes PNG page art. An already lettered image needs visual correction before it can supply a clean translation edition. [Typed image exchange](../skills/numera-comic-builder/references/image-jobs.md) · [Working image conversion](../rust/builder-render/src/layout/original.rs) · [Adopted upstream work](upstream-provenance.md)
+
+## Output and platform
+
+| Surface | Behavior | Evidence |
+| --- | --- | --- |
+| Page editions | One source image, clean and lettered PNGs, detachable text mask, editable map, and content-addressed revision. | Native replay and visual review on the current book. |
+| PDF | Low, medium and high JPEG delivery, sample-preserving lossless, and uncompressed MAX. The page image can have a separate alpha mask. | Inspect the actual exported file and samples for the selected preset. |
+| PNG, CBZ, EPUB, webtoon, editable bundle | Single-page PNG, ZIP collections, ordered comic archives, fixed-layout EPUB and safe webtoon slicing with translated maps. | Read back page order, images, maps, slice positions and resource paths in the requested deliverable. |
+| Windows and Linux | The CI target matrix has x64 and arm64 for both systems. Verify a named run and artifact before distributing a binary. | [Native CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml) and [release channels](release.md). |
+| Claude Code, Codex, Agent Plugins, Cursor, Antigravity | Five package formats point to one skill. Observed native loading and static schema validation vary by format. | [Dated host tests and commands](plugin-compatibility.md). |
+| CPU, optional wgpu | CPU performs native composition and export. GPU support applies to the exact page-pair comparison. | `doctor` inventories adapters. A completed `device-check` names the selected backend and executed tiles. [Performance](performance.md) |
+
+The release matrix covers Linux and Windows. macOS, 32-bit systems, a particular Windows Server installation, and local GPU/model combinations require separate validation. [Verification](verification.md) · [Known limitations](known-limitations.md)

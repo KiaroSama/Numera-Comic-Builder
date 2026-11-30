@@ -14,6 +14,22 @@ numera-comic-builder --project book plan
 
 The inclusive range counts physical PDF pages, including covers. Adjust the format, range, reading direction and eventual number of manga pages for the material at hand. The worklist in `book/planning/source-work.json` contains source page locators and span IDs. Use the host’s source-reading and language tools to resolve uncertain reading order or scans, then write the English beats, cast, scene changes, unresolved facts, panel actions and dialogue. To audit coverage, run `plan --manifest book/story-plan.json` with an ordered `pages` array. Each page has an `id`, its `source_pages` and the actual `source_span_ids` from intake. Review unmapped spans and compare the adaptation to the source. [Source and project formats](project-format.md)
 
+## Adapt with a planning template
+
+To prepare a source-grounded beat prompt, put the current source SHA-256 and selected span IDs in a JSON file. The CLI reads the actual span text from the immutable source index and returns the template and prompt digests. Give the resulting prompt to the host, then check proposed essential beats against the source. The project can also validate the storyboard’s beats, facts, character continuity and panel approvals.
+
+```json
+{"source_sha256":"<source index's source digest>","span_ids":["<indexed span ID>"]}
+```
+
+```sh
+numera-comic-builder --project book plan --beat-brief book/beat-input.json
+numera-comic-builder --project book plan --storyboard book/storyboard.json
+numera-comic-builder --project book jobs layout-template --template hero-br-wide --width 600 --height 900 --direction rtl
+```
+
+The layout command returns native pixel rectangles, source slots and the catalog hash. Transfer the desired rectangles to the page specification. Additional layouts are `hero-br-4` and `hero-splash`. A stored image request can select the optional prompt preset `storydiffusion_line_art` or `storydiffusion_comic_book`. An adapter recipe for a prepared job is available through `jobs brief --spec FILE --dialect diffsensei` or `story2board`. The recipe still requires a compatible external runner, appropriate weights and real result evidence. [Stage workflow](../skills/numera-comic-builder/references/story-and-style.md) · [Image-job contract](../skills/numera-comic-builder/references/image-jobs.md)
+
 ## Approve the cast visible in each panel
 
 Find an authorized reference that matches the period, costume, age and physical state. Start with the user’s locked assignment and the illustrations for the relevant part of the work. Look for an era-accurate color reference from the creator, publisher or another authorized source. Record where you looked and what the source actually establishes. If only an authoritative monochrome reference exists, retain that file and identify any colors the host infers.
@@ -21,7 +37,7 @@ Find an authorized reference that matches the period, costume, age and physical 
 Have the artist prepare three renditions of the same turnaround. Each must show face front, three-quarter and profile views, and head-to-foot body front, side and back views. Use the same scale, ordering, outfit and six crop rectangles across all three native-size images. Keep the sourced illustrations separately from any newly drawn poses. [Registration example](../config/adapters/cast.example.json) · [Source and visual review criteria](architecture.md#sources-and-rendition-provenance)
 
 1. **Choose the authoritative input.** Set `source_selection.authority` to `color` or `monochrome` and record the relevant era and source evidence. Each input view’s `path` and `sha256` identify its authoritative PNG. A single atlas PNG can supply all six views through distinct normalized rectangles.
-2. **Prepare the other renditions.** For color authority, provide an RGB or RGBA PNG with visible color and omit the view’s `color` companion. The CLI retains the original and derives monochrome at native resolution and bit depth, with the same alpha samples. For monochrome authority supply an accepted host-generated color companion. Document the hues the source leaves uncertain. In both cases supply an actual sketch PNG. A supplied sketch needs its own rights evidence. A host-created rendition needs its accepted preparatory job ID and the exact reference image digest. Use the authoritative original for colorization. A sketch can reference this turnaround’s original, color or monochrome image.
+2. **Prepare the other renditions.** For color authority, provide an RGB or RGBA PNG and omit the view’s `color` companion. The CLI retains the original and derives monochrome at native resolution and bit depth, with the same alpha samples. For monochrome authority supply an accepted host-generated color companion. Document the hues the source leaves uncertain. A genuinely achromatic approved design can carry a specific `source_selection.achromatic_reason`. Monochrome source art may use an RGB container when its visible pixels are neutral. In both cases supply an actual sketch PNG. A supplied sketch needs its own rights evidence. A host-created rendition needs its accepted preparatory job ID and the exact reference image digest. Use the authoritative original for colorization. A sketch can reference this turnaround’s original, color or monochrome image.
 3. **Record the pose map and review.** Each view uses normalized top-left `[x, y, width, height]`. Preserve the same geometry in each rendition, including the far face angle and the back of the outfit. The file hashes establish which images were submitted. Visually compare the faces, clothes and pose alignment before approval.
 
 The following fragment illustrates one view when monochrome is the authority. Use real paths and returned job IDs. Repeat for the other five named views in the complete registration document.

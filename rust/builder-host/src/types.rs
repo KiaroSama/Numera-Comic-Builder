@@ -76,6 +76,8 @@ pub struct RenderJobRequest {
     pub page: String,
     #[serde(default)]
     pub panel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<crate::story_geometry::StoryGeometry>,
     pub revision: u64,
     pub source_sha256: String,
     pub bible_sha256: String,
@@ -99,6 +101,8 @@ pub struct RenderJobRequest {
     pub cast_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cast_bindings: Vec<CastBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_preset: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

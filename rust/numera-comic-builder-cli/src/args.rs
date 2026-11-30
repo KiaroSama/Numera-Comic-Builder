@@ -51,8 +51,14 @@ pub enum Command {
         action: RefAction,
     },
     Plan {
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["storyboard", "beat_brief"])]
         manifest: Option<PathBuf>,
+        /// Validate essential beats, scene references and panel-level approvals.
+        #[arg(long, conflicts_with = "beat_brief")]
+        storyboard: Option<PathBuf>,
+        /// Prepare a source-grounded Inkstone beat brief for the host.
+        #[arg(long)]
+        beat_brief: Option<PathBuf>,
     },
     Jobs {
         #[command(subcommand)]
@@ -178,6 +184,24 @@ pub enum RefAction {
 }
 #[derive(Subcommand)]
 pub enum Job {
+    /// Resolve a named TT_AutoManga layout at the requested native dimensions.
+    LayoutTemplate {
+        #[arg(long)]
+        template: String,
+        #[arg(long)]
+        width: u32,
+        #[arg(long)]
+        height: u32,
+        #[arg(long, default_value = "rtl")]
+        direction: String,
+    },
+    /// Export a prepared shot's external adapter brief.
+    Brief {
+        #[arg(long)]
+        spec: PathBuf,
+        #[arg(long)]
+        dialect: String,
+    },
     /// Inspect cast requirements and the provider's capacity without reserving jobs.
     PreflightPage {
         #[arg(long)]

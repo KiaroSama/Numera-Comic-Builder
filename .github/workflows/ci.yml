@@ -15,6 +15,7 @@ jobs:
             ~/.cargo/git
             target/debug
           key: rust-quality-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-quality-${{ runner.os }}-
       - run: rustup show
       - run: git diff --check HEAD
       - run: cargo fmt --all -- --check
@@ -56,6 +57,7 @@ jobs:
             ~/.cargo/git
             target/${{ matrix.target }}/release
           key: rust-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-release-${{ matrix.target }}-
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --locked --release -p numera-comic-builder --features gpu --target ${{ matrix.target }}
       - name: Stage and run the canonical binary

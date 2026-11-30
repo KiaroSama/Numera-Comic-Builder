@@ -1,0 +1,238 @@
+use anyhow::Result;
+use builder_host::{
+    accept, cast_register, cast_review, geometry_recipe, page_preflight, prepare, provider_request,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tempfile::tempdir;
+
+fn put(root: &Path, name: &str, doc: &Value) -> Result<PathBuf> {
+    let file = root.join(name);
+    fs::write(&file, serde_json::to_vec(doc)?)?;
+    Ok(file)
+}
+
+fn digest(path: &Path) -> Result<String> {
+    Ok(hex::encode(Sha256::digest(fs::read(path)?)))
+}
+
+fn cast(root: &Path, id: &str, value: u8) -> Result<(Value, Value)> {
+    let color = format!("{id}-color.png");
+    let sketch = format!("{id}-sketch.png");
+    image::RgbImage::from_fn(30, 20, |x, y| image::Rgb([value, x as u8, y as u8]))
+        .save(root.join(&color))?;
+    image::GrayImage::from_fn(30, 20, |x, y| {
+        image::Luma([if x == y { value } else { 255 }])
+    })
+    .save(root.join(&sketch))?;
+    let source = digest(&root.join(&color))?;
+    let line = digest(&root.join(&sketch))?;
+    let names = [
+        "face_front",
+        "face_three_quarter",
+        "face_profile",
+        "body_front",
+        "body_side",
+        "body_back",
+    ];
+    let views:Vec<_>=names.iter().enumerate().map(|(i,name)|json!({"view":name,"path":color,"sha256":source,"rect":[(i%3) as f64/3.,(i/3) as f64/2.,1./3.,0.5],"sketch":{"origin":"supplied_sketch","path":sketch,"sha256":line,"source_sha256":source}})).collect();
+    let sheet = json!({"project_id":"demo","cast_id":id,"artist_id":"artist","revision":1,"identity":format!("traveller {id}"),"source_selection":{"authority":"color","era":"Fixture act I","evidence":"Original fixture color design"},"sources":[{"locator":"fixture://color","sha256":source,"path":color,"rights_basis":"original_creation","rights":"Original test fixture"},{"locator":"fixture://sketch","sha256":line,"path":sketch,"rights_basis":"original_creation","rights":"Original test fixture"}],"states":[{"state_id":"day","costume":"A wool coat","lighting":"Daylight","continuity":"Buttoned collar"}],"views":views});
+    let rev = cast_register(root, &put(root, "sheet.json", &sheet)?)?;
+    let review = json!({"project_id":"demo","cast_id":id,"revision":1,"sheet_sha256":rev["sheet_sha256"],"reviewer_id":"reviewer","decision":"accept","reviewed_renditions":["color","monochrome","sketch"],"notes":"Checked the six fixture angles and all three renditions."});
+    cast_review(root, &put(root, "review.json", &review)?)?;
+    let mono = &rev["sheet"]["views"][0]["variants"]["monochrome"];
+    Ok((
+        json!({"cast_id":id,"state_id":"day","revision":1,"sheet_sha256":rev["sheet_sha256"]}),
+        json!({"role":"cast_identity","path":mono["path"],"sha256":mono["sha256"]}),
+    ))
+}
+
+fn request() -> Result<Value> {
+    let mut r: Value = serde_json::from_str(include_str!(
+        "../../../config/adapters/request.example.json"
+    ))?;
+    r["intent"] = json!("story_page");
+    r["cast_ids"] = json!([]);
+    r["canvas"] = json!({"width":21,"height":16});
+    r["capabilities"] = json!({"reference_inputs":"supported","max_references":5,"evidence":"Five fixtures supported"});
+    r["geometry"] = json!({"panels":[{"id":"right","frame":[8,0,13,16],"prompt":"Walk in the rain.","subjects":[],"dialogue":[[0.0,0.0,0.5,0.25]]},{"id":"left","frame":[0,0,8,16],"prompt":"Look over one shoulder.","subjects":[]}]});
+    Ok(r)
+}
+
+fn recipe(root: &Path, id: &str, dialect: &str) -> Result<Value> {
+    geometry_recipe(
+        root,
+        &put(root, "brief.json", &json!({"job_id":id}))?,
+        dialect,
+    )
+}
+
+#[test]
+fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let mut r = request()?;
+    let (a, ar) = cast(root, "aria", 21)?;
+    let (b, br) = cast(root, "bea", 72)?;
+    r["cast_ids"] = json!(["aria", "bea"]);
+    r["cast_bindings"] = json!([a, b]);
+    r["references"] = json!([ar, br]);
+    r["geometry"]["panels"][0]["subjects"] = json!([{"cast_id":"bea","rect":[0.5,0.0,0.5,1.0]},{"cast_id":"aria","rect":[0.0,0.0,0.5,1.0]}]);
+    r["geometry"]["panels"][1]["subjects"] = json!([{"cast_id":"aria","rect":[0.0,0.0,1.0,1.0]}]);
+    let job = prepare(root, &put(root, "req.json", &r)?)?;
+    let payload = provider_request(root, "courtyard-001")?;
+    assert!(
+        payload["transport"]["arguments"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Place bea at [0.5, 0.0, 1.0, 1.0]")
+    );
+    let diff = recipe(root, "courtyard-001", "diffsensei")?;
+    assert_eq!(diff["request_sha256"], job["request_sha256"]);
+    let call = &diff["calls"][0];
+    assert_eq!(call["image_inputs"][0]["path"], br["path"]);
+    assert_eq!(call["image_inputs"][1]["path"], ar["path"]);
+    assert_eq!(
+        call["image_inputs"][0]["crop_ltrb_px"],
+        json!([0, 0, 10, 10])
+    );
+    assert_eq!(
+        call["kwargs"]["ip_bbox"][0],
+        json!([0.40625, 0.0, 0.8125, 1.0])
+    );
+    assert_eq!(
+        call["kwargs"]["dialog_bbox"][0],
+        json!([0.0, 0.0, 0.40625, 0.25])
+    );
+    assert_eq!(call["output_crop_ltrb_px"], json!([0, 0, 13, 16]));
+    assert!(recipe(root, "courtyard-001", "story2board").is_err());
+    let brief = |id| {
+        put(
+            root,
+            "brief.json",
+            &json!({"job_id":"courtyard-001","subject_cast_id":id,"seed":13}),
+        )
+    };
+    assert!(geometry_recipe(root, &brief("bea")?, "story2board").is_err());
+    let sb = geometry_recipe(root, &brief("aria")?, "story2board")?;
+    assert_eq!(
+        sb["argv"],
+        json!([
+            "python",
+            "main.py",
+            "--subject",
+            "traveller aria",
+            "--ref_panel_prompt",
+            "Walk in the rain.",
+            "--seed",
+            "13",
+            "--output_dir",
+            "outputs/courtyard-001",
+            "--panel_prompts",
+            "Look over one shoulder."
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let mut r = request()?;
+    let spec = json!({"base":r,"panels":[{"id":"right","rect":[8,0,13,16],"prompt":"Walk in the rain."},{"id":"left","rect":[0,0,8,16],"prompt":"Look over one shoulder."}]});
+    assert_eq!(
+        page_preflight(root, &put(root, "page.json", &spec)?)?["mode"],
+        "page"
+    );
+    let mut split = spec.clone();
+    split["fit"] = json!("cover");
+    split["panels"][0]["crop"] = json!([0, 0, 13, 16]);
+    split["panels"][1]["crop"] = json!([0, 0, 8, 16]);
+    let split = page_preflight(root, &put(root, "page.json", &split)?)?;
+    assert_eq!(split["mode"], "panels");
+    for (i, width) in [13, 8].into_iter().enumerate() {
+        let local = split["jobs"][i]["geometry"]["panels"].as_array().unwrap();
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0]["frame"], json!([0, 0, width, 16]));
+        assert_eq!(local[0]["id"], spec["panels"][i]["id"]);
+    }
+    let mut altered = spec;
+    altered["panels"][1]["rect"] = json!([0, 0, 7, 16]);
+    assert!(page_preflight(root, &put(root, "page.json", &altered)?).is_err());
+    let mut bindings = Vec::new();
+    let mut refs = Vec::new();
+    let mut ids = Vec::new();
+    let mut subjects = Vec::new();
+    for (i, id) in ["a", "b", "c", "d", "e"].into_iter().enumerate() {
+        let (b, rf) = cast(root, id, i as u8)?;
+        bindings.push(b);
+        refs.push(rf);
+        ids.push(id);
+        subjects.push(json!({"cast_id":id,"rect":[0.0,0.0,0.5,0.5]}));
+    }
+    r["cast_bindings"] = json!(bindings);
+    r["cast_ids"] = json!(ids);
+    r["references"] = json!(refs);
+    r["geometry"]["panels"][0]["subjects"] = json!(subjects);
+    prepare(root, &put(root, "req.json", &r)?)?;
+    assert!(
+        recipe(root, "courtyard-001", "diffsensei")
+            .unwrap_err()
+            .to_string()
+            .contains("four identities")
+    );
+    let mut over = request()?;
+    over["job_id"] = json!("nine-boxes");
+    over["geometry"]["panels"][0]["dialogue"] = json!(vec![[0.0, 0.0, 0.2, 0.3]; 9]);
+    prepare(root, &put(root, "req.json", &over)?)?;
+    assert!(
+        recipe(root, "nine-boxes", "diffsensei")
+            .unwrap_err()
+            .to_string()
+            .contains("eight dialogue")
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_current_hash_bound_accepted_original_can_anchor_a_new_scope() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let r = request()?;
+    let job = prepare(root, &put(root, "req.json", &r)?)?;
+    let png = root.join("prior.png");
+    image::GrayImage::new(21, 16).save(&png)?;
+    let hash = digest(&png)?;
+    let ack = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":21,"height":16,"reference_sha256":[]});
+    let accepted = accept(root, "courtyard-001", &put(root, "ack.json", &ack)?, &png)?;
+    let original = &accepted["original"];
+    let mut next = r.clone();
+    next["job_id"] = json!("next-shot");
+    next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
+    next["references"] = json!([{"role":"continuity","path":original,"sha256":hash}]);
+    assert!(prepare(root, &put(root, "next.json", &next)?).is_err());
+    next["page"] = json!("page-02");
+    prepare(root, &put(root, "next.json", &next)?)?;
+    assert!(
+        provider_request(root, "next-shot")?["transport"]["arguments"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Continuity reference 1 shows panel right")
+    );
+    let original = root.join(original.as_str().unwrap());
+    let bytes = fs::read(&original)?;
+    fs::write(&original, b"corrupt")?;
+    assert!(provider_request(root, "next-shot").is_err());
+    fs::write(&original, bytes)?;
+    let mut revision = r;
+    revision["job_id"] = json!("courtyard-r2");
+    revision["revision"] = json!(2);
+    prepare(root, &put(root, "rev.json", &revision)?)?;
+    assert!(recipe(root, "next-shot", "diffsensei").is_err());
+    Ok(())
+}

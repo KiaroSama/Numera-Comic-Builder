@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 description = "Durable image job exchange for Numera Comic Builder"
 
 [dependencies]
+builder-io = { path = "../builder-io" }
 builder-render = { path = "../builder-render" }
 hex = "0.4"
 anyhow = "1"

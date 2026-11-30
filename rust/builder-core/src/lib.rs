@@ -1,4 +1,7 @@
 //! Source evidence and editorial coverage contracts, independent of rendering and transport.
+mod storyboard;
+pub use storyboard::storyboard;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

@@ -1,0 +1,138 @@
+{
+  "source": "https://github.com/TTDiang2/TT_AutoManga/blob/3ad631803871016e5b6c5c3c69dd59f9491f521a/backend/composer_builtins.py",
+  "source_sha256": "7032460987db7b99384a24248bc77aecb8daa892026ed766eb49a754a572ac3a",
+  "layouts": [
+    {
+      "id": "hero-br-4",
+      "name": "Hero BR",
+      "width": 600,
+      "height": 900,
+      "slots": [
+        {
+          "label": "1",
+          "rect_percent": [
+            2,
+            2,
+            30,
+            47
+          ]
+        },
+        {
+          "label": "2",
+          "rect_percent": [
+            34,
+            2,
+            30,
+            47
+          ]
+        },
+        {
+          "label": "3",
+          "rect_percent": [
+            2,
+            51,
+            30,
+            47
+          ]
+        },
+        {
+          "label": "4",
+          "rect_percent": [
+            34,
+            51,
+            64,
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hero-br-wide",
+      "name": "Hero BR Wide",
+      "width": 600,
+      "height": 900,
+      "slots": [
+        {
+          "label": "1",
+          "rect_percent": [
+            2,
+            2,
+            96,
+            30
+          ]
+        },
+        {
+          "label": "2",
+          "rect_percent": [
+            2,
+            34,
+            30,
+            64
+          ]
+        },
+        {
+          "label": "3",
+          "rect_percent": [
+            34,
+            34,
+            64,
+            64
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hero-splash",
+      "name": "Hero Splash",
+      "width": 600,
+      "height": 900,
+      "slots": [
+        {
+          "label": "1",
+          "rect_percent": [
+            2,
+            2,
+            30,
+            30
+          ]
+        },
+        {
+          "label": "2",
+          "rect_percent": [
+            34,
+            2,
+            30,
+            30
+          ]
+        },
+        {
+          "label": "3",
+          "rect_percent": [
+            66,
+            2,
+            32,
+            30
+          ]
+        },
+        {
+          "label": "4",
+          "rect_percent": [
+            2,
+            34,
+            30,
+            64
+          ]
+        },
+        {
+          "label": "5",
+          "rect_percent": [
+            34,
+            34,
+            64,
+            64
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@ Version 0.1.0 ships one skill and seven manifest documents covering five package
 
 [Agent Plugins schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) · [Antigravity schema](https://antigravity.google/schemas/v1/plugin.json)
 
-Claude Code can install from the repository with `/plugin install numera-comic-builder --marketplace KiaroSama/Numera-Comic-Builder`. For a local checkout, Codex accepts `codex plugin marketplace add /absolute/path/to/Numera-Comic-Builder` followed by `codex plugin add numera-comic-builder@numera-comic-builder-tools`. The installed skill uses whichever image tool the host actually supplies. Tool visibility, model access and live generation need separate evidence.
+In Claude Code, add the marketplace with `claude plugin marketplace add KiaroSama/Numera-Comic-Builder`, then run `claude plugin install numera-comic-builder@numera-comic-builder-tools`. For a local checkout, Codex accepts `codex plugin marketplace add /absolute/path/to/Numera-Comic-Builder` followed by `codex plugin add numera-comic-builder@numera-comic-builder-tools`. The installed skill uses whichever image tool the host actually supplies. Tool visibility, model access and live generation need separate evidence.
 
 ## Portable installation
 

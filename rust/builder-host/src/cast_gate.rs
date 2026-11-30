@@ -8,6 +8,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
+    let geometry_prompt = crate::story_geometry::instructions(r, l, root)?;
     ensure!(
         r.intent.is_some() || r.cast_ids.is_some(),
         "Declare visible cast_ids or specify the environment or character_sheet intent before rendering"
@@ -128,5 +129,6 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
             .all(|rf| required.contains(&(rf.path.as_str(), rf.sha256.as_str()))),
         "An identity reference has no approved cast binding"
     );
+    prompt.push_str(&geometry_prompt);
     Ok(prompt)
 }
