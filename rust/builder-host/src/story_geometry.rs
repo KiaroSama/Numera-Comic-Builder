@@ -17,6 +17,8 @@ pub struct StoryGeometry {
     panels: Vec<Shot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     anchor: Option<Anchor>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    art_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -81,6 +83,7 @@ impl StoryGeometry {
         Self {
             panels: vec![shot],
             anchor: self.anchor.clone(),
+            art_only: self.art_only,
         }
     }
 
@@ -231,9 +234,18 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         return Ok(String::new());
     };
     g.validate(r)?;
-    let mut prompt = String::from(
-        "\nPanel frames use page pixels. Inside each panel, subject and empty dialogue boxes use normalized [left,top,right,bottom]. Preserve this placement and leave dialogue boxes unlettered.\n",
-    );
+    let (instruction, purpose) = if g.art_only {
+        (
+            "\nPanel frames use page pixels. Subject placement and lettering reserves use normalized panel-local [left,top,right,bottom]. Draw continuous scenery or paper in each reserve. Draw unlettered artwork without speech or thought balloon outlines, captions, or sound-effect glyphs. The compositor adds these after art review.\n",
+            "later lettering",
+        )
+    } else {
+        (
+            "\nPanel frames use page pixels. Inside each panel, subject and empty dialogue boxes use normalized [left,top,right,bottom]. Preserve this placement and leave dialogue boxes unlettered.\n",
+            "dialogue",
+        )
+    };
+    let mut prompt = String::from(instruction);
     if let Some(a) = &g.anchor {
         let s = anchor_shot(r, a, l, root)?;
         let index = r
@@ -261,7 +273,7 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
             )?;
         }
         for rect in &s.dialogue {
-            writeln!(prompt, "Reserve {:?} for dialogue.", corners(*rect)?)?;
+            writeln!(prompt, "Reserve {:?} for {purpose}.", corners(*rect)?)?;
         }
     }
     Ok(prompt)

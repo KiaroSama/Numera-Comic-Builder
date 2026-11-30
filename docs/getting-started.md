@@ -169,6 +169,8 @@ Preflight reports the selected mode, capacity, plan ID, parts and requests. Prep
 
 For every returned job ID, inspect its request and ordered references. Use the image-generation tool available in the host to submit the actual images and prompt. For an explicitly configured compatible local service, use `jobs submit-local --job JOB_ID --endpoint URL`. It accepts a loopback endpoint. No external model weights ship in the release.
 
+For a story request with `geometry`, set `art_only: true` on that object. In a page specification this is `base.geometry.art_only`. The native `jobs payload` tells the model to leave continuous scenery or paper in each `dialogue` reserve. It carries that instruction into split panels. Draw the speech balloons, captions, text and sound effects during composition. Open the returned art and check every reserve for generated balloon outlines or lettering before accepting it for layout.
+
 For a host-managed submission, record the submission intent before sending, and reconcile the returned handle and later status with `jobs reconcile --job JOB_ID --observation FILE`. The observation contains the native request SHA-256, state and available handle. After a timeout, reconcile that same operation before starting another attempt. Save the actual returned original bytes. The result receipt includes request digest, attempt, provider/route, evidence class, original flag, file digest, dimensions and ordered reference digests. Report the canonical model only when the service supplies it. [Image exchange](../skills/numera-comic-builder/references/image-jobs.md)
 
 ```sh
@@ -182,6 +184,8 @@ Replace the IDs with values from preparation. Repeat acceptance for all parts. `
 ## Place editable lettering and export
 
 Place the following JSON in `book/layout-plan.json`. Use the actual art path and digest returned by assembly. This example keeps a 96-pixel caption band below the 1024-pixel artwork. A book can use multiple rows, separate native-size panel images, header and footer bands, or on-art lettering. Regions use normalized positions inside their named space. The generated composition records their final pixel bounds.
+
+The native revision keeps `art.png` as the immutable unlettered master. The compositor builds `clean.png` with empty balloon shapes and `lettered.png` with the same shapes and the finished text.
 
 Use the bundled Humanizer guide to turn translated dialogue into spoken English. Give each line a suitable size and `font_face`. DejaVu Sans Regular works for ordinary speech, Oblique for a quiet aside, Bold for a call, and Bold Oblique for strong emphasis or movement. Read the actual lettering at page size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
 

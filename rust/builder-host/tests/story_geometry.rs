@@ -75,6 +75,45 @@ fn recipe(root: &Path, id: &str, dialect: &str) -> Result<Value> {
 }
 
 #[test]
+fn art_only_payload_reserves_continuous_art_and_keeps_legacy_request_identity() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut request = request(root)?;
+    human::confirm(root, &request)?;
+    let initial = prepare(root, &put(root, "request.json", &request)?)?;
+    let legacy = provider_request(root, "courtyard-001")?;
+    request["geometry"]["art_only"] = json!(false);
+    let legacy_again = prepare(root, &put(root, "request.json", &request)?)?;
+    assert_eq!(initial["request_sha256"], legacy_again["request_sha256"]);
+    assert_eq!(legacy, provider_request(root, "courtyard-001")?);
+    assert!(
+        legacy["transport"]["arguments"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("leave dialogue boxes unlettered")
+    );
+
+    request["geometry"]["art_only"] = json!(true);
+    assert!(
+        prepare(root, &put(root, "request.json", &request)?)
+            .unwrap_err()
+            .to_string()
+            .contains("Job ID already binds a different request")
+    );
+    request["job_id"] = json!("art-only");
+    prepare(root, &put(root, "request.json", &request)?)?;
+    let payload = provider_request(root, "art-only")?;
+    let prompt = payload["transport"]["arguments"]["prompt"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("Draw continuous scenery or paper in each reserve"));
+    assert!(prompt.contains("without speech or thought balloon outlines"));
+    assert!(prompt.contains("Reserve [0.0, 0.0, 0.5, 0.25] for later lettering."));
+    assert!(!prompt.contains("empty dialogue boxes"));
+    Ok(())
+}
+
+#[test]
 fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();
@@ -155,12 +194,14 @@ fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() ->
         "page"
     );
     let mut split = spec.clone();
+    split["base"]["geometry"]["art_only"] = json!(true);
     split["fit"] = json!("cover");
     split["panels"][0]["crop"] = json!([0, 0, 13, 16]);
     split["panels"][1]["crop"] = json!([0, 0, 8, 16]);
     let split = page_preflight(root, &put(root, "page.json", &split)?)?;
     assert_eq!(split["mode"], "panels");
     for (i, width) in [13, 8].into_iter().enumerate() {
+        assert_eq!(split["jobs"][i]["geometry"]["art_only"], true);
         let local = split["jobs"][i]["geometry"]["panels"].as_array().unwrap();
         assert_eq!(local.len(), 1);
         assert_eq!(local[0]["frame"], json!([0, 0, width, 16]));
