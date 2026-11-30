@@ -29,6 +29,46 @@ fn write_json(root: &Path, name: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn approve_castless_fixture(root: &Path, project_id: &Value, source_sha: &Value) -> Result<()> {
+    let scope = json!({"project_id":project_id,"source_sha256":source_sha,"cast_ids":[]});
+    write_json(root, "scope.json", &scope)?;
+    let packet = cli(
+        root,
+        &["cast", "approval-packet", "--scope", "scope.json"],
+        0,
+    )?;
+    let packet_sha = packet["packet_sha256"]
+        .as_str()
+        .context("Missing cast packet digest")?;
+    for action in ["preflight-page", "prepare-page"] {
+        let denied = cli(root, &["jobs", action, "--spec", "page.json"], 2)?;
+        assert!(
+            denied["error"]
+                .as_str()
+                .context("Missing reason for denying story work")?
+                .to_lowercase()
+                .contains("human"),
+            "{action} did not identify the missing human decision: {denied}"
+        );
+    }
+    let ledger = cli(root, &["jobs", "list"], 0)?;
+    assert!(ledger["jobs"].as_object().context("Job ledger")?.is_empty());
+
+    let mut decision = scope;
+    decision["packet_sha256"] = json!(packet_sha);
+    decision["human_id"] = json!("fixture-human-operator");
+    decision["decision"] = json!("approve");
+    decision["evidence"] =
+        json!("Synthetic operator confirms the imported rain-gauge story has no cast.");
+    write_json(root, "human-decision.json", &decision)?;
+    cli(
+        root,
+        &["cast", "human-approve", "--receipt", "human-decision.json"],
+        0,
+    )?;
+    Ok(())
+}
+
 #[test]
 fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -60,6 +100,15 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
     request["constraints"] = json!([]);
     request["budget"] = json!({"book_images":1,"chapter_images":1,"max_attempts":1});
     request["canvas"] = json!({"width":200,"height":140,"accept_native_dimensions":true});
+    write_json(
+        root,
+        "page.json",
+        &json!({
+            "base":request,
+            "panels":[{"id":"gauge","rect":[0,0,200,140],"prompt":"Rain dots the water surface."}]
+        }),
+    )?;
+    approve_castless_fixture(root, &request["project_id"], &imported["source_digest"])?;
     let mut unbound = request.clone();
     unbound["cast_ids"] = json!(["observer"]);
     write_json(root, "unbound.json", &unbound)?;
@@ -70,17 +119,6 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
             .context("Cast error")?
             .contains("reviewed appearance binding")
     );
-    let jobs = run(&["jobs", "list"])?;
-    assert!(jobs["jobs"].as_object().context("Job ledger")?.is_empty());
-
-    write_json(
-        root,
-        "page.json",
-        &json!({
-            "base":request,
-            "panels":[{"id":"gauge","rect":[0,0,200,140],"prompt":"Rain dots the water surface."}]
-        }),
-    )?;
     let preview = run(&["jobs", "preflight-page", "--spec", "page.json"])?;
     assert_eq!(preview["mode"], "page");
     let requests = preview["jobs"].as_array().context("Preview requests")?;

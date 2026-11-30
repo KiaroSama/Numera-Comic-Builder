@@ -2,7 +2,7 @@
   "name": "numera-comic-builder",
   "title": "Numera Comic Builder",
   "version": "0.1.0",
-  "description": "Adapt novels into English comics with focused skills for storyboards, cast turnarounds, character renditions and editable lettering.",
+  "description": "Adapt novels into English comics with reusable character references, human cast approval, source-linked storyboards and editable lettering.",
   "author": "KiaroSama",
   "repository": "https://github.com/KiaroSama/Numera-Comic-Builder",
   "license": "GPL-3.0-or-later",
@@ -16,8 +16,8 @@
   ],
   "prompts": [
     "Adapt this novel into an English manga.",
-    "Find reference art and build a six-view character sheet.",
-    "Create color, monochrome and sketch versions of this sheet."
+    "Use my character references and prepare the six views.",
+    "Show me the cast sheets for approval before rendering the comic."
   ],
   "skills": [
     "numera-comic-builder",

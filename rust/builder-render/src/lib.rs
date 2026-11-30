@@ -1,15 +1,19 @@
 //! Render both editions from one immutable art page and atomically publish their index.
 mod effects;
+mod fonts;
+use fonts::FontSet;
+pub use fonts::{FontDeclaration, FontFace};
 mod grayscale;
 pub use grayscale::grayscale_reference_png;
 mod layout;
 mod lettering;
+mod text_sheets;
 pub use effects::{TextEffect, render as paint_text_effect};
-pub use layout::{assemble_page_assets, prepare_layout};
+pub use layout::{assemble_page_assets, prepare_layout, prepare_reference_source};
 pub use lettering::paint_shell;
+use text_sheets::write_text_sheets;
 pub mod raster;
 use anyhow::{Context, Result, ensure};
-use lettering::{ITALIC, ROMAN, Typeface};
 use raster::{Raster, file_sha, sha};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +43,8 @@ pub struct Region {
     pub tail_y: Option<u32>,
     #[serde(default)]
     pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_face: Option<FontFace>,
     #[serde(default)]
     pub min_font_size: Option<f32>,
     #[serde(default)]
@@ -144,59 +150,12 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     f.persist(path)?;
     Ok(())
 }
-fn write_text_sheets(dir: &Path, page: &PageInput, map: &Value) -> Result<()> {
-    let mut csv = File::create(dir.join("text-map.csv"))?;
-    let mut md = File::create(dir.join("text-map.md"))?;
-    writeln!(
-        csv,
-        "order,region_id,panel_id,kind,speaker,text,x,y,width,height"
-    )?;
-    writeln!(
-        md,
-        "# {}\n\nCanvas {} × {} pixels. Coordinates start at the top left.\n",
-        page.id, map["width"], map["height"]
-    )?;
-    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    for (i, r) in page.regions.iter().enumerate() {
-        let panel = r.panel_id.as_deref().unwrap_or("");
-        let speaker = r.speaker.as_deref().unwrap_or("");
-        writeln!(
-            csv,
-            "{},{},{},{},{},{},{},{},{},{}",
-            i + 1,
-            quote(&r.id),
-            quote(panel),
-            quote(&r.kind),
-            quote(speaker),
-            quote(&r.text),
-            r.x,
-            r.y,
-            r.w,
-            r.h
-        )?;
-        writeln!(
-            md,
-            "## {} · {}\n\n{} {} · panel {} · x {} y {} width {} height {}\n\n{}\n",
-            i + 1,
-            r.id,
-            r.kind,
-            speaker,
-            panel,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            r.text
-        )?;
-    }
-    Ok(())
-}
+
 fn render_one(
     base: &Path,
     out: &Path,
     p: &PageInput,
-    roman: &Typeface,
-    italic: &Typeface,
+    fonts: &FontSet,
     evidence: &PageEvidence,
 ) -> Result<ComposedPage> {
     ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
@@ -217,18 +176,31 @@ fn render_one(
                 .transpose()
         })
         .collect::<Result<_>>()?;
-    let revision = sha(&serde_json::to_vec(&(
-        "renderer-4",
-        evidence,
-        occlusions
-            .iter()
-            .map(|p| p.as_ref().map(|(_, digest)| digest))
-            .collect::<Vec<_>>(),
-        p,
-        &art_hash,
-        &roman.hash,
-        &italic.hash,
-    ))?);
+    let occlusion_hashes = occlusions
+        .iter()
+        .map(|p| p.as_ref().map(|(_, digest)| digest))
+        .collect::<Vec<_>>();
+    let face_record = fonts.page_record(p);
+    let revision = if p.regions.iter().any(|r| r.font_face.is_some()) {
+        sha(&serde_json::to_vec(&(
+            "renderer-5-font-faces",
+            evidence,
+            &occlusion_hashes,
+            p,
+            &art_hash,
+            &face_record,
+        ))?)
+    } else {
+        sha(&serde_json::to_vec(&(
+            "renderer-4",
+            evidence,
+            &occlusion_hashes,
+            p,
+            &art_hash,
+            &fonts.get(FontFace::BarlowSemibold).hash,
+            &fonts.get(FontFace::BarlowSemiboldItalic).hash,
+        ))?)
+    };
     let rel = format!("pages/{}/revisions/{revision}", p.id);
     let dest = out.join(&rel);
     let parent = dest.parent().context("Missing revision directory")?;
@@ -301,11 +273,8 @@ fn render_one(
     let mut mask = vec![0u8; w as usize * h as usize];
     let mut regions = Vec::new();
     for (n, r) in p.regions.iter().enumerate() {
-        let font = if matches!(r.kind.as_str(), "thought" | "sfx") {
-            italic
-        } else {
-            roman
-        };
+        let face = FontFace::for_region(r);
+        let font = fonts.get(face);
         let occlusion = if let Some((path, digest)) = &occlusions[n] {
             let job = dir.join("layers").join(format!("{}-occlusion.png", r.id));
             fs::copy(path, &job)?;
@@ -318,6 +287,12 @@ fn render_one(
             None
         };
         let mut region = lettering::letter(&mut page, &mut mask, r, font, n, occlusion.as_ref())?;
+        if let Some(face) = r.font_face {
+            region["font_face"] = json!(face);
+            region["font_family"] = json!(face.family());
+            region["font_weight"] = json!(face.weight());
+            region["font_style"] = json!(face.style());
+        }
         if let Some((_, digest)) = &occlusions[n] {
             region["occlusion_asset"] = json!(format!("layers/{}-occlusion.png", r.id));
             region["occlusion_sha256"] = json!(digest);
@@ -355,7 +330,7 @@ fn render_one(
     let map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
      "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,"art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
      "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png",
-     "fonts":[{"family":"Barlow Semi Condensed SemiBold","sha256":roman.hash},{"family":"Barlow Semi Condensed SemiBold Italic","sha256":italic.hash}]});
+     "fonts":face_record});
     atomic_json(&dir.join("text-map.json"), &map)?;
     write_text_sheets(dir, p, &map)?;
     atomic_json(
@@ -402,8 +377,7 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         .write(true)
         .open(out.join(".compose.lock"))?;
     lock.lock()?;
-    let roman = Typeface::new(ROMAN)?;
-    let italic = Typeface::new(ITALIC)?;
+    let fonts = FontSet::load(&input.pages)?;
     ensure!(
         matches!(input.reading_direction.as_str(), "rtl" | "ltr" | "vertical"),
         "Unknown reading direction"
@@ -414,16 +388,11 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         ensure!(ids.insert(&p.id), "Duplicate page id {}", p.id);
         let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
         entries.push(
-            render_one(base, out, p, &roman, &italic, &evidence)
+            render_one(base, out, p, &fonts, &evidence)
                 .with_context(|| format!("Compose page {}", p.id))?,
         );
     }
-    for (font, bytes) in [(&roman, ROMAN), (&italic, ITALIC)] {
-        let fonts = out.join("assets/fonts");
-        fs::create_dir_all(&fonts)?;
-        fs::write(fonts.join(format!("{}.ttf", font.hash)), bytes)?;
-        fs::write(fonts.join("OFL.txt"), include_bytes!("../assets/OFL.txt"))?;
-    }
+    fonts.store(out)?;
     for e in &entries {
         atomic_json(
             &out.join("pages").join(&e.id).join("current.json"),

@@ -1,3 +1,5 @@
+#[path = "support/human.rs"]
+mod human;
 use anyhow::Result;
 use builder_host::{accept, cast_list, cast_register, cast_review, prepare, provider_request};
 use serde_json::{Value, json};
@@ -49,6 +51,7 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
         "../../../config/adapters/request.example.json"
     ))?;
     req["intent"] = json!("story_page");
+    human::bind_source(root, &mut req)?;
     req["cast_ids"] = json!(["traveller"]);
     assert!(prepare(root, &put(root, "story.json", &req)?).is_err());
     let mut prep = req.clone();
@@ -84,6 +87,21 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
     let mut wrong_ref = req.clone();
     wrong_ref["references"] = json!([]);
     assert!(prepare(root, &put(root, "wrong.json", &wrong_ref)?).is_err());
+    let blocked = prepare(root, &put(root, "story.json", &req)?).unwrap_err();
+    assert!(
+        blocked
+            .to_string()
+            .contains("Human cast approval is pending")
+    );
+    let packet = human::confirm(root, &req)?;
+    assert_eq!(packet["cast"][0]["sheet_sha256"], rev["sheet_sha256"]);
+    for channel in ["color", "monochrome", "sketch"] {
+        assert!(
+            packet["cast"][0]["views"][0]["variants"][channel]["path"]
+                .as_str()
+                .is_some_and(|p| root.join(p).is_file())
+        );
+    }
     let job = prepare(root, &put(root, "story.json", &req)?)?;
     let payload = provider_request(root, "courtyard-001")?;
     assert!(
@@ -102,6 +120,21 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
         &put(root, "review2.json", &decision(&next, "visual-reviewer"))?,
     )?;
     assert!(provider_request(root, "courtyard-001").is_err());
+    let mut current_request = req.clone();
+    current_request["job_id"] = json!("courtyard-r2");
+    current_request["revision"] = json!(2);
+    current_request["cast_bindings"][0]["revision"] = json!(2);
+    current_request["cast_bindings"][0]["sheet_sha256"] = next["sheet_sha256"].clone();
+    let pending = prepare(
+        root,
+        &put(root, "new-sheet-request.json", &current_request)?,
+    )
+    .unwrap_err();
+    assert!(
+        pending
+            .to_string()
+            .contains("Human cast approval is pending")
+    );
     assert!(
         accept(
             root,
@@ -246,5 +279,88 @@ fn missing_or_duplicated_sketch_and_unexplained_neutral_authority_are_rejected()
     neutral["source_selection"]["achromatic_reason"] =
         json!("The approved modern color design specifies entirely neutral tones.");
     cast_register(root, &put(root, "neutral.json", &neutral)?)?;
+    Ok(())
+}
+
+#[test]
+fn human_approval_binds_source_real_views_and_selected_states_and_can_be_revoked() -> Result<()> {
+    use builder_host::{approval_packet, human_approve, reconcile};
+    let d = tempdir()?;
+    let root = d.path();
+    let mut req: Value = serde_json::from_str(include_str!(
+        "../../../config/adapters/request.example.json"
+    ))?;
+    human::bind_source(root, &mut req)?;
+    req["intent"] = json!("story_page");
+    let empty = json!({"project_id":"demo","source_sha256":req["source_sha256"],"cast_ids":[]});
+    let empty_path = put(root, "empty.json", &empty)?;
+    let empty_packet = approval_packet(root, &empty_path)?;
+    assert_eq!(empty_packet["cast"], json!([]));
+    assert!(!root.join("jobs").exists());
+    assert!(prepare(root, &put(root, "request.json", &req)?).is_err());
+    let (mut model, _) = sheet(root)?;
+    model["states"].as_array_mut().unwrap().push(json!({"state_id":"night","costume":"Rain coat","lighting":"Lantern","continuity":"Hood up"}));
+    let version = cast_register(root, &put(root, "sheet.json", &model)?)?;
+    cast_review(
+        root,
+        &put(root, "review.json", &decision(&version, "art-reviewer"))?,
+    )?;
+    let mut scope = empty.clone();
+    scope["cast_ids"] = json!(["traveller"]);
+    assert!(approval_packet(root, &put(root, "scope.json", &scope)?).is_err());
+    scope["state_ids"] = json!({"traveller":["at-gate"]});
+    let packet = approval_packet(root, &put(root, "scope.json", &scope)?)?;
+    assert_eq!(packet["state_ids"], scope["state_ids"]);
+    let mut response = scope.clone();
+    response["packet_sha256"] = empty_packet["packet_sha256"].clone();
+    response["human_id"] = json!("fixture-reader");
+    response["evidence"] = json!("Test reader accepted the daytime six views.");
+    response["decision"] = json!("approve");
+    assert!(human_approve(root, &put(root, "answer.json", &response)?).is_err());
+    response["packet_sha256"] = packet["packet_sha256"].clone();
+    human_approve(root, &put(root, "answer.json", &response)?)?;
+
+    // A book whose cast has been approved can include an establishing shot.
+    req["job_id"] = json!("empty-courtyard");
+    prepare(root, &put(root, "request.json", &req)?)?;
+    let mono = &version["sheet"]["views"][0]["variants"]["monochrome"];
+    req["job_id"] = json!("traveller-arrives");
+    req["references"] =
+        json!([{"role":"cast_identity","path":mono["path"],"sha256":mono["sha256"]}]);
+    req["capabilities"] = json!({"evidence":"Fixture route handles references","reference_inputs":"supported","max_references":1});
+    req["cast_ids"] = scope["cast_ids"].clone();
+    req["cast_bindings"] = json!([{"cast_id":"traveller","state_id":"night","revision":1,"sheet_sha256":version["sheet_sha256"]}]);
+    assert!(prepare(root, &put(root, "request.json", &req)?).is_err());
+    req["cast_bindings"][0]["state_id"] = json!("at-gate");
+    let job = prepare(root, &put(root, "request.json", &req)?)?;
+    assert!(provider_request(root, "traveller-arrives").is_ok());
+    let mut reject = response.clone();
+    reject["decision"] = json!("reject");
+    reject["evidence"] = json!("Test reader withdrew approval for this coat.");
+    human_approve(root, &put(root, "answer.json", &reject)?)?;
+    human_approve(root, &put(root, "replay.json", &response)?)?;
+    assert!(provider_request(root, "traveller-arrives").is_err());
+    let observation = json!({"state":"submission_intent","request_sha256":job["request_sha256"]});
+    assert!(
+        reconcile(
+            root,
+            "traveller-arrives",
+            &put(root, "intent.json", &observation)?
+        )
+        .is_err()
+    );
+    scope["state_ids"] = json!({"traveller":["night","at-gate"]});
+    let both = approval_packet(root, &put(root, "scope.json", &scope)?)?;
+    assert_ne!(both["packet_sha256"], packet["packet_sha256"]);
+    response["state_ids"] = scope["state_ids"].clone();
+    response["packet_sha256"] = both["packet_sha256"].clone();
+    response["evidence"] = json!("Test reader accepted both named clothing states.");
+    human_approve(root, &put(root, "both.json", &response)?)?;
+    assert!(provider_request(root, "traveller-arrives").is_ok());
+    let new = root.join("changed.txt");
+    fs::write(&new, "The traveller leaves.")?;
+    builder_io::import(&new, root, 1, None)?;
+    assert!(provider_request(root, "traveller-arrives").is_err());
+    assert!(human_approve(root, &put(root, "stale.json", &response)?).is_err());
     Ok(())
 }

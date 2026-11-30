@@ -9,6 +9,12 @@ In a Codex plugin installation, select `numera-comic-builder:numera-comic-letter
 
 Use the installed `numera-comic-builder` executable, or its absolute path under `bin`. Run the commands from a private working directory. For a new job, initialize it with `numera-comic-builder init --title "Rain"`. An existing project can go straight to the lettering pass.
 
+## Write spoken English
+
+Apply the bundled Humanizer guide to the English draft. Read each line aloud in the speaker's voice. Use natural contractions, short reactions and conversational word order. Preserve the speaker's intent, names, who knows what and which details are uncertain. Keep a character's register through their word choice and rhythm. [English Humanizer](../numera-comic-builder/references/voice/humanizer/SKILL.md)
+
+Choose the delivery before fitting the box. Start normal speech at `dejavu_sans_regular`. Use `dejavu_sans_oblique` for a thought, quiet aside or gentle stress. Use `dejavu_sans_bold` for a call or sharp command and `dejavu_sans_bold_oblique` for a strong emotional push or moving sound effect. Use `font_size` and `min_font_size` to keep that difference visible without making quiet words hard to read.
+
 ## Place the words
 
 Put `composition.json` beside the page PNGs. Coordinates are native pixels from the top left. List pages and regions in reading order. Choose a box inside an existing empty balloon for `on_art_text`. Use `dialogue` with `tail_x` and `tail_y` when a new shell and tail are needed. Use `caption` for a caption box and `sfx` for lettering directly on art. Preserve existing page, panel, region, source-span and beat IDs.
@@ -22,8 +28,8 @@ This example fits a 320 × 480 master with a blank balloon near its top and room
   "pages": [{
     "id": "p1", "art": "rain.png",
     "regions": [
-      {"id":"voice","panel_id":"window","kind":"on_art_text","speaker":"May","text":"Listen.","x":146,"y":44,"w":132,"h":46,"font_size":22,"min_font_size":18},
-      {"id":"drop","panel_id":"window","kind":"sfx","text":"PLIP","x":38,"y":300,"w":100,"h":48,"font_size":26,"effect":{"bend_px":3,"outline_px":1,"outline_ink":255}}
+      {"id":"voice","panel_id":"window","kind":"on_art_text","speaker":"May","text":"Hear that?","x":146,"y":44,"w":132,"h":46,"font_face":"dejavu_sans_oblique","font_size":22,"min_font_size":18},
+      {"id":"drop","panel_id":"window","kind":"sfx","text":"PLIP","x":38,"y":300,"w":100,"h":48,"font_face":"dejavu_sans_bold_oblique","font_size":26,"effect":{"bend_px":3,"outline_px":1,"outline_ink":255}}
     ]
   }]
 }

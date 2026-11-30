@@ -1,6 +1,6 @@
 use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
 use anyhow::{Context, Result, ensure};
-use builder_render::{ComposedPage, paint_shell, raster::Raster};
+use builder_render::{ComposedPage, FontFace, paint_shell, raster::Raster};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
 use std::{
@@ -16,11 +16,13 @@ struct Typeface {
 type Fonts = BTreeMap<String, Typeface>;
 
 fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
-    let mut declared = HashSet::new();
+    let mut declared = BTreeMap::new();
+    let styled = map.fonts.iter().any(|f| f.font_face.is_some());
+    let mut notices = BTreeMap::new();
     for entry in &map.fonts {
         let key = &entry.sha256;
         ensure!(
-            model::is_hash(key) && declared.insert(key),
+            model::is_hash(key) && declared.insert(key.as_str(), entry.font_face).is_none(),
             "Malformed or duplicate font entry"
         );
         if !fonts.contains_key(key) {
@@ -34,13 +36,46 @@ fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
                 .map_err(anyhow::Error::msg)?;
             fonts.insert(key.clone(), Typeface { bytes, raster });
         }
+        if styled {
+            let face = entry
+                .font_face
+                .context("Font declaration is missing its selected face")?;
+            ensure!(
+                entry.family.as_deref() == Some(face.family())
+                    && entry.weight == Some(face.weight())
+                    && entry.style.as_deref() == Some(face.style())
+                    && fonts[key].bytes == face.bytes(),
+                "Font face or style does not match the declared font file"
+            );
+            notices.extend(face.notices().iter().copied());
+        }
+    }
+    for (name, expected) in notices {
+        ensure!(
+            fs::read(snapshot.path(&format!("assets/fonts/{name}"))?)? == expected,
+            "Font notice differs from the distributed original: {name}"
+        );
     }
     for region in &map.regions {
-        ensure!(
-            declared.contains(&region.font_sha256),
-            "Region {} uses an undeclared font",
-            region.region_id
-        );
+        let recorded = declared
+            .get(region.font_sha256.as_str())
+            .context("Region uses an undeclared font")?;
+        if let Some(face) = region.font_face {
+            ensure!(
+                *recorded == Some(face)
+                    && region.font_family.as_deref() == Some(face.family())
+                    && region.font_style.as_deref() == Some(face.style())
+                    && region.font_weight == Some(face.weight()),
+                "Region {} declares inconsistent font styling",
+                region.region_id
+            );
+        } else if styled {
+            ensure!(
+                *recorded == Some(FontFace::default_for_kind(&region.kind)),
+                "Region {} uses an unexpected default font",
+                region.region_id
+            );
+        }
     }
     Ok(())
 }

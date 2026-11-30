@@ -1,3 +1,5 @@
+#[path = "support/human.rs"]
+mod human;
 use anyhow::Result;
 use builder_host::{accept, list, page_assets, page_preflight, page_prepare};
 use serde_json::{Value, json};
@@ -17,6 +19,8 @@ fn plan(root: &Path) -> Result<Value> {
         "../../../config/adapters/request.example.json"
     ))?;
     base["intent"] = json!("story_page");
+    human::bind_source(root, &mut base)?;
+    human::confirm(root, &base)?;
     base["canvas"] = json!({"width":8,"height":4});
     base["capabilities"] = json!({"reference_inputs":"supported","max_references":24,"evidence":"Test host accepts up to five PNG paths"});
     let mut refs = Vec::new();

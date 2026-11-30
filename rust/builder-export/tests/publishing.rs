@@ -153,7 +153,7 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
         .collect();
     builder_render::raster::save_mask(&d.path().join("cover.png"), 240, 144, &mask)?;
     let spec = json!({"title":"Motion","pages":[{"id":"a","art":"original.png","regions":[{
-        "id":"fx","text":"WHAM","kind":"sfx","x":32,"y":34,"w":178,"h":88,"font_size":42,
+        "id":"fx","text":"WHAM","kind":"sfx","font_face":"dejavu_sans_bold_oblique","x":32,"y":34,"w":178,"h":88,"font_size":42,
         "effect":{"matrix":[1.0,0.12,-4.0,-0.10,1.0,8.0,0.0002,0.0,1.0],"bend_px":5.0,"outline_px":2,"outline_ink":255,"occlusion":"cover.png"}
     }]}]});
     fs::write(d.path().join("layout.json"), serde_json::to_vec(&spec)?)?;
@@ -176,10 +176,17 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
             assert_eq!(a, b);
         }
     }
+    fs::write(
+        out.join("assets/fonts/unreferenced.ttf"),
+        b"Unused font bytes",
+    )?;
     let archive = d.path().join("bundle.zip");
     export(&out, &archive, "lettered", "lossless")?;
     let extracted = d.path().join("editable");
     zip::ZipArchive::new(File::open(archive)?)?.extract(&extracted)?;
+    assert!(extracted.join("assets/fonts/DejaVu-LICENSE.txt").is_file());
+    assert!(extracted.join("assets/fonts/DejaVu-AUTHORS.txt").is_file());
+    assert!(!extracted.join("assets/fonts/unreferenced.ttf").exists());
     let revision = d.path().join("edited");
     compose(&extracted.join("composition.json"), &revision)?;
     let next: Book = serde_json::from_reader(File::open(revision.join("book.json"))?)?;

@@ -57,6 +57,8 @@ fn allowed(s: &str) -> bool {
                 | "rust/builder-export/assets/NOTICE.txt"
                 | "rust/builder-render/assets/NOTICE.txt"
                 | "rust/builder-render/assets/OFL.txt"
+                | "rust/builder-render/assets/DejaVu-LICENSE.txt"
+                | "rust/builder-render/assets/DejaVu-AUTHORS.txt"
                 | "notices/dependencies.spdx.json"
                 | "notices/rust-dependencies.txt"
                 | "bin/numera-comic-builder.sig"

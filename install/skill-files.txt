@@ -40,6 +40,8 @@ plugin.json
 rust/builder-export/assets/NOTICE.txt
 rust/builder-render/assets/NOTICE.txt
 rust/builder-render/assets/OFL.txt
+rust/builder-render/assets/DejaVu-LICENSE.txt
+rust/builder-render/assets/DejaVu-AUTHORS.txt
 skills/numera-comic-builder/SKILL.md
 skills/numera-comic-storyboard/SKILL.md
 skills/numera-comic-cast/SKILL.md

@@ -63,6 +63,15 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device":gpu,"host":{"planning":"requires_host","ocr":"requires_host","image_generation":"requires_host","live_model_identity":"unknown"},"editions":["lettered","clean"]})
         }
         Command::Cast { action } => match action {
+            args::CastAction::ReferencePlan { manifest } => {
+                builder_host::cast_reference_plan(&root, &manifest)?
+            }
+            args::CastAction::ApprovalPacket { scope } => {
+                builder_host::approval_packet(&root, &scope)?
+            }
+            args::CastAction::HumanApprove { receipt } => {
+                builder_host::human_approve(&root, &receipt)?
+            }
             args::CastAction::Register { sheet } => builder_host::cast_register(&root, &sheet)?,
             args::CastAction::Review { receipt } => builder_host::cast_review(&root, &receipt)?,
             args::CastAction::List => builder_host::cast_list(&root)?,

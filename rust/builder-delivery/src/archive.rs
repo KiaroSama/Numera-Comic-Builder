@@ -74,6 +74,7 @@ fn copy_hash(mut from: impl Read, mut to: impl Write) -> Result<String> {
 fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
     z.bytes("book.json", &s.book_bytes)?;
     let mut fonts = BTreeSet::new();
+    let mut notices = BTreeSet::new();
     let mut inputs = Vec::new();
     for page in &s.book.pages {
         let dir = model::revision_dir(page);
@@ -99,6 +100,7 @@ fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
             }
         }
         for f in map.fonts {
+            notices.extend(f.notices().iter().map(|(name, _)| *name));
             fonts.insert(f.sha256);
         }
         z.json(
@@ -117,8 +119,10 @@ fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
         let n = format!("assets/fonts/{hash}.ttf");
         z.file(&n, &s.path(&n)?)?;
     }
-    let notice = "assets/fonts/OFL.txt";
-    z.file(notice, &s.path(notice)?)?;
+    for notice in notices {
+        let path = format!("assets/fonts/{notice}");
+        z.file(&path, &s.path(&path)?)?;
+    }
     let fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
     z.json(
         "composition.json",

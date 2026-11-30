@@ -85,15 +85,16 @@ numera-comic-builder --project my-book plan
 ```
 
 1. Resolve missing text, mixed reading order and source uncertainties. Link the English story beats to the span IDs in `planning/source-work.json`. Add panels and pages as the story requires.
-2. Approve each depicted character in the applicable story state before rendering that panel. The sheet needs color, monochrome and a drawn sketch with matching face front, three-quarter and profile views and full-body front, side and back views. Record the authority for the design and any inferred colors.
-3. Preflight the page against the selected host's reference capacity. The built-in host accepts up to five distinct images per request. If a whole page exceeds the limit, Builder can prepare individual panel jobs. Obtain the original art from the host, record the receipt and inspect the scene.
-4. Assemble at native scale, place lettering, verify both editions and review the exact revision. Export the named edition or an editable bundle. [Follow the walkthrough with actual JSON contracts](docs/getting-started.md)
+2. Research the era and verify the character's six views. Reuse supplied angles and complete any missing ones from the references. Keep matching color, monochrome and drawn-sketch sheets. Show them to the human and wait for an explicit decision before generating story images.
+3. After the human approves the current cast packet, preflight each page against the host's reference capacity. The built-in host accepts up to five distinct images per request. Builder can prepare individual panel jobs when the whole page would exceed that limit. Keep the returned original and its receipt.
+4. Assemble at native scale and place conversational English lettering. Use DejaVu Sans Regular, Bold, Oblique or Bold Oblique and adjust size to match delivery. Verify both editions and review the exact revision before exporting. [Follow the walkthrough](docs/getting-started.md)
 
 | Command | Purpose |
 | --- | --- |
 | `init`, `doctor`, `inspect` | Create the project, inspect local capabilities, and read current source or book status. |
 | `import`, `ocr`, `plan` | Index the source, record reviewed OCR, prepare a worklist, prepare an Inkstone source-span beat brief or validate a scene storyboard against source facts and editorial approvals. |
-| `reference add/list`, `cast register/review/list` | Store source references and record six-view sheet revisions, appearance states and approval. |
+| `reference add/list`, `cast reference-plan/register/review/list` | Store original photos, check six-view coverage and record the matching sheet variants, appearance states and visual checks. |
+| `cast approval-packet/human-approve` | Show the selected cast and current source to the human and record their decision before any story render. |
 | `jobs layout-template` | Resolve a named TT_AutoManga panel layout into pixel rectangles for the current canvas and reading direction. |
 | `jobs preflight-page/prepare-page` | Check reference capacity and retain a whole-page or panel job plan. |
 | `jobs brief` | Prepare a DiffSensei or Story2Board recipe from a stored job and its geometry, ready for a separately installed compatible runner. |

@@ -7,6 +7,10 @@ description: Use when a comic needs character reference research, an era-specifi
 
 Record the selected physical pages or spans, cast ID and scene state. Identify who appears on screen. Note the age, event, costume and marks that date the design.
 
+## Start with the user's files
+
+Use `reference add --character ID --input FILE --locked` for each supplied PNG, JPEG or WebP. Keep the original file digest and put its `assets/sha256/DIGEST` path into a reference manifest. Use `cast reference-plan --manifest FILE` to check the six-view inventory. Record measured crops only where the actual image shows that angle. With a complete set or a complete atlas, keep the supplied six views. With one photo or an incomplete set, attach the original evidence and request only the missing views. Show reconstructed rear, costume or proportion details during review. [Reference manifest and modes](../../docs/getting-started.md#reuse-supplied-character-photos)
+
 ## Find the right appearance
 
 Inspect labeled illustrations in the supplied edition. Search the native-script name and aliases with the volume, arc or episode. Open the publisher's book page, illustrator's release or official adaptation character page. Inspect the original image. In a group portrait, match the name, hairline, costume and asymmetric marks. Trace reposts to their source.
@@ -50,4 +54,4 @@ Pass the physical base PNG and the following private ledger to the sibling skill
 - Native width and height, original path and file digest, plus the job ID and request digest for a generated base.
 - Use the six native names `face_front`, `face_three_quarter`, `face_profile`, `body_front`, `body_side`, `body_back`. For each, record its file/hash and measured top-left `[x/W, y/H, width/W, height/H]`. Preserve the same map for the companion renditions.
 
-The rendition skill registers all three physical renditions and obtains independent review before a story job binds the cast revision.
+First, have a separate viewer confirm the base sheet against the original evidence. Check the same anatomical side across views, especially the rear hair fastening, asymmetric items and clothing construction. Record the base digest, views, evidence and decision. A wrong or unsupported identity needs a corrected base or an explicit design decision before you commission color or sketch companions. After the rendition skill registers and checks all three physical sheets, show the selected packet to the human for explicit approval before preparing story artwork.

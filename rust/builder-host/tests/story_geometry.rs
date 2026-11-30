@@ -1,3 +1,5 @@
+#[path = "support/human.rs"]
+mod human;
 use anyhow::Result;
 use builder_host::{
     accept, cast_register, cast_review, geometry_recipe, page_preflight, prepare, provider_request,
@@ -51,11 +53,12 @@ fn cast(root: &Path, id: &str, value: u8) -> Result<(Value, Value)> {
     ))
 }
 
-fn request() -> Result<Value> {
+fn request(root: &Path) -> Result<Value> {
     let mut r: Value = serde_json::from_str(include_str!(
         "../../../config/adapters/request.example.json"
     ))?;
     r["intent"] = json!("story_page");
+    human::bind_source(root, &mut r)?;
     r["cast_ids"] = json!([]);
     r["canvas"] = json!({"width":21,"height":16});
     r["capabilities"] = json!({"reference_inputs":"supported","max_references":5,"evidence":"Five fixtures supported"});
@@ -75,7 +78,7 @@ fn recipe(root: &Path, id: &str, dialect: &str) -> Result<Value> {
 fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();
-    let mut r = request()?;
+    let mut r = request(root)?;
     let (a, ar) = cast(root, "aria", 21)?;
     let (b, br) = cast(root, "bea", 72)?;
     r["cast_ids"] = json!(["aria", "bea"]);
@@ -83,6 +86,7 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
     r["references"] = json!([ar, br]);
     r["geometry"]["panels"][0]["subjects"] = json!([{"cast_id":"bea","rect":[0.5,0.0,0.5,1.0]},{"cast_id":"aria","rect":[0.0,0.0,0.5,1.0]}]);
     r["geometry"]["panels"][1]["subjects"] = json!([{"cast_id":"aria","rect":[0.0,0.0,1.0,1.0]}]);
+    human::confirm(root, &r)?;
     let job = prepare(root, &put(root, "req.json", &r)?)?;
     let payload = provider_request(root, "courtyard-001")?;
     assert!(
@@ -143,7 +147,8 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
 fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();
-    let mut r = request()?;
+    let mut r = request(root)?;
+    human::confirm(root, &r)?;
     let spec = json!({"base":r,"panels":[{"id":"right","rect":[8,0,13,16],"prompt":"Walk in the rain."},{"id":"left","rect":[0,0,8,16],"prompt":"Look over one shoulder."}]});
     assert_eq!(
         page_preflight(root, &put(root, "page.json", &spec)?)?["mode"],
@@ -179,6 +184,7 @@ fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() ->
     r["cast_ids"] = json!(ids);
     r["references"] = json!(refs);
     r["geometry"]["panels"][0]["subjects"] = json!(subjects);
+    human::confirm(root, &r)?;
     prepare(root, &put(root, "req.json", &r)?)?;
     assert!(
         recipe(root, "courtyard-001", "diffsensei")
@@ -186,7 +192,7 @@ fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() ->
             .to_string()
             .contains("four identities")
     );
-    let mut over = request()?;
+    let mut over = request(root)?;
     over["job_id"] = json!("nine-boxes");
     over["geometry"]["panels"][0]["dialogue"] = json!(vec![[0.0, 0.0, 0.2, 0.3]; 9]);
     prepare(root, &put(root, "req.json", &over)?)?;
@@ -203,7 +209,8 @@ fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() ->
 fn only_a_current_hash_bound_accepted_original_can_anchor_a_new_scope() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();
-    let r = request()?;
+    let r = request(root)?;
+    human::confirm(root, &r)?;
     let job = prepare(root, &put(root, "req.json", &r)?)?;
     let png = root.join("prior.png");
     image::GrayImage::new(21, 16).save(&png)?;

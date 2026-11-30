@@ -4,10 +4,12 @@ mod cast;
 mod cast_gate;
 mod cast_types;
 mod cast_variants;
+mod human_review;
 mod local;
 mod page_types;
 mod pages;
 mod provider;
+mod reference_plan;
 mod storage;
 pub mod story_geometry;
 pub mod types;
@@ -21,9 +23,11 @@ use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
 pub use artifact::accept;
 pub use cast::{cast_list, cast_register, cast_review};
+pub use human_review::{approval_packet, human_approve};
 pub use local::submit_local;
 pub use pages::{page_assets, page_preflight, page_prepare};
 pub use provider::provider_request;
+pub use reference_plan::cast_reference_plan;
 pub use story_geometry::geometry_recipe;
 pub use upstream::{beat_brief, layout_template};
 

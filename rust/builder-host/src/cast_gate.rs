@@ -130,5 +130,6 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         "An identity reference has no approved cast binding"
     );
     prompt.push_str(&geometry_prompt);
+    crate::human_review::require(r, l, root)?;
     Ok(prompt)
 }

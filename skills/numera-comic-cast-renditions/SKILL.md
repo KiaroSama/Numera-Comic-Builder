@@ -5,7 +5,7 @@ description: Use when a comic character needs a six-view turnaround, a matching 
 
 # Cast renditions
 
-Invoke `numera-comic-builder:numera-comic-cast-renditions` directly in Codex. Start with one character, a story era and authorized appearance evidence. Deliver three aligned PNGs and a review of that exact revision. Resolve missing identity or era evidence before drawing.
+Invoke `numera-comic-builder:numera-comic-cast-renditions` directly in Codex. Start with one character, a story era and authorized appearance evidence. Obtain the six-view base and its separate visual review against the strongest available originals. Resolve wrong identities, costume, reversed sides and uncertain rear details before generating companion images. Deliver three aligned PNGs and a review of that exact revision.
 
 ## Choose the authority
 
@@ -51,4 +51,4 @@ ncb cast review --receipt decision.json
 ncb cast list
 ```
 
-A different reviewer opens all three stored PNGs and inspects each crop for identity, pose, state, palette and actual sketch work. Write `decision.json` with `project_id`, `cast_id`, `revision`, the returned `sheet_sha256`, `reviewer_id`, `decision` (`accept` or `reject`), concrete visual `notes`, and `reviewed_renditions=["color","monochrome","sketch"]` for acceptance. A failed comparison needs a rejection and a new revision. Hand off the approved cast ID, state ID, revision, sheet digest and registered monochrome path/hash for manga generation. Preserve the three stored originals/derivatives and their provenance with the review.
+A different reviewer opens all three stored PNGs and inspects each crop for identity, pose, state, palette and actual sketch work. Write `decision.json` with `project_id`, `cast_id`, `revision`, the returned `sheet_sha256`, `reviewer_id`, `decision` (`accept` or `reject`), concrete visual `notes`, and `reviewed_renditions=["color","monochrome","sketch"]` for acceptance. A failed comparison needs a rejection and a new revision. Preserve all three files and provenance with the review. Include the current version in the human's `cast approval-packet`. Story artwork waits for the human's explicit decision on that packet.

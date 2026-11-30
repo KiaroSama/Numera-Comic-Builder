@@ -67,7 +67,32 @@ numera-comic-builder --project book cast review --receipt book/traveller-review.
 numera-comic-builder --project book cast list
 ```
 
-Use the returned registration `sheet_sha256` in the review JSON and later panel bindings. For each view, `variants.color`, `variants.monochrome` and `variants.sketch` record an immutable path, the file digest, the source digest and the origin. Host-generated entries also record the job and request digest. The registered view’s primary `path` and `sha256` point to its monochrome PNG. The review carries `project_id`, `cast_id`, `revision`, `sheet_sha256`, `reviewer_id`, `decision`, `reviewed_renditions` and specific `notes`. Inspect all three renditions and list `["color", "monochrome", "sketch"]` for approval. Use the recorded monochrome reference for this manga route. Keep rejected originals and correction reasons in the private project. Compare each relevant approval time to the actual start of the page or panel using it.
+Use the returned registration `sheet_sha256` in the review JSON and later panel bindings. For each view, `variants.color`, `variants.monochrome` and `variants.sketch` record an immutable path, the file digest, the source digest and the origin. Host-generated entries also record the job and request digest. The registered view’s primary `path` and `sha256` point to its monochrome PNG. The review carries `project_id`, `cast_id`, `revision`, `sheet_sha256`, `reviewer_id`, `decision`, `reviewed_renditions` and specific `notes`. Inspect all three renditions and list `["color", "monochrome", "sketch"]` when accepting the sheet. Use the recorded monochrome reference for this manga route. Keep rejected originals and correction reasons in the private project.
+
+## Reuse supplied character photos
+
+Add each original to the private project. Use the resulting SHA-256 to locate it in `assets/sha256/`. The command retains the original encoded bytes.
+
+```sh
+numera-comic-builder --project book reference add --character traveller --input traveller-front.jpg --locked
+numera-comic-builder --project book --json cast reference-plan --manifest book/traveller-photos.json > book/traveller-coverage.json
+```
+
+The reference manifest needs `project_id`, `cast_id`, `revision` and an `images` array. Each image supplies its project-relative `path`, `sha256`, a source `locator`, its `role` and any observed `views`. Each observed view has a native top-left `rect_px: [x, y, width, height]`. A full-body front photograph may also support a face-front crop if the face is legible. Leave `views` empty on a photo that supplies supporting details without a confirmed view.
+
+Use the six standard names `face_front`, `face_three_quarter`, `face_profile`, `body_front`, `body_side` and `body_back`. They can come from individual images, distinct crops in one sheet, or both. Put the best matching story-period reference first if more than one has the same view. `reuse_complete` means all six views were supplied and can be used without a new turnaround. `complete_missing` lists the missing angles. Generate only those angles with the supplied photos as evidence. Pass the selected view's `working_path`, `working_sha256` and normalized `rect` into cast registration. For PNG these point to the original. For JPEG and WebP they identify a lossless PNG of the decoded, unrotated original pixels. Keep the original and the working PNG together and show which details had to be reconstructed.
+
+## Ask the human to approve the cast
+
+Once the cast sheets are ready, make one packet for the selected story and its entire planned cast. The scope JSON needs `project_id`, `source_sha256` from the native source index, and `cast_ids`. For a multi-state sheet, set `state_ids` for that cast ID to the array of states the human will see. Set `cast_ids` to an empty array when the selected story has no characters.
+
+```sh
+numera-comic-builder --project book --json cast approval-packet --scope book/cast-scope.json > book/cast-packet.json
+```
+
+Show the actual six-view files in the packet, the source references, the appearance states and which details were reconstructed. Ask the human to approve or reject that exact packet. The internal cast reviewer checks the images before this step. The human decides whether the comic may use them. Wait for an explicit answer before preparing any story page or panel, including an establishing page with no people.
+
+Record an actual human answer with `cast human-approve --receipt FILE`. The receipt repeats the scope fields and supplies the returned `packet_sha256`, the actual `human_id`, `decision` (`approve` or `reject`) and `evidence` from the human's response. Reissue the packet and ask again if the source, selected state or any sheet in it changes. Keep the sources and response private.
 
 ## Plan image requests against the host's capacity
 
@@ -127,6 +152,8 @@ Replace the IDs with values from preparation. Repeat acceptance for all parts. `
 ## Place editable lettering and export
 
 Place the following JSON in `book/layout-plan.json`. Use the actual art path and digest returned by assembly. This example keeps a 96-pixel caption band below the 1024-pixel artwork. A book can use multiple rows, separate native-size panel images, header and footer bands, or on-art lettering. Regions use normalized positions inside their named space. The generated composition records their final pixel bounds.
+
+Use the bundled Humanizer guide to turn translated dialogue into spoken English. Give each line a suitable size and `font_face`. DejaVu Sans Regular works for ordinary speech, Oblique for a quiet aside, Bold for a call, and Bold Oblique for strong emphasis or movement. Read the actual lettering at page size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
 
 ```json
 {

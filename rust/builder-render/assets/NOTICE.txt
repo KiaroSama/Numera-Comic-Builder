@@ -1,3 +1,7 @@
 Barlow Semi Condensed SemiBold and SemiBold Italic. Copyright 2017 The Barlow Project Authors. SIL Open Font License 1.1.
 Source: https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed
 The font binaries are distributed unchanged. See OFL.txt.
+
+DejaVu Sans 2.37, regular, bold, oblique and bold oblique. These unchanged files come from the official DejaVu release.
+https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37
+The copyright notices and redistribution terms are in DejaVu-LICENSE.txt. Credits are in DejaVu-AUTHORS.txt.

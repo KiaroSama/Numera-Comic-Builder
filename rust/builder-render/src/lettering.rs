@@ -3,8 +3,6 @@ use anyhow::{Context, Result, bail, ensure};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
 
-pub const ROMAN: &[u8] = include_bytes!("../assets/BarlowSemiCondensed-SemiBold.ttf");
-pub const ITALIC: &[u8] = include_bytes!("../assets/BarlowSemiCondensed-SemiBoldItalic.ttf");
 pub struct Typeface {
     font: Font,
     face: rustybuzz::Face<'static>,

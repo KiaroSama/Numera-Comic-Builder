@@ -18,6 +18,17 @@ use std::{
     path::Path,
 };
 
+/// Archive an image at its native stored orientation and expose the verified working PNG.
+pub fn prepare_reference_source(project: &Path, path: &str, sha256: &str) -> Result<Value> {
+    let root = project.canonicalize()?;
+    let source = original::stage(&root, &root, path, sha256)?;
+    Ok(json!({
+        "working_path":source.working, "working_sha256":source.working_sha,
+        "original_snapshot":source.reference, "icc_policy":source.icc_policy,
+        "width":source.width, "height":source.height
+    }))
+}
+
 struct Cell<'a> {
     spec: &'a Panel,
     source: Source,

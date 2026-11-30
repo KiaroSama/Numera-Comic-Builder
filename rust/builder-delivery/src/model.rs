@@ -129,11 +129,7 @@ pub(crate) struct Map {
     pub lettered_pixel_sha256: String,
     pub text_support: String,
     pub regions: Vec<MappedRegion>,
-    pub fonts: Vec<FontRecord>,
-}
-#[derive(Deserialize)]
-pub(crate) struct FontRecord {
-    pub sha256: String,
+    pub fonts: Vec<builder_render::FontDeclaration>,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -159,6 +155,10 @@ pub(crate) struct MappedRegion {
     pub bounds_px: Bounds,
     pub raster_support_px: Option<Bounds>,
     pub font_sha256: String,
+    pub font_face: Option<builder_render::FontFace>,
+    pub font_family: Option<String>,
+    pub font_weight: Option<u16>,
+    pub font_style: Option<String>,
     pub font_size_px: f32,
     pub lines: Vec<Line>,
     pub alignment: String,
@@ -187,6 +187,7 @@ impl MappedRegion {
             tail_x: self.tail.map(|xy| xy[0]),
             tail_y: self.tail.map(|xy| xy[1]),
             font_size: Some(self.font_size_px),
+            font_face: self.font_face,
             min_font_size: Some(self.font_size_px),
             align: Some(self.alignment.clone()),
             ink: Some(self.ink),

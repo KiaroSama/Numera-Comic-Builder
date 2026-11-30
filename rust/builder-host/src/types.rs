@@ -179,4 +179,6 @@ pub(crate) struct Ledger {
     pub cast: crate::cast_types::CastLedger,
     #[serde(default)]
     pub page_plans: BTreeMap<String, crate::page_types::Plan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub human_cast_decisions: Vec<crate::human_review::Recorded>,
 }

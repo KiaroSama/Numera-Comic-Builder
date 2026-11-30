@@ -1,6 +1,7 @@
 use super::{Edition, Input};
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -111,6 +112,11 @@ pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
     z.finish()?;
     Ok(())
 }
+#[derive(serde::Deserialize)]
+struct PageFontTable {
+    fonts: Vec<builder_render::FontDeclaration>,
+}
+
 pub fn bundle(out: &mut File, book: &Input) -> Result<()> {
     let mut z = ZipWriter::new(out);
     put(&mut z, "book.json", &serde_json::to_vec_pretty(&book.data)?)?;
@@ -121,9 +127,25 @@ pub fn bundle(out: &mut File, book: &Input) -> Result<()> {
             &serde_json::to_vec_pretty(composition)?,
         )?;
     }
+    let mut font_assets = BTreeMap::new();
     for page in &book.data.pages {
         book.asset(page, Edition::Clean)?;
         book.asset(page, Edition::Lettered)?;
+        let map_file = builder_render::safe_asset(&book.root, &page.text_map)?;
+        let font_table: PageFontTable = serde_json::from_reader(File::open(map_file)?)?;
+        for entry in font_table.fonts {
+            ensure!(
+                entry.sha256.len() == 64 && entry.sha256.bytes().all(|c| c.is_ascii_hexdigit()),
+                "Invalid font digest"
+            );
+            for (name, contents) in entry.notices() {
+                font_assets.insert(
+                    format!("assets/fonts/{name}"),
+                    builder_render::raster::sha(contents),
+                );
+            }
+            font_assets.insert(format!("assets/fonts/{}.ttf", entry.sha256), entry.sha256);
+        }
         let local = Path::new(&page.text_map)
             .parent()
             .context("Missing revision path")?;
@@ -160,15 +182,13 @@ pub fn bundle(out: &mut File, book: &Input) -> Result<()> {
             file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
         }
     }
-    let font_dir = book.root.join("assets/fonts");
-    if font_dir.is_dir() {
-        let mut files = std::fs::read_dir(font_dir)?.collect::<io::Result<Vec<_>>>()?;
-        files.sort_by_key(|e| e.file_name());
-        for f in files {
-            ensure!(f.file_type()?.is_file(), "Unexpected non-file font asset");
-            let rel = format!("assets/fonts/{}", f.file_name().to_string_lossy());
-            file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
-        }
+    for (name, digest) in font_assets {
+        let path = builder_render::safe_asset(&book.root, &name)?;
+        ensure!(
+            builder_render::raster::file_sha(&path)? == digest,
+            "Font asset changed: {name}"
+        );
+        file(&mut z, &name, &path)?;
     }
     z.finish()?;
     Ok(())

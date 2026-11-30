@@ -282,6 +282,21 @@ pub enum McpAction {
 
 #[derive(Subcommand)]
 pub enum CastAction {
+    /// Check the supplied images and identify which of the six views still need art.
+    ReferencePlan {
+        #[arg(long)]
+        manifest: PathBuf,
+    },
+    /// Show the exact current reference images and approval digest for a selected cast.
+    ApprovalPacket {
+        #[arg(long)]
+        scope: PathBuf,
+    },
+    /// Record the human operator's explicit decision for a matching packet.
+    HumanApprove {
+        #[arg(long)]
+        receipt: PathBuf,
+    },
     Register {
         #[arg(long)]
         sheet: PathBuf,
