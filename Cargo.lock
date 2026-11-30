@@ -283,6 +283,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "builder-render",
  "hex",
  "image",
  "serde",
@@ -346,6 +347,7 @@ dependencies = [
  "anyhow",
  "fontdue",
  "hex",
+ "image",
  "png",
  "rustybuzz",
  "serde",

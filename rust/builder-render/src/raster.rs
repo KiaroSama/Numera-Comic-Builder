@@ -4,7 +4,7 @@ use png::{BitDepth, ColorType, Info};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Seek, Write},
     path::Path,
 };
 
@@ -35,9 +35,12 @@ pub fn file_sha(path: &Path) -> Result<String> {
 
 impl Raster {
     pub fn load(path: &Path) -> Result<Self> {
-        let mut decoder = png::Decoder::new(BufReader::new(
+        Self::read_png(BufReader::new(
             File::open(path).with_context(|| format!("Open {}", path.display()))?,
-        ));
+        ))
+    }
+    pub(crate) fn read_png(reader: impl BufRead + Seek) -> Result<Self> {
+        let mut decoder = png::Decoder::new(reader);
         decoder.set_limits(png::Limits {
             bytes: 512 * 1024 * 1024,
         });
@@ -85,10 +88,14 @@ impl Raster {
     }
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut sink = BufWriter::new(File::create(path)?);
-        let mut writer = png::Encoder::with_info(&mut sink, self.info.clone())?.write_header()?;
+        self.write_png(&mut sink)?;
+        sink.flush()?;
+        Ok(())
+    }
+    pub(crate) fn write_png(&self, output: impl Write) -> Result<()> {
+        let mut writer = png::Encoder::with_info(output, self.info.clone())?.write_header()?;
         writer.write_image_data(&self.pixels)?;
         writer.finish()?;
-        sink.flush()?;
         Ok(())
     }
     pub fn has_alpha(&self) -> bool {

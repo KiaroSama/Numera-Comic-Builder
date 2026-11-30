@@ -177,7 +177,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 .join(", ")
         );
         check_request(&r, root)?;
-        cast_gate::instructions(&r, l)
+        cast_gate::instructions(&r, l, root)
             .with_context(|| format!("Invalid cast binding for panel {}", p.id))?;
         for rf in &r.references {
             add_ref(&mut refs, rf)?;
@@ -225,7 +225,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         r.prompt = scene_prompt;
         set_cast(&mut r, cast.into_values().collect());
         check_request(&r, root)?;
-        cast_gate::instructions(&r, l)?;
+        cast_gate::instructions(&r, l, root)?;
         parts = vec![part(
             &r,
             [0, 0, r.canvas.width, r.canvas.height],
@@ -332,7 +332,7 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
                 p.job_id
             );
             check_request(&job.request, root)?;
-            cast_gate::instructions(&job.request, l)?;
+            cast_gate::instructions(&job.request, l, root)?;
             let result = job.result.as_ref().context("Missing accepted job result")?;
             let path = result["original"]
                 .as_str()

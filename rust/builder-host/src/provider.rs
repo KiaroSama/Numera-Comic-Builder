@@ -12,7 +12,7 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
         let r = &job.request;
         check_request(r, root)?;
         let mut prompt = r.prompt.clone();
-        prompt.push_str(&crate::cast_gate::instructions(r, ledger)?);
+        prompt.push_str(&crate::cast_gate::instructions(r, ledger, root)?);
         for c in &r.constraints {
             prompt.push('\n');
             prompt.push_str(c);

@@ -85,7 +85,7 @@ pub fn assemble_page_assets(project: &Path, assets: &Value) -> Result<Value> {
         assets
             .paint(&mut output, &source, crop, x, y)
             .with_context(|| format!("Place job {}", p.job_id))?;
-        traces.push(json!({"job_id":p.job_id,"request_sha256":p.request_sha256,"panel_ids":p.panel_ids,"art":source.reference,"source_sha256":p.sha256,"crop":crop.array(),"destination":[x,y,crop.w,crop.h]}));
+        traces.push(json!({"job_id":p.job_id,"request_sha256":p.request_sha256,"panel_ids":p.panel_ids,"art":source.reference,"source_sha256":p.sha256,"original_encoding":source.encoding,"icc_policy":source.icc_policy,"working_png":source.working,"working_sha256":source.working_sha,"crop":crop.array(),"destination":[x,y,crop.w,crop.h]}));
     }
     let (art, sha256) = plate::save(&root, &output)?;
     Ok(

@@ -18,6 +18,18 @@
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "rights_basis": "original_creation",
       "rights": "Original character design supplied by the artist for this project."
+    },
+    {
+      "locator": "artist-supplied sketch sheet, same scene and design revision",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "rights_basis": "original_creation",
+      "rights": "The artist supplied this matching six-view sketch for this book."
+    },
+    {
+      "locator": "artist-supplied original color turnaround",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rights_basis": "original_creation",
+      "rights": "The artist supplied the color model sheet for this adaptation."
     }
   ],
   "views": [
@@ -30,7 +42,13 @@
         0,
         0.33,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     },
     {
       "view": "face_three_quarter",
@@ -41,7 +59,13 @@
         0,
         0.34,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     },
     {
       "view": "face_profile",
@@ -52,7 +76,13 @@
         0,
         0.33,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     },
     {
       "view": "body_front",
@@ -63,7 +93,13 @@
         0.5,
         0.33,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     },
     {
       "view": "body_side",
@@ -74,7 +110,13 @@
         0.5,
         0.34,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     },
     {
       "view": "body_back",
@@ -85,7 +127,18 @@
         0.5,
         0.33,
         0.5
-      ]
+      ],
+      "sketch": {
+        "path": "references/traveller-sketch.png",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "origin": "supplied_sketch",
+        "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     }
-  ]
+  ],
+  "source_selection": {
+    "authority": "color",
+    "era": "Chapter 1, at the courtyard gate",
+    "evidence": "The artist supplied this licensed color turnaround for the character before the cloak change."
+  }
 }

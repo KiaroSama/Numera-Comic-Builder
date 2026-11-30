@@ -3,6 +3,7 @@ mod artifact;
 mod cast;
 mod cast_gate;
 mod cast_types;
+mod cast_variants;
 mod local;
 mod page_types;
 mod pages;
@@ -167,12 +168,12 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
         );
         if req.intent.is_some() || req.cast_ids.is_some() {
             check_request(&req, root)?;
-            cast_gate::instructions(&req, l)?;
+            cast_gate::instructions(&req, l, root)?;
         }
         return current(l, &req.job_id);
     }
     check_request(&req, root)?;
-    cast_gate::instructions(&req, l)?;
+    cast_gate::instructions(&req, l, root)?;
     let job = Job {
         prompt_sha256: sha(req.prompt.as_bytes()),
         request: req,
@@ -317,7 +318,7 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                         "Attempt budget exhausted"
                     );
                     check_request(&job.request, root)?;
-                    cast_gate::instructions(&job.request, l)?;
+                    cast_gate::instructions(&job.request, l, root)?;
                     reserve(l, &job)?;
                     job.attempt += 1;
                     job.handle = None;

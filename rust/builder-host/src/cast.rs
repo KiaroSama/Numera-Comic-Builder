@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::Path;
 
-const MAX_SHEET_BYTES: usize = 128 << 20;
+pub(crate) const MAX_SHEET_BYTES: usize = 128 << 20;
 
-fn text(value: &str) -> bool {
+pub(crate) fn text(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 8_192 && !value.contains('\0')
 }
 
@@ -21,7 +21,7 @@ pub(crate) fn sheet_hash(sheet: &Sheet) -> Result<String> {
     Ok(sha(&serde_json::to_vec(sheet)?))
 }
 
-fn inspect_png(bytes: &[u8]) -> Result<(u32, u32)> {
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
     ensure!(
         image::guess_format(bytes)? == ImageFormat::Png,
         "Cast references require original PNGs"
@@ -36,8 +36,7 @@ fn inspect_png(bytes: &[u8]) -> Result<(u32, u32)> {
     limits.max_alloc = Some(384 << 20);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
     reader.limits(limits);
-    reader.decode().context("Could not decode cast sheet PNG")?;
-    Ok((w, h))
+    reader.decode().context("Could not decode cast sheet PNG")
 }
 
 fn validate_sources(sheet: &Sheet, root: &Path) -> Result<()> {
@@ -106,7 +105,8 @@ fn verify_views(sheet: &mut Sheet, root: &Path, import: bool) -> Result<()> {
         } else {
             let bytes = bounded(&src, MAX_SHEET_BYTES)?;
             ensure!(sha(&bytes) == v.sha256, "Cast PNG digest mismatch");
-            let dimensions = inspect_png(&bytes)?;
+            let decoded = decode_png(&bytes)?;
+            let dimensions = (decoded.width(), decoded.height());
             if import {
                 let dst = store.join(format!("{}.png", v.sha256));
                 ensure!(!dst.is_symlink(), "Invalid cast storage path");
@@ -155,6 +155,22 @@ pub fn cast_register(project: &Path, request: &Path) -> Result<Value> {
     let mut sheet: Sheet = document(request)?;
     with_ledger(project, true, |l, root, _| {
         validate_sources(&sheet, root)?;
+        if sheet.source_selection.is_none() || sheet.views.iter().any(|v| v.variants.is_some()) {
+            let old = l
+                .cast
+                .get(&sheet.project_id)
+                .and_then(|c| c.get(&sheet.cast_id))
+                .and_then(|vs| vs.iter().find(|v| v.sheet.revision == sheet.revision));
+            if let Some(old) = old
+                && sheet_hash(&sheet)? == old.sheet_sha256
+            {
+                return Ok(serde_json::to_value(old)?);
+            }
+            anyhow::bail!(
+                "New cast revisions require source_selection and original color, monochrome and sketch inputs"
+            );
+        }
+        crate::cast_variants::register(&mut sheet, root, &l.jobs)?;
         verify_views(&mut sheet, root, true)?;
         let hash = sheet_hash(&sheet)?;
         let versions = l
@@ -220,6 +236,11 @@ pub fn cast_review(project: &Path, request: &Path) -> Result<Value> {
             return Ok(serde_json::to_value(v)?);
         }
         if review.decision == Decision::Accept {
+            ensure!(
+                crate::cast_variants::reviewed(&review),
+                "Confirm visual review of color, monochrome and sketch"
+            );
+            crate::cast_variants::verify(&v.sheet, root, true)?;
             validate_sources(&v.sheet, root)?;
             verify_views(&mut v.sheet, root, false)?;
         }
@@ -230,5 +251,18 @@ pub fn cast_review(project: &Path, request: &Path) -> Result<Value> {
 }
 
 pub fn cast_list(project: &Path) -> Result<Value> {
-    with_ledger(project, false, |l, _, _| Ok(json!({"cast":l.cast})))
+    with_ledger(project, false, |l, _, _| {
+        let mut legacy = Vec::new();
+        for casts in l.cast.values() {
+            for versions in casts.values() {
+                for v in versions
+                    .iter()
+                    .filter(|v| v.sheet.source_selection.is_none())
+                {
+                    legacy.push(json!({"project_id":v.sheet.project_id,"cast_id":v.sheet.cast_id,"revision":v.sheet.revision,"sheet_sha256":v.sheet_sha256,"status":"legacy_single_rendition"}));
+                }
+            }
+        }
+        Ok(json!({"cast":l.cast,"legacy_sheet_revisions":legacy}))
+    })
 }

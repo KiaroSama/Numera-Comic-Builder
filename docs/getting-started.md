@@ -16,7 +16,34 @@ The inclusive range counts physical PDF pages, including covers. Adjust the form
 
 ## Approve the cast visible in each panel
 
-Gather period-appropriate references, then have the image host draw each character’s front, three-quarter and profile face views and front, side and back whole-body views. Review the actual sheet for the applicable outfit and physical state. A single PNG can contain all six views. Record the file hash and the normalized crop for each view. Record the source locator, rights basis, artist and named state in the sheet JSON. Replace example hashes with digests of the files actually used. [Cast registration example](../config/adapters/cast.example.json) · [Visual approval criteria](architecture.md#character-turnarounds-and-panel-approval)
+Find an authorized reference that matches the period, costume, age and physical state. Start with the user’s locked assignment and the illustrations for the relevant part of the work. Look for an era-accurate color reference from the creator, publisher or another authorized source. Record where you looked and what the source actually establishes. If only an authoritative monochrome reference exists, retain that file and identify any colors the host infers.
+
+Have the artist prepare three renditions of the same turnaround. Each must show face front, three-quarter and profile views, and head-to-foot body front, side and back views. Use the same scale, ordering, outfit and six crop rectangles across all three native-size images. Keep the sourced illustrations separately from any newly drawn poses. [Registration example](../config/adapters/cast.example.json) · [Source and visual review criteria](architecture.md#sources-and-rendition-provenance)
+
+1. **Choose the authoritative input.** Set `source_selection.authority` to `color` or `monochrome` and record the relevant era and source evidence. Each input view’s `path` and `sha256` identify its authoritative PNG. A single atlas PNG can supply all six views through distinct normalized rectangles.
+2. **Prepare the other renditions.** For color authority, provide an RGB or RGBA PNG with visible color and omit the view’s `color` companion. The CLI retains the original and derives monochrome at native resolution and bit depth, with the same alpha samples. For monochrome authority supply an accepted host-generated color companion. Document the hues the source leaves uncertain. In both cases supply an actual sketch PNG. A supplied sketch needs its own rights evidence. A host-created rendition needs its accepted preparatory job ID and the exact reference image digest. Use the authoritative original for colorization. A sketch can reference this turnaround’s original, color or monochrome image.
+3. **Record the pose map and review.** Each view uses normalized top-left `[x, y, width, height]`. Preserve the same geometry in each rendition, including the far face angle and the back of the outfit. The file hashes establish which images were submitted. Visually compare the faces, clothes and pose alignment before approval.
+
+The following fragment illustrates one view when monochrome is the authority. Use real paths and returned job IDs. Repeat for the other five named views in the complete registration document.
+
+```json
+{
+  "view": "face_front", "rect": [0, 0, 0.33, 0.40],
+  "path": "references/keeper-mono.png", "sha256": "<exact original PNG digest>",
+  "color": {
+    "path": "references/keeper-color.png", "sha256": "<color PNG digest>",
+    "origin": "host_colorized", "source_sha256": "<exact original PNG digest>",
+    "job_id": "<accepted color job>"
+  },
+  "sketch": {
+    "path": "references/keeper-sketch.png", "sha256": "<sketch PNG digest>",
+    "origin": "host_sketch", "source_sha256": "<exact original PNG digest>",
+    "job_id": "<accepted sketch job>"
+  }
+}
+```
+
+Use a `character_sheet` preparatory request to produce a host companion. Set its `cast_ids` to the single character ID and include the actual source PNG for that companion in the ordered references. Follow the generation and acceptance steps below before attempting to register the returned companion. For a permitted, pre-existing sketch, use `origin: "supplied_sketch"`, link the sketch through its source and rights record, and omit `job_id`. Preserve original bytes during any transfer.
 
 ```sh
 numera-comic-builder --project book cast register --sheet book/traveller-sheet.json
@@ -24,7 +51,7 @@ numera-comic-builder --project book cast review --receipt book/traveller-review.
 numera-comic-builder --project book cast list
 ```
 
-Use the returned registration `sheet_sha256` in the review JSON and later panel bindings. The PNG has its own file hash. The review carries `project_id`, `cast_id`, `revision`, `sheet_sha256`, `reviewer_id`, `decision` and specific `notes`. Only an accepted revision can supply the visible character. Keep rejected originals and the rationale for corrections in the private project. Compare each relevant approval time to the actual start of the page or panel that uses it.
+Use the returned registration `sheet_sha256` in the review JSON and later panel bindings. For each view, `variants.color`, `variants.monochrome` and `variants.sketch` record an immutable path, the file digest, the source digest and the origin. Host-generated entries also record the job and request digest. The registered view’s primary `path` and `sha256` point to its monochrome PNG. The review carries `project_id`, `cast_id`, `revision`, `sheet_sha256`, `reviewer_id`, `decision`, `reviewed_renditions` and specific `notes`. Inspect all three renditions and list `["color", "monochrome", "sketch"]` for approval. Use the recorded monochrome reference for this manga route. Keep rejected originals and correction reasons in the private project. Compare each relevant approval time to the actual start of the page or panel using it.
 
 ## Plan image requests against the host's capacity
 

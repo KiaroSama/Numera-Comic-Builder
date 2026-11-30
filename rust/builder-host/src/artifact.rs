@@ -111,11 +111,8 @@ pub fn accept(
         let checked = (|| -> Result<(_, _, _)> {
             let j = current(ledger, job_id)?;
             crate::check_request(&j.request, root)?;
-            if j.state != State::Succeeded
-                || j.request.intent.is_some()
-                || j.request.cast_ids.is_some()
-            {
-                crate::cast_gate::instructions(&j.request, ledger)?;
+            if j.state != State::Succeeded {
+                crate::cast_gate::instructions(&j.request, ledger, root)?;
             }
             let allowed = matches!(
                 j.state,

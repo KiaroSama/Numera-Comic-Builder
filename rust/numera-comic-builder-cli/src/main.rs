@@ -1,6 +1,6 @@
 mod args;
 mod project;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use args::{Cli, Command, Job, RefAction, TextAction};
 use clap::Parser;
 use serde_json::{Value, json};
@@ -206,7 +206,7 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             #[cfg(not(feature = "gpu"))]
             {
                 let _ = (clean, lettered, mask);
-                ensure!(
+                anyhow::ensure!(
                     ["gpu", "auto", "cpu"].contains(&device.as_str()),
                     "Invalid device selection"
                 );

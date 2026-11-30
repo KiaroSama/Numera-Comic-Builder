@@ -37,6 +37,12 @@ pub(crate) struct View {
     pub path: String,
     pub sha256: String,
     pub rect: [f64; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Companion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<Companion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<Variants>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -79,6 +85,8 @@ pub(crate) struct Sheet {
     pub views: Vec<View>,
     pub states: Vec<Appearance>,
     pub sources: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_selection: Option<Selection>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -98,6 +106,8 @@ pub(crate) struct Review {
     pub reviewer_id: String,
     pub decision: Decision,
     pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_renditions: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -110,3 +120,59 @@ pub(crate) struct Revision {
 }
 
 pub(crate) type CastLedger = BTreeMap<String, BTreeMap<String, Vec<Revision>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Authority {
+    Color,
+    Monochrome,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Selection {
+    pub authority: Authority,
+    pub era: String,
+    pub evidence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub achromatic_reason: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Origin {
+    AuthoritativeInput,
+    NativeBt601,
+    HostColorized,
+    HostSketch,
+    SuppliedSketch,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Companion {
+    pub path: String,
+    pub sha256: String,
+    pub origin: Origin,
+    pub source_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Rendition {
+    pub path: String,
+    pub sha256: String,
+    pub origin: Origin,
+    pub source_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_request_sha256: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Variants {
+    pub color: Rendition,
+    pub monochrome: Rendition,
+    pub sketch: Rendition,
+    pub width: u32,
+    pub height: u32,
+}

@@ -1,6 +1,7 @@
 //! Place accepted panels at their original pixel scale, then resolve lettering coordinates.
 mod geometry;
 mod jobs;
+mod original;
 mod plan;
 mod plate;
 pub use jobs::assemble_page_assets;
@@ -187,7 +188,7 @@ fn render(
             for reg in &cell.spec.regions {
                 regions.push(spaces.place(reg)?);
             }
-            transforms.push(json!({"panel_id":cell.spec.id,"source":cell.source.reference,"source_sha256":cell.spec.sha256,"crop":cell.crop.array(),"destination":dest.array(),"caption":caption.map(BoxPx::array),"scale":1}));
+            transforms.push(json!({"panel_id":cell.spec.id,"source":cell.source.reference,"source_sha256":cell.spec.sha256,"original_encoding":cell.source.encoding,"icc_policy":cell.source.icc_policy,"working_png":cell.source.working,"working_sha256":cell.source.working_sha,"crop":cell.crop.array(),"destination":dest.array(),"caption":caption.map(BoxPx::array),"scale":1}));
         }
         y = add(add(y, tier.height)?, tier.band)?;
         if tier_index + 1 < tier_count {

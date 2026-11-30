@@ -8,8 +8,7 @@ use anyhow::{Context, Result, ensure};
 use png::{BitDepth, ColorType, Info};
 use std::{
     collections::HashMap,
-    fs::{self, File},
-    io::{self, BufReader},
+    fs, io,
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
@@ -18,6 +17,10 @@ use tempfile::NamedTempFile;
 pub(super) struct Source {
     pub path: PathBuf,
     pub reference: String,
+    pub working: String,
+    pub working_sha: String,
+    pub encoding: &'static str,
+    pub icc_policy: &'static str,
     pub width: u32,
     pub height: u32,
     pub sixteen: bool,
@@ -80,45 +83,13 @@ impl<'a> Assets<'a> {
                 && digest
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "Source PNG requires a lowercase SHA-256 digest"
+            "Source image requires a lowercase SHA-256 digest"
         );
         let key = (asset.to_owned(), digest.to_owned());
         if let Some(s) = self.records.get(&key) {
             return Ok(s.clone());
         }
-        let original = safe_asset(self.input, asset)?;
-        let dir = checked_dir(self.output, "assets/originals")?;
-        let reference = format!("assets/originals/{digest}.png");
-        let path = self.output.join(&reference);
-        // Hash the bytes actually copied so a concurrent edit cannot substitute another image.
-        if original != path {
-            let mut copied = NamedTempFile::new_in(&dir)?;
-            io::copy(&mut File::open(original)?, &mut copied)?;
-            ensure!(
-                file_sha(copied.path())? == digest,
-                "PNG digest mismatch for {asset}"
-            );
-            keep(copied, &path, digest)?;
-        } else {
-            ensure!(
-                file_sha(&path)? == digest,
-                "PNG digest mismatch for {asset}"
-            );
-        }
-        let mut decoder = png::Decoder::new(BufReader::new(File::open(&path)?));
-        let info = decoder.read_header_info()?;
-        positive_dimensions(info.width, info.height)?;
-        ensure!(
-            info.animation_control.is_none(),
-            "Expected one static source PNG"
-        );
-        let s = Source {
-            path,
-            reference,
-            width: info.width,
-            height: info.height,
-            sixteen: info.bit_depth == BitDepth::Sixteen,
-        };
+        let s = super::original::stage(self.input, self.output, asset, digest)?;
         self.records.insert(key, s.clone());
         Ok(s)
     }
@@ -133,7 +104,7 @@ impl<'a> Assets<'a> {
                 && mask.info.color_type == ColorType::Grayscale,
             "Layout occlusion must be a full-trim 8-bit grayscale PNG"
         );
-        Ok(source.reference)
+        Ok(source.working)
     }
     pub fn paint(
         &mut self,
@@ -166,15 +137,7 @@ impl<'a> Assets<'a> {
             for col in 0..crop.w as usize {
                 let i = src + col * src_stride;
                 let j = dst + col * dst_step;
-                let mono = if channels - usize::from(img.has_alpha()) == 1 {
-                    img.sample(i)
-                } else {
-                    (299 * img.sample(i)
-                        + 587 * img.sample(i + src_step)
-                        + 114 * img.sample(i + 2 * src_step)
-                        + 500)
-                        / 1000
-                };
+                let mono = crate::grayscale::intensity(img, i);
                 let opaque = if img.has_alpha() {
                     let a = img.sample(i + (channels - 1) * src_step);
                     (mono * a + max * (max - a) + max / 2) / max

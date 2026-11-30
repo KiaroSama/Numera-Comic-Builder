@@ -1,5 +1,7 @@
 //! Render both editions from one immutable art page and atomically publish their index.
 mod effects;
+mod grayscale;
+pub use grayscale::grayscale_reference_png;
 mod layout;
 mod lettering;
 pub use effects::{TextEffect, render as paint_text_effect};

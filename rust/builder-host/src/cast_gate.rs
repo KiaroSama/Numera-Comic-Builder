@@ -5,8 +5,9 @@ use crate::valid_id;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::path::Path;
 
-pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger) -> Result<String> {
+pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
     ensure!(
         r.intent.is_some() || r.cast_ids.is_some(),
         "Declare visible cast_ids or specify the environment or character_sheet intent before rendering"
@@ -62,6 +63,26 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger) -> Result<String> {
             "Turnaround for {} is stale",
             b.cast_id
         );
+        ensure!(
+            v.review
+                .as_ref()
+                .is_some_and(crate::cast_variants::reviewed),
+            "This legacy cast revision lacks a three-rendition review"
+        );
+        crate::cast_variants::verify(&v.sheet, root, false)?;
+        for t in v
+            .sheet
+            .views
+            .iter()
+            .filter_map(|view| view.variants.as_ref())
+        {
+            ensure!(
+                !r.references
+                    .iter()
+                    .any(|rf| rf.sha256 == t.color.sha256 || rf.sha256 == t.sketch.sha256),
+                "Manga jobs must forward the approved monochrome cast rendition"
+            );
+        }
         let state = v
             .sheet
             .states

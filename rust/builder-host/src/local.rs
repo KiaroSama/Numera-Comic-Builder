@@ -44,7 +44,7 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
             "This request does not select the local provider"
         );
         let mut prompt = job.request.prompt.clone();
-        prompt.push_str(&crate::cast_gate::instructions(&job.request, l)?);
+        prompt.push_str(&crate::cast_gate::instructions(&job.request, l, root)?);
         for constraint in &job.request.constraints {
             prompt.push('\n');
             prompt.push_str(constraint);
