@@ -3,7 +3,7 @@ use crate::{
     verify::verify_snapshot,
     webtoon,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use builder_render::{PageInput, raster};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -156,33 +156,9 @@ pub fn bundle(book_dir: &Path, output: &Path, kind: &str) -> Result<()> {
     );
     let s = Snapshot::open(book_dir)?;
     verify_snapshot(&s)?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let output = crate::publication_path(&s.root, output)?;
+    let parent = output.parent().context("Missing output parent")?;
     fs::create_dir_all(parent)?;
-    let abs =
-        fs::canonicalize(parent)?.join(output.file_name().context("Missing bundle filename")?);
-    if let Ok(rel) = abs.strip_prefix(&s.root) {
-        let first = rel
-            .components()
-            .next()
-            .context("Cannot replace the book directory")?
-            .as_os_str();
-        if [
-            "book.json",
-            ".compose.lock",
-            "pages",
-            "assets",
-            "bibles",
-            "plans",
-        ]
-        .iter()
-        .any(|x| first == *x)
-        {
-            bail!("Cannot replace a book asset with a bundle");
-        }
-    }
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     let mut z = Packet::new(tmp.as_file_mut());
     if kind == "webtoon" {

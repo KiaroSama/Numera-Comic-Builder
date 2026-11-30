@@ -2,6 +2,7 @@
 mod archive;
 mod documents;
 mod media;
+mod reading;
 mod text;
 use anyhow::{Context, Result, bail, ensure};
 use builder_core::{Illustration, ReviewRegion, SourceSpan};
@@ -206,7 +207,14 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
                         .map(|r| (&r.reason, &r.locator))
                         .eq(page.review_regions.iter().map(|r| (&r.reason, &r.locator)))
                 {
+                    let candidates = std::mem::take(&mut page.reading_candidates);
                     *page = previous.clone();
+                    // Keep accepted historical evidence while discovering fresh candidates.
+                    for candidate in candidates {
+                        if !page.reading_candidates.contains(&candidate) {
+                            page.reading_candidates.push(candidate);
+                        }
+                    }
                 }
             }
         }
@@ -231,6 +239,8 @@ struct OcrReceipt {
     replaces_span_ids: Vec<String>,
     #[serde(default)]
     additional_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    candidate_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +284,7 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                 | "blank"
                 | "covered_by_text_layer"
                 | "verified_text_order"
+                | "reviewed_candidate"
         ),
         "Unknown region disposition"
     );
@@ -281,6 +292,10 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
     ensure!(
         (r.disposition == "transcribed") != t.trim().is_empty(),
         "Only a transcribed region can carry nonempty transcription"
+    );
+    ensure!(
+        (r.disposition == "reviewed_candidate") == r.candidate_sha256.is_some(),
+        "Selecting an alternate reading requires its exact candidate_sha256"
     );
     let bytes = serde_json::to_vec(&r)?;
     let receipt_digest = digest(&bytes);
@@ -297,14 +312,40 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
             return Ok(());
         }
         let loc = reg.locator.clone();
+        let candidate = if let Some(hash) = &r.candidate_sha256 {
+            ensure!(
+                loc["scope"] == "text_reading_order"
+                    && r.replaces_span_ids.is_empty()
+                    && !r.additional_text,
+                "Select a reading candidate on its whole-page reading-order region"
+            );
+            let candidate = page
+                .reading_candidates
+                .iter()
+                .find(|candidate| &candidate.sha256 == hash)
+                .context("Unknown reading candidate on this page")?;
+            ensure!(
+                digest(candidate.text.as_bytes()) == *hash,
+                "Alternate reading digest mismatch"
+            );
+            Some(candidate.clone())
+        } else {
+            None
+        };
+        let (reading, replace_ids) = candidate
+            .as_ref()
+            .map_or((t, r.replaces_span_ids.as_slice()), |c| {
+                (c.text.as_str(), c.source_span_ids.as_slice())
+            });
         let valid: HashSet<_> = page.spans.iter().map(|s| s.id.as_str()).collect();
-        let ids: HashSet<_> = r.replaces_span_ids.iter().map(String::as_str).collect();
+        let ids: HashSet<_> = replace_ids.iter().map(String::as_str).collect();
         ensure!(
-            ids.len() == r.replaces_span_ids.len() && ids.is_subset(&valid),
+            ids.len() == replace_ids.len() && ids.is_subset(&valid),
             "Replacement refers to a duplicate or unknown span on this page"
         );
+        let alternate = candidate.is_some();
         ensure!(
-            ids.is_empty() || r.disposition == "transcribed",
+            ids.is_empty() || alternate || r.disposition == "transcribed",
             "Replacing existing spans requires a transcription"
         );
         if matches!(
@@ -313,7 +354,7 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
         ) {
             ensure!(!page.spans.is_empty(), "Cannot verify an empty text layer");
         }
-        if r.disposition == "transcribed" {
+        if r.disposition == "transcribed" || alternate {
             ensure!(
                 page.spans.is_empty() || !ids.is_empty() || r.additional_text,
                 "Identify replaced spans or explicitly attest that the OCR adds independent text"
@@ -325,15 +366,19 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                 .unwrap_or(page.spans.len());
             for existing in &mut page.spans {
                 if ids.contains(existing.id.as_str()) {
+                    ensure!(
+                        existing.reading_text.is_none(),
+                        "Span already has a reviewed replacement"
+                    );
                     existing.reading_text = Some(String::new());
                 }
             }
             span(
                 page,
-                t,
+                reading,
                 "reviewed_transcription",
                 &r.method,
-                json!({"region":r.region_id,"evidence":loc,"replaces":r.replaces_span_ids}),
+                json!({"region":r.region_id,"evidence":loc,"replaces":replace_ids,"candidate_sha256":r.candidate_sha256}),
             );
             let new_span = page.spans.pop().context("No reviewed text was produced")?;
             page.spans.insert(insertion, new_span);

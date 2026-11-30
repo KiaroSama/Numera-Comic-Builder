@@ -14,6 +14,8 @@ Numera Comic Builder runs as a portable Rust CLI. The host reads the indexed sto
 | `builder-install`, `builder-mcp` | Validate package resources, install into an explicit directory, and expose scoped host operations through MCP. |
 | `numera-comic-builder-cli` | Dispatch commands and record project settings, references, text edits, operational logs and revision-bound reviews. |
 
+[Build a book from a source file](getting-started.md)
+
 ## From source page to published page
 
 1. Import a one-based inclusive range. The source index keeps logical units and page locators specific to each format. A mixed or scanned page can need a receipt resolving several regions.

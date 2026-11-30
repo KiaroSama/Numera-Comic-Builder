@@ -251,6 +251,7 @@ name = "builder-export"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "builder-delivery",
  "builder-render",
  "chrono",
  "flate2",

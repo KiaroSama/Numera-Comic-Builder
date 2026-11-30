@@ -111,85 +111,63 @@ pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
     z.finish()?;
     Ok(())
 }
-pub fn bundle(out: &mut File, book: &Input, edition: Edition, webtoon: bool) -> Result<()> {
+pub fn bundle(out: &mut File, book: &Input) -> Result<()> {
     let mut z = ZipWriter::new(out);
-    if webtoon {
-        let mut slices = Vec::new();
-        for (n, page) in book.data.pages.iter().enumerate() {
-            let image = format!("slices/{:06}.png", n + 1);
-            let map = format!("maps/{:06}.json", n + 1);
-            file(&mut z, &image, &book.asset(page, edition)?)?;
-            file(
-                &mut z,
-                &map,
-                &builder_render::safe_asset(&book.root, &page.text_map)?,
-            )?;
-            slices.push(serde_json::json!({"page_id":page.id,"image":image,"map":map,"width":page.width,"height":page.height,"translation":[0,0]}));
-        }
+    put(&mut z, "book.json", &serde_json::to_vec_pretty(&book.data)?)?;
+    if let Some(composition) = &book.data.composition {
         put(
             &mut z,
-            "reading-manifest.json",
-            &serde_json::to_vec_pretty(
-                &serde_json::json!({"edition":edition.label(),"direction":"vertical","policy":"one accepted page per slice","slices":slices}),
-            )?,
+            "composition.json",
+            &serde_json::to_vec_pretty(composition)?,
         )?;
-    } else {
-        put(&mut z, "book.json", &serde_json::to_vec_pretty(&book.data)?)?;
-        if let Some(composition) = &book.data.composition {
-            put(
+    }
+    for page in &book.data.pages {
+        book.asset(page, Edition::Clean)?;
+        book.asset(page, Edition::Lettered)?;
+        let local = Path::new(&page.text_map)
+            .parent()
+            .context("Missing revision path")?;
+        for f in [
+            "art.png",
+            "clean.png",
+            "lettered.png",
+            "text-map.json",
+            "text-map.md",
+            "text-map.csv",
+            "manifest.json",
+            "index-entry.json",
+        ] {
+            let name = format!("{}/{f}", local.to_string_lossy().replace('\\', "/"));
+            file(
                 &mut z,
-                "composition.json",
-                &serde_json::to_vec_pretty(composition)?,
+                &name,
+                &builder_render::safe_asset(&book.root, &name)?,
             )?;
         }
-        for page in &book.data.pages {
-            book.asset(page, Edition::Clean)?;
-            book.asset(page, Edition::Lettered)?;
-            let local = Path::new(&page.text_map)
-                .parent()
-                .context("Missing revision path")?;
-            for f in [
-                "art.png",
-                "clean.png",
-                "lettered.png",
-                "text-map.json",
-                "text-map.md",
-                "text-map.csv",
-                "manifest.json",
-                "index-entry.json",
-            ] {
-                let name = format!("{}/{f}", local.to_string_lossy().replace('\\', "/"));
-                file(
-                    &mut z,
-                    &name,
-                    &builder_render::safe_asset(&book.root, &name)?,
-                )?;
-            }
-            let layer_dir = local.join("layers");
-            let mut files =
-                std::fs::read_dir(book.root.join(&layer_dir))?.collect::<io::Result<Vec<_>>>()?;
-            files.sort_by_key(|f| f.file_name());
-            for entry in files {
-                ensure!(
-                    entry.file_type()?.is_file(),
-                    "Unexpected non-file in layer directory"
-                );
-                let rel = layer_dir
-                    .join(entry.file_name())
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
-            }
+        let layer_dir = local.join("layers");
+        let mut files =
+            std::fs::read_dir(book.root.join(&layer_dir))?.collect::<io::Result<Vec<_>>>()?;
+        files.sort_by_key(|f| f.file_name());
+        for entry in files {
+            ensure!(
+                entry.file_type()?.is_file(),
+                "Unexpected non-file in layer directory"
+            );
+            let rel = layer_dir
+                .join(entry.file_name())
+                .to_string_lossy()
+                .replace('\\', "/");
+            file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
         }
-        let font_dir = book.root.join("assets/fonts");
-        if font_dir.is_dir() {
-            let mut files = std::fs::read_dir(font_dir)?.collect::<io::Result<Vec<_>>>()?;
-            files.sort_by_key(|e| e.file_name());
-            for f in files {
-                ensure!(f.file_type()?.is_file(), "Unexpected non-file font asset");
-                let rel = format!("assets/fonts/{}", f.file_name().to_string_lossy());
-                file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
-            }
+    }
+    let font_dir = book.root.join("assets/fonts");
+    if font_dir.is_dir() {
+        let mut files = std::fs::read_dir(font_dir)?.collect::<io::Result<Vec<_>>>()?;
+        files.sort_by_key(|e| e.file_name());
+        for f in files {
+            ensure!(f.file_type()?.is_file(), "Unexpected non-file font asset");
+            let rel = format!("assets/fonts/{}", f.file_name().to_string_lossy());
+            file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
         }
     }
     z.finish()?;

@@ -222,6 +222,7 @@ pub(super) fn pdf(
                 "Arabic-script" | "mixed" | "Japanese-or-Han-script"
             )
         }) {
+            reading::collect(&doc, i, &mut page, rotation);
             review(
                 &mut page,
                 "Verify script-specific reading order against the original page",

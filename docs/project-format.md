@@ -8,11 +8,15 @@ A project directory holds private source material, working decisions and generat
 | `sources/originals/` | Byte-preserved imported source files. |
 | `sources/extraction/current.json`, `sources/extraction/revisions/` | Pointer and immutable source indexes, with an inclusive selected range, locators, spans, illustrations and review regions. |
 | `assets/sha256/` | Immutable content-addressed assets including imported illustrations or reference material. |
+| `assets/cast/<sha256>.png` | Original turnaround PNGs by file digest. A sheet registration digest also binds its six views, sources and appearance states. |
+| `assets/assembled/<sha256>.png` | Native-scale grayscale page or panel assembly. Its returned receipt lists the source digest, crop and destination for each part. |
 | `references/history/` | Revisioned references with character ID, role, digest, optional validity interval and lock flag. |
 | `planning/source-work.json` | Worklist for external story planning. Span IDs connect the source to an editorial plan. |
-| `jobs/host/ledger.json` | Requests, attempt numbers, provider handles, evidence class and result history. This private file may contain prompts or reference paths. |
+| `jobs/host/ledger.json` | Cast revisions and reviews, prepared page plans, individual image requests, attempt numbers, provider handles, evidence class and result history. This private file may contain prompts or reference paths. |
 | `reviews/history/` | Review receipts and repair events. Book digest and reviewer identify the applicable decision. |
 | `logs/builder.jsonl` | Timestamped operational events emitted by the CLI in an initialized project. |
+
+Stage a book from a row-and-panel layout with `layout --plan FILE`. Its returned composition can then be edited directly. [Complete layout and job examples](getting-started.md)
 
 ## Composition input
 

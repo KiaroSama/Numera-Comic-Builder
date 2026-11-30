@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1"
+builder-delivery = { path = "../builder-delivery" }
 builder-render = { path = "../builder-render" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

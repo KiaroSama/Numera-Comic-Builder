@@ -86,6 +86,13 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             }
         }
         Command::Jobs { action } => match action {
+            Job::PreflightPage { spec } => builder_host::page_preflight(&root, &spec)?,
+            Job::PreparePage { spec } => builder_host::page_prepare(&root, &spec)?,
+            Job::PageAssets { plan } => builder_host::page_assets(&root, &plan)?,
+            Job::AssemblePage { plan } => {
+                let assets = builder_host::page_assets(&root, &plan)?;
+                builder_render::assemble_page_assets(&root, &assets)?
+            }
             Job::Prepare { request } => builder_host::prepare(&root, &request)?,
             Job::List => builder_host::list(&root)?,
             Job::Payload { job } => builder_host::provider_request(&root, &job)?,
@@ -101,6 +108,9 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 builder_host::submit_local(&root, &job, &endpoint)?
             }
         },
+        Command::Layout { plan, out } => {
+            builder_render::prepare_layout(&plan, &out.unwrap_or_else(|| root.join("layout")))?
+        }
         Command::Compose { manifest, out } => {
             let dir = out.unwrap_or(default_book);
             builder_render::compose(&manifest, &dir)?;

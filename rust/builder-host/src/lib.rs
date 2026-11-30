@@ -4,6 +4,8 @@ mod cast;
 mod cast_gate;
 mod cast_types;
 mod local;
+mod page_types;
+mod pages;
 mod provider;
 mod storage;
 pub mod types;
@@ -17,6 +19,7 @@ use types::{Job, Ledger, Observation, RenderJobRequest, State};
 pub use artifact::accept;
 pub use cast::{cast_list, cast_register, cast_review};
 pub use local::submit_local;
+pub use pages::{page_assets, page_preflight, page_prepare};
 pub use provider::provider_request;
 
 fn valid_id(id: &str) -> bool {
@@ -96,12 +99,8 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
         ensure!(cap.is_finite() && cap >= 0.0, "Invalid image cost limit");
     }
     if !req.references.is_empty() {
-        let c = &req.capabilities;
         ensure!(
-            c.reference_inputs == types::Support::Supported
-                && c.max_references
-                    .is_some_and(|max| max >= req.references.len())
-                && c.evidence.as_ref().is_some_and(|v| !v.is_empty()),
+            pages::reference_capacity(req).is_some_and(|max| max >= req.references.len()),
             "Reference support or capacity is unverified for this route"
         );
     }
@@ -141,44 +140,59 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
             && (q.intent == Some(types::Intent::CharacterSheet))
                 == (r.intent == Some(types::Intent::CharacterSheet))
             && (r.intent != Some(types::Intent::CharacterSheet) || q.cast_ids == r.cast_ids)
-            && q.panel == r.panel
+            && (q.panel == r.panel || q.panel.is_none() || r.panel.is_none())
             && q.revision > r.revision
     });
-    ensure!(!stale, "A newer page revision superseded this request");
+    let planned_stale = r.intent != Some(types::Intent::CharacterSheet)
+        && l.page_plans.values().any(|p| {
+            p.project_id == r.project_id
+                && p.chapter == r.chapter
+                && p.scene == r.scene
+                && p.page_id == r.page
+                && p.revision > r.revision
+        });
+    ensure!(
+        !stale && !planned_stale,
+        "A newer page revision superseded this request"
+    );
     Ok(j.clone())
+}
+
+fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result<Job> {
+    let hash = sha(&serde_json::to_vec(&req)?);
+    if let Some(job) = l.jobs.get(&req.job_id) {
+        ensure!(
+            job.request_sha256 == hash,
+            "Job ID already binds a different request"
+        );
+        if req.intent.is_some() || req.cast_ids.is_some() {
+            check_request(&req, root)?;
+            cast_gate::instructions(&req, l)?;
+        }
+        return current(l, &req.job_id);
+    }
+    check_request(&req, root)?;
+    cast_gate::instructions(&req, l)?;
+    let job = Job {
+        prompt_sha256: sha(req.prompt.as_bytes()),
+        request: req,
+        request_sha256: hash,
+        state: State::Prepared,
+        attempt: 0,
+        updated_unix_s: timestamp()?,
+        handle: None,
+        result: None,
+        history: Vec::new(),
+    };
+    let id = job.request.job_id.clone();
+    l.jobs.insert(id.clone(), job);
+    current(l, &id)
 }
 
 pub fn prepare(project: &Path, request_json: &Path) -> Result<Value> {
     let req: RenderJobRequest = document(request_json)?;
     with_ledger(project, true, |l, root, _| {
-        let hash = sha(&serde_json::to_vec(&req)?);
-        if let Some(job) = l.jobs.get(&req.job_id) {
-            ensure!(
-                job.request_sha256 == hash,
-                "Job ID already binds a different request"
-            );
-            if req.intent.is_some() || req.cast_ids.is_some() {
-                check_request(&req, root)?;
-                cast_gate::instructions(&req, l)?;
-            }
-            return Ok(serde_json::to_value(current(l, &req.job_id)?)?);
-        }
-        check_request(&req, root)?;
-        cast_gate::instructions(&req, l)?;
-        let job = Job {
-            prompt_sha256: sha(req.prompt.as_bytes()),
-            request: req,
-            request_sha256: hash,
-            state: State::Prepared,
-            attempt: 0,
-            updated_unix_s: timestamp()?,
-            handle: None,
-            result: None,
-            history: Vec::new(),
-        };
-        let id = job.request.job_id.clone();
-        l.jobs.insert(id.clone(), job);
-        Ok(serde_json::to_value(current(l, &id)?)?)
+        Ok(serde_json::to_value(prepare_request(req, l, root)?)?)
     })
 }
 

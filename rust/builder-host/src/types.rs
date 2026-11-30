@@ -171,4 +171,6 @@ pub(crate) struct Ledger {
     pub jobs: BTreeMap<String, Job>,
     #[serde(default)]
     pub cast: crate::cast_types::CastLedger,
+    #[serde(default)]
+    pub page_plans: BTreeMap<String, crate::page_types::Plan>,
 }

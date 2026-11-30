@@ -58,6 +58,13 @@ pub enum Command {
         #[command(subcommand)]
         action: Job,
     },
+    /// Assemble reviewed model PNGs at native scale and write a composition manifest.
+    Layout {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     Compose {
         #[arg(long)]
         manifest: PathBuf,
@@ -171,6 +178,26 @@ pub enum RefAction {
 }
 #[derive(Subcommand)]
 pub enum Job {
+    /// Inspect cast requirements and the provider's capacity without reserving jobs.
+    PreflightPage {
+        #[arg(long)]
+        spec: PathBuf,
+    },
+    /// Record whole-page or split panel requests without dropping any references.
+    PreparePage {
+        #[arg(long)]
+        spec: PathBuf,
+    },
+    /// Resolve and recheck original artifacts for a prepared page.
+    PageAssets {
+        #[arg(long)]
+        plan: String,
+    },
+    /// Assemble the current verified originals into a native-size grayscale page.
+    AssemblePage {
+        #[arg(long)]
+        plan: String,
+    },
     Prepare {
         #[arg(long)]
         request: PathBuf,

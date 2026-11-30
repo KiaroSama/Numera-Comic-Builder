@@ -211,11 +211,10 @@ impl Hardware {
             .context("GPU counter readback timed out")??;
         let result = {
             let bytes = slice.get_mapped_range()?;
-            let mut counters = [0u32; 4];
-            for (counter, b) in counters.iter_mut().zip(bytes.chunks_exact(4)) {
-                *counter = u32::from_le_bytes(b.try_into()?);
-            }
-            let [changed, outside, first, covered] = counters;
+            let (words, remainder) = bytes.as_chunks::<4>();
+            ensure!(remainder.is_empty(), "GPU returned a partial counter");
+            let counters: &[[u8; 4]; 4] = words.try_into()?;
+            let [changed, outside, first, covered] = counters.map(u32::from_le_bytes);
             ensure!(
                 outside <= changed
                     && changed <= n

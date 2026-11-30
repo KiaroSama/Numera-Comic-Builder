@@ -29,6 +29,8 @@ pub struct SourcePage {
     pub locator: String,
     pub geometry: Option<Value>,
     pub spans: Vec<SourceSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reading_candidates: Vec<ReadingCandidate>,
     pub illustrations: Vec<Illustration>,
     pub review_regions: Vec<ReviewRegion>,
     pub warnings: Vec<String>,
@@ -41,6 +43,7 @@ impl SourcePage {
             locator: locator.into(),
             geometry: None,
             spans: vec![],
+            reading_candidates: vec![],
             illustrations: vec![],
             review_regions: vec![],
             warnings: vec![],
@@ -57,6 +60,14 @@ pub struct SourceSpan {
     pub method: String,
     pub kind: String,
     pub locator: Value,
+}
+/// Alternate page reading. Its evidence spans keep their original text and coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingCandidate {
+    pub text: String,
+    pub sha256: String,
+    pub method: String,
+    pub source_span_ids: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Illustration {

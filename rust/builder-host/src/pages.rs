@@ -1,0 +1,358 @@
+//! Validate all panel references and create one page job or a set of independent panel jobs.
+use crate::cast_types::Decision;
+use crate::page_types::{Fit, PageSpec, Panel, Part, Plan, Rect};
+use crate::storage::{bounded, content, document, sha, with_ledger};
+use crate::types::{CastBinding, Intent, Ledger, Reference, RenderJobRequest, State, Support};
+use crate::{cast_gate, check_request, current, prepare_request, valid_hash, valid_id};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::path::Path;
+
+pub(crate) fn reference_capacity(r: &RenderJobRequest) -> Option<usize> {
+    let c = &r.capabilities;
+    if c.reference_inputs != Support::Supported
+        || c.evidence.as_deref().is_none_or(|s| s.trim().is_empty())
+    {
+        return None;
+    }
+    c.max_references.map(|n| match r.provider_id.as_str() {
+        "google" | "openai" | "local" => n.min(64),
+        _ => n.min(5),
+    })
+}
+
+fn add_ref(out: &mut Vec<Reference>, r: &Reference) -> Result<()> {
+    ensure!(
+        valid_id(&r.role) && valid_hash(&r.sha256),
+        "Invalid typed reference"
+    );
+    if let Some(old) = out.iter_mut().find(|old| old.path == r.path) {
+        ensure!(
+            old.sha256 == r.sha256,
+            "Conflicting digests for reference {}",
+            r.path
+        );
+        if r.role == "cast_identity" {
+            old.role = r.role.clone();
+        }
+    } else {
+        out.push(r.clone());
+    }
+    Ok(())
+}
+
+fn intersect(a: Rect, b: Rect) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn validate_panel(p: &Panel, base: &RenderJobRequest) -> Result<()> {
+    ensure!(
+        valid_id(&p.id) && !p.id.contains('.') && !p.prompt.trim().is_empty(),
+        "Panel needs a valid ID and a drawing prompt"
+    );
+    let [x, y, w, h] = p.rect;
+    ensure!(
+        w > 0
+            && h > 0
+            && x.checked_add(w).is_some_and(|n| n <= base.canvas.width)
+            && y.checked_add(h).is_some_and(|n| n <= base.canvas.height),
+        "Panel {} is outside the canvas",
+        p.id
+    );
+    Ok(())
+}
+
+fn references(p: &Panel, base: &RenderJobRequest, l: &Ledger) -> Result<Vec<Reference>> {
+    let mut refs = Vec::new();
+    for r in base.references.iter().chain(&p.references) {
+        add_ref(&mut refs, r)?;
+    }
+    for b in &p.cast_bindings {
+        let cast = l
+            .cast
+            .get(&base.project_id)
+            .and_then(|c| c.get(&b.cast_id))
+            .and_then(|v| {
+                v.iter().rev().find(|v| {
+                    v.review
+                        .as_ref()
+                        .is_some_and(|r| r.decision == Decision::Accept)
+                })
+            })
+            .with_context(|| format!("Panel {} needs a reviewed sheet for {}", p.id, b.cast_id))?;
+        for v in &cast.sheet.views {
+            add_ref(
+                &mut refs,
+                &Reference {
+                    role: "cast_identity".into(),
+                    path: v.path.clone(),
+                    sha256: v.sha256.clone(),
+                },
+            )?;
+        }
+    }
+    Ok(refs)
+}
+
+fn set_cast(r: &mut RenderJobRequest, bind: Vec<CastBinding>) {
+    r.cast_ids = Some(bind.iter().map(|b| b.cast_id.clone()).collect());
+    r.cast_bindings = bind;
+}
+
+fn part(req: &RenderJobRequest, rect: Rect, crop: Option<Rect>, ids: Vec<String>) -> Result<Part> {
+    Ok(Part {
+        job_id: req.job_id.clone(),
+        request_sha256: sha(&serde_json::to_vec(req)?),
+        rect,
+        crop,
+        panel_ids: ids,
+        reference_count: req.references.len(),
+    })
+}
+
+fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJobRequest>)> {
+    let base = &spec.base;
+    ensure!(
+        valid_id(&base.job_id)
+            && base.canvas.width > 0
+            && base.canvas.height > 0
+            && u64::from(base.canvas.width) * u64::from(base.canvas.height) <= 48_000_000,
+        "Invalid page job ID or canvas dimensions"
+    );
+    ensure!(
+        base.intent == Some(Intent::StoryPage)
+            && base.panel.is_none()
+            && base.cast_bindings.is_empty(),
+        "Use a page base and declare appearance bindings per panel"
+    );
+    ensure!(
+        !spec.panels.is_empty() && spec.panels.len() <= 128,
+        "Declare one to 128 panels"
+    );
+    ensure!(
+        base.references.iter().all(|r| r.role != "cast_identity"),
+        "Place cast identities in each visible panel's cast bindings"
+    );
+    let capacity = reference_capacity(base).unwrap_or(0);
+    let plan_id = sha(&serde_json::to_vec(spec)?);
+    let mut refs = Vec::new();
+    let mut ids = BTreeSet::new();
+    let mut cast = BTreeMap::new();
+    let mut different_states = false;
+    let mut jobs = Vec::new();
+    let mut parts = Vec::new();
+    let mut scene_prompt = base.prompt.clone();
+    for (i, p) in spec.panels.iter().enumerate() {
+        validate_panel(p, base)?;
+        ensure!(
+            ids.insert(&p.id) && spec.panels[..i].iter().all(|q| !intersect(p.rect, q.rect)),
+            "Duplicate or overlapping panel {}",
+            p.id
+        );
+        let mut r = base.clone();
+        r.job_id = format!("page-{}-p{}", plan_id, i + 1);
+        r.panel = Some(p.id.clone());
+        r.intent = Some(Intent::StoryPanel);
+        set_cast(&mut r, p.cast_bindings.clone());
+        r.prompt = format!("{}\nDraw only panel {}. {}", base.prompt, p.id, p.prompt);
+        // Retain the intended roles even when two requests refer to the same physical PNG.
+        for rf in base.references.iter().chain(&p.references) {
+            writeln!(r.prompt, "\nReference role {}: {}.", rf.role, rf.path)?;
+        }
+        r.canvas.width = p.rect[2];
+        r.canvas.height = p.rect[3];
+        r.references = references(p, base, l)?;
+        ensure!(
+            r.references.len() <= capacity,
+            "Panel {} requires {} distinct reference files, route capacity is {}: {}",
+            p.id,
+            r.references.len(),
+            capacity,
+            r.references
+                .iter()
+                .map(|x| x.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        check_request(&r, root)?;
+        cast_gate::instructions(&r, l)
+            .with_context(|| format!("Invalid cast binding for panel {}", p.id))?;
+        for rf in &r.references {
+            add_ref(&mut refs, rf)?;
+        }
+        for binding in &p.cast_bindings {
+            let prev = cast.insert(binding.cast_id.clone(), binding.clone());
+            if prev.as_ref().is_some_and(|b| b != binding) {
+                different_states = true;
+            }
+        }
+        writeln!(
+            scene_prompt,
+            "\nPanel {} at {:?}. {}. Visible cast: {}.",
+            p.id,
+            p.rect,
+            p.prompt,
+            p.cast_bindings
+                .iter()
+                .map(|b| b.cast_id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
+        for rf in base.references.iter().chain(&p.references) {
+            writeln!(scene_prompt, "Reference role {}: {}.", rf.role, rf.path)?;
+        }
+        parts.push(part(&r, p.rect, p.crop, vec![p.id.clone()])?);
+        jobs.push(r);
+    }
+    if let Some(declared) = base.cast_ids.as_ref().filter(|c| !c.is_empty()) {
+        let set: BTreeSet<_> = declared.iter().collect();
+        ensure!(
+            set.len() == declared.len() && set.iter().copied().eq(cast.keys()),
+            "Declared page cast differs from the union of visible panel casts"
+        );
+    }
+    let full =
+        refs.len() <= capacity && !different_states && spec.panels.iter().all(|p| p.crop.is_none());
+    ensure!(
+        full || spec.crop.is_none(),
+        "A page-wide crop cannot be applied to a split page"
+    );
+    if full {
+        let mut r = base.clone();
+        r.references = refs;
+        r.prompt = scene_prompt;
+        set_cast(&mut r, cast.into_values().collect());
+        check_request(&r, root)?;
+        cast_gate::instructions(&r, l)?;
+        parts = vec![part(
+            &r,
+            [0, 0, r.canvas.width, r.canvas.height],
+            spec.crop,
+            spec.panels.iter().map(|p| p.id.clone()).collect(),
+        )?];
+        jobs = vec![r];
+    }
+    for p in &parts {
+        ensure!(
+            (spec.fit == Fit::Cover) == p.crop.is_some(),
+            "Supply an explicit crop for each cover placement and omit it for exact or contain"
+        );
+        if let Some([x, y, w, h]) = p.crop {
+            ensure!(
+                x.checked_add(w).is_some()
+                    && y.checked_add(h).is_some()
+                    && w == p.rect[2]
+                    && h == p.rect[3],
+                "Crop for {} must match its native placement",
+                p.job_id
+            );
+        }
+    }
+    ensure!(
+        jobs.len() <= base.budget.book_images as usize
+            && jobs.len() <= base.budget.chapter_images as usize,
+        "Image budget is smaller than the required page calls"
+    );
+    Ok((
+        Plan {
+            plan_id,
+            project_id: base.project_id.clone(),
+            chapter: base.chapter.clone(),
+            scene: base.scene.clone(),
+            page_id: base.page.clone(),
+            revision: base.revision,
+            width: base.canvas.width,
+            height: base.canvas.height,
+            fit: spec.fit,
+            mode: if full { "page" } else { "panels" }.into(),
+            capacity,
+            parts,
+        },
+        jobs,
+    ))
+}
+
+fn output(plan: &Plan, jobs: &[RenderJobRequest]) -> Result<Value> {
+    let mut out = serde_json::to_value(plan)?;
+    out["jobs"] = serde_json::to_value(jobs)?;
+    Ok(out)
+}
+
+pub fn page_preflight(project: &Path, spec: &Path) -> Result<Value> {
+    let spec: PageSpec = document(spec)?;
+    with_ledger(project, false, |l, root, _| {
+        let (plan, jobs) = layout(&spec, l, root)?;
+        output(&plan, &jobs)
+    })
+}
+
+fn same_page(a: &Plan, b: &Plan) -> bool {
+    a.project_id == b.project_id
+        && a.chapter == b.chapter
+        && a.scene == b.scene
+        && a.page_id == b.page_id
+}
+
+pub fn page_prepare(project: &Path, spec: &Path) -> Result<Value> {
+    let spec: PageSpec = document(spec)?;
+    with_ledger(project, true, |l, root, _| {
+        let (plan, jobs) = layout(&spec, l, root)?;
+        ensure!(
+            l.page_plans.values().all(|q| !same_page(&plan, q)
+                || q.revision < plan.revision
+                || q.plan_id == plan.plan_id),
+            "Different or newer page plan already exists; increase the page revision"
+        );
+        let out = output(&plan, &jobs)?;
+        for r in jobs {
+            prepare_request(r, l, root)?;
+        }
+        l.page_plans.insert(plan.plan_id.clone(), plan);
+        Ok(out)
+    })
+}
+
+pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
+    with_ledger(project, false, |l, root, _| {
+        let plan = l.page_plans.get(plan_id).context("Unknown page plan")?;
+        ensure!(
+            !l.page_plans
+                .values()
+                .any(|q| same_page(plan, q) && q.revision > plan.revision),
+            "Page plan superseded"
+        );
+        let mut parts = Vec::new();
+        for p in &plan.parts {
+            let job = current(l, &p.job_id)?;
+            ensure!(
+                job.state == State::Succeeded && job.request_sha256 == p.request_sha256,
+                "Page part {} has no matching accepted original",
+                p.job_id
+            );
+            check_request(&job.request, root)?;
+            cast_gate::instructions(&job.request, l)?;
+            let result = job.result.as_ref().context("Missing accepted job result")?;
+            let path = result["original"]
+                .as_str()
+                .context("Missing original path")?;
+            let hash = result["receipt"]["file_sha256"]
+                .as_str()
+                .context("Missing original digest")?;
+            ensure!(
+                result["receipt"]["request_sha256"] == p.request_sha256
+                    && sha(&bounded(&content(root, path)?, 128 << 20)?) == hash,
+                "Accepted original changed for {}",
+                p.job_id
+            );
+            let mut info = serde_json::to_value(p)?;
+            info["path"] = json!(path);
+            info["sha256"] = json!(hash);
+            parts.push(info);
+        }
+        Ok(
+            json!({"plan_id":plan.plan_id,"page_id":plan.page_id,"width":plan.width,"height":plan.height,"fit":plan.fit,"parts":parts}),
+        )
+    })
+}

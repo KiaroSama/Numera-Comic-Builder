@@ -1,3 +1,5 @@
 # English reader edition
 
 Use Humanizer 4.0.0 for the English narration, dialogue and reader-facing copy. Its MIT license remains beside the guide. Use the host's Persian or Japanese reading capability to verify input and names. Keep publication in English unless the book contract changes. Preserve original-source text privately for review. Russian and Persian writing guides can serve their respective communication languages. [Pinned Humanizer](https://github.com/blader/humanizer/tree/b48c832f0f809c1b5658edbb838c2521b72f2413)
+
+For Persian notes, use the host's `persian-writing:persian-writing` and `persian` guides when installed. Use the first for natural phrasing and the second for spelling, half-spaces and right-to-left punctuation. Keep personal names and the source transcription intact. The English adaptation still receives its own Humanizer pass. [Persian Writing 1.4.0](https://github.com/ali2000hos/persian-writing/tree/28d61f4c1c11b366ea016e56c1977c0ce7210af0) · [Persian 2.0.0](https://github.com/Mojtaba-Alehosseini/persian-skill/tree/7e6b8de9c8ec8ed2c7c6838012f6f891a57f0bff)

@@ -44,7 +44,7 @@ The repository's release data does not establish a user-approved logo. The workf
 
 ## Repository administrator setup
 
-Run the following PowerShell 7 block as one command with an authenticated GitHub CLI account that administers this repository. It enables dependency alerts, Dependabot security updates and CodeQL default setup on this public repository, and disables automatic merging. Gitleaks and version update schedules are defined in the repository. GitHub App installations require the account owner's selection of this repository in each app. The last three calls open those permission screens. Check each requested permission before accepting.
+Run the following PowerShell 7 block as one command with an authenticated GitHub CLI account that administers this repository. It sets the repository description, homepage and topics, enables dependency alerts and Dependabot security updates, and disables automatic merging. The repository's CodeQL workflow runs advanced Rust analysis. Gitleaks and version update schedules are also defined in the repository. GitHub App installations require the account owner's selection of this repository in each app. The last three calls open those permission screens. Check each requested permission before accepting.
 
 ```powershell
 & {
@@ -54,10 +54,7 @@ Run the following PowerShell 7 block as one command with an authenticated GitHub
     gh api --method PUT "repos/$repo/vulnerability-alerts"
     gh api --method PUT "repos/$repo/automated-security-fixes"
     gh api --method PATCH "repos/$repo" -F allow_auto_merge=false --silent
-    $analysis = gh api "repos/$repo/code-scanning/default-setup" | ConvertFrom-Json
-    if ($analysis.state -ne 'configured') {
-        '{"state":"configured","query_suite":"default"}' | gh api --method PATCH "repos/$repo/code-scanning/default-setup" --input -
-    }
+    gh repo edit $repo --description 'Adapt novels into editable English comics with a Rust CLI, cast references and paired editions.' --homepage "https://github.com/$repo" --add-topic rust --add-topic manga --add-topic comics --add-topic image-generation --add-topic agent-skills
     Start-Process 'https://github.com/apps/socket-security/installations/new'
     Start-Process 'https://github.com/apps/semgrep-code/installations/new'
     Start-Process 'https://github.com/apps/coderabbitai/installations/new'

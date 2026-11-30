@@ -1,7 +1,9 @@
 //! Render both editions from one immutable art page and atomically publish their index.
 mod effects;
+mod layout;
 mod lettering;
 pub use effects::{TextEffect, render as paint_text_effect};
+pub use layout::{assemble_page_assets, prepare_layout};
 pub use lettering::paint_shell;
 pub mod raster;
 use anyhow::{Context, Result, ensure};
@@ -76,6 +78,13 @@ pub struct CompositionInput {
     #[serde(default = "default_dpi")]
     pub dpi: f64,
     pub pages: Vec<PageInput>,
+}
+#[derive(Serialize, Deserialize)]
+struct PageEvidence {
+    #[serde(default)]
+    source_span_ids: Vec<String>,
+    #[serde(default)]
+    beat_ids: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct ComposedPage {
@@ -186,6 +195,7 @@ fn render_one(
     p: &PageInput,
     roman: &Typeface,
     italic: &Typeface,
+    evidence: &PageEvidence,
 ) -> Result<ComposedPage> {
     ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
     let input = safe_asset(base, &p.art)?;
@@ -206,7 +216,8 @@ fn render_one(
         })
         .collect::<Result<_>>()?;
     let revision = sha(&serde_json::to_vec(&(
-        "renderer-3",
+        "renderer-4",
+        evidence,
         occlusions
             .iter()
             .map(|p| p.as_ref().map(|(_, digest)| digest))
@@ -340,7 +351,7 @@ fn render_one(
     );
     raster::save_mask(&dir.join("layers/text-mask.png"), w, h, &mask)?;
     let map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
-     "source_pages":p.source_pages,"title":p.title,"art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
+     "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,"art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
      "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png",
      "fonts":[{"family":"Barlow Semi Condensed SemiBold","sha256":roman.hash},{"family":"Barlow Semi Condensed SemiBold Italic","sha256":italic.hash}]});
     atomic_json(&dir.join("text-map.json"), &map)?;
@@ -374,7 +385,8 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     let base = path
         .parent()
         .context("Manifest requires a containing directory")?;
-    let input: CompositionInput = serde_json::from_reader(File::open(&path)?)?;
+    let raw: Value = serde_json::from_reader(File::open(&path)?)?;
+    let input = CompositionInput::deserialize(&raw)?;
     ensure!(!input.pages.is_empty(), "Book has no pages");
     ensure!(
         input.dpi.is_finite() && input.dpi > 0.0,
@@ -396,10 +408,11 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     );
     let mut ids = HashSet::new();
     let mut entries = Vec::new();
-    for p in &input.pages {
+    for (i, p) in input.pages.iter().enumerate() {
         ensure!(ids.insert(&p.id), "Duplicate page id {}", p.id);
+        let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
         entries.push(
-            render_one(base, out, p, &roman, &italic)
+            render_one(base, out, p, &roman, &italic, &evidence)
                 .with_context(|| format!("Compose page {}", p.id))?,
         );
     }
@@ -416,9 +429,14 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         )?;
     }
     let mut editable = Vec::with_capacity(entries.len());
-    for (source, page) in input.pages.iter().zip(&entries) {
+    for (i, (source, page)) in input.pages.iter().zip(&entries).enumerate() {
         let prefix = format!("pages/{}/revisions/{}", page.id, page.revision);
         let mut page_data = serde_json::to_value(source)?;
+        for key in ["source_span_ids", "beat_ids"] {
+            if let Some(value) = raw["pages"][i].get(key) {
+                page_data[key] = value.clone();
+            }
+        }
         page_data["art"] = json!(format!("{prefix}/art.png"));
         for (n, region) in source.regions.iter().enumerate() {
             if region

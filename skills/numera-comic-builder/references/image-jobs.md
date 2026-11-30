@@ -24,3 +24,11 @@ An intent document contains the exact `request_sha256` and `state=submission_int
 ## Local service
 
 A configured service on a literal loopback IP can accept the typed Numera HTTP envelope through `jobs submit-local`. See [local protocol](local-service.md). The request’s book/chapter image limits, optional cost ceiling, and deadline run before submitting. Unknown past costs block a priced budget unless the previous attempts had explicit upper bounds. No network access is required to prepare or manually accept jobs.
+
+## Plan a page within the route's reference limit
+
+Use `jobs preflight-page --spec FILE` before sending any image. The spec contains a base story-page request and an ordered array of panels. Each panel declares its ID, pixel rectangle `[x,y,width,height]`, drawing prompt, appearance bindings and additional references. Base references apply to every panel. The planner resolves approved turnaround PNGs and lists the exact image paths that every job will forward. A native host request can use up to five distinct reference paths. An observed smaller route limit takes precedence.
+
+If the union fits, use the single page job. If it exceeds capacity, or the same character needs two appearance states on one page, the planner creates a job for each panel. A panel that exceeds capacity on its own must be replanned. The error names that panel and its reference files. Do not omit a character or sheet to make it fit.
+
+Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the normal payload, receipt and visual-review steps. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.

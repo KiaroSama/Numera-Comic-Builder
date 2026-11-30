@@ -75,16 +75,35 @@ pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> R
         root: fs::canonicalize(book_dir)?,
         data,
     };
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let output = builder_delivery::publication_path(&book.root, output)?;
+    let name = output
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    if name.to_ascii_lowercase().ends_with(".webtoon.zip") {
+        return builder_delivery::bundle(&book.root, &output, "webtoon");
+    }
+    // Older snapshots can point directly to page files outside the standard revision tree.
+    if output.try_exists()?
+        && let Ok(published) = fs::canonicalize(&output)
+        && published.starts_with(&book.root)
+    {
+        for page in &book.data.pages {
+            for source in [&page.clean, &page.lettered, &page.text_map] {
+                ensure!(
+                    published != safe_asset(&book.root, source)?,
+                    "Cannot replace a published page asset"
+                );
+            }
+        }
+    }
+    let parent = output.parent().context("Missing output parent")?;
     fs::create_dir_all(parent)?;
     let ext = output
         .extension()
         .and_then(|v| v.to_str())
         .unwrap_or("")
-        .to_lowercase();
+        .to_ascii_lowercase();
     if ext == "pdf" && q == Quality::Max {
         let mut need = 65536u64;
         for page in &book.data.pages {
@@ -111,15 +130,7 @@ pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> R
         "pdf" => pdf::write(tmp.as_file_mut(), &book, ed, q)?,
         "cbz" => archive::cbz(tmp.as_file_mut(), &book, ed)?,
         "epub" => archive::epub(tmp.as_file_mut(), &book, ed)?,
-        "zip" => archive::bundle(
-            tmp.as_file_mut(),
-            &book,
-            ed,
-            output
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.ends_with(".webtoon")),
-        )?,
+        "zip" => archive::bundle(tmp.as_file_mut(), &book)?,
         "png" => {
             ensure!(
                 book.data.pages.len() == 1,
@@ -145,7 +156,7 @@ pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> R
         let archive = zip::ZipArchive::new(tmp.as_file_mut())?;
         ensure!(!archive.is_empty(), "Archive is empty");
     }
-    tmp.persist(output)
+    tmp.persist(&output)
         .with_context(|| format!("Publish {}", output.display()))?;
     Ok(())
 }
