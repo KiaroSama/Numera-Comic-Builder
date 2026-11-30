@@ -8,7 +8,7 @@ Adapt novels into English manga, comics and webtoons with original artwork, edit
 [![License](https://img.shields.io/github/license/KiaroSama/Numera-Comic-Builder?style=flat-square&color=2563eb)](LICENSE)
 [![Latest tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Comic-Builder/tags)
 [![Latest release](https://img.shields.io/github/v/release/KiaroSama/Numera-Comic-Builder?include_prereleases&style=flat-square&color=dc2626&label=release)](https://github.com/KiaroSama/Numera-Comic-Builder/releases)
-[![Workspace tests](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520workspace%2520%2528linux-x64%2529%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
+[![Workspace tests on Windows x64](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520workspace%2520%2528windows-x64%2529%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
 [![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](rust-toolchain.toml)
 [![Windows and Linux, x64 and arm64](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%28x64%20%7C%20arm64%29-0891b2?style=flat-square)](#install)
 [![Five plugin formats and portable CLI](https://img.shields.io/badge/install-5%20plugins%20%7C%20portable%20CLI-4f46e5?style=flat-square)](#install)
@@ -137,7 +137,7 @@ An initialized book records command events in `logs/builder.jsonl`. Each record 
 
 ## Testing and verification
 
-Dispatch main CI after pushing. The commit lists repository hygiene, formatting, Clippy and Rustdoc, package integrity, the four native workspace jobs and offline CLI acceptance separately. The workspace jobs run locked tests and build the portable binaries on Linux and Windows x64 and arm64. Dependency checks, CodeQL and Gitleaks run in their own workflows. [How to run and inspect CI](docs/verification.md) · [Main commit history](https://github.com/KiaroSama/Numera-Comic-Builder/commits/main/)
+Dispatch main CI after pushing. The commit shows distinct checks for repository hygiene, formatting and lint, package integrity, product tests, native workspace tests, portable builds and offline CLI acceptance. Linux and Windows x64 and arm64 each have a workspace test job and a portable build job. Dependency checks, CodeQL, Semgrep CE and Gitleaks run in separate workflows. [How to run and inspect CI](docs/verification.md) · [Main commit history](https://github.com/KiaroSama/Numera-Comic-Builder/commits/main/)
 
 A real-book test also needs the source range, reviewed cast, actual image receipts and an editorial readback of the final pages. The structural verifier checks both editions and their masks. A reader checks the translation, depicted action, speaker and balloon placement. [Verification and evidence](docs/verification.md) · [Requirements and remaining checks](docs/requirements.md)
 

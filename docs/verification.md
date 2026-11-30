@@ -1,6 +1,6 @@
 # Verification
 
-Dispatch CI after pushing to `main`. The four workspace jobs run the same locked tests on native Linux and Windows x64 and arm64, then stage and smoke-test each portable executable. Separate jobs check repository hygiene, formatting, Clippy, Rustdoc and the package manifest. The offline acceptance job downloads the actual Linux x64 artifact and checks CLI initialization, source selection and planning. GitHub shows these results on the commit the workflow checked.
+Dispatch CI after pushing to `main`. Workspace jobs execute locked tests on native Linux and Windows x64 and arm64. On Linux x64, four product suites cover source intake and storyboarding, cast and image jobs, lettering and publication, and the CLI and MCP. The workspace job checks the remaining packages on that platform. On the other three platforms it checks the full workspace. The four portable builds and their smoke tests have separate results. Offline acceptance downloads the Linux x64 artifact and checks CLI initialization, source selection and planning. GitHub attaches all of these results to the commit the workflow checked.
 
 ```sh
 gh workflow run ci.yml --ref main
@@ -11,7 +11,7 @@ gh api "repos/KiaroSama/Numera-Comic-Builder/commits/$sha/check-runs" \
   --paginate --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'
 ```
 
-Compare the returned SHA with the pushed commit. Follow the check links until each job finishes. Push workflows scan Git history with Gitleaks, Rust and workflows with CodeQL, and the Cargo lockfile with RustSec. Dependency review inspects pull requests. [CI](../.github/workflows/ci.yml) · [Gitleaks](../.github/workflows/gitleaks.yml) · [CodeQL](../.github/workflows/codeql.yml)
+Compare the returned SHA with the pushed commit. Wait for 16 CI jobs and the five push security checks. Gitleaks scans Git history. CodeQL scans Rust and workflows separately. RustSec audits the Cargo lockfile and Semgrep CE checks Rust and workflow source. Dependency review inspects pull requests. [CI](../.github/workflows/ci.yml) · [Gitleaks](../.github/workflows/gitleaks.yml) · [CodeQL](../.github/workflows/codeql.yml) · [Semgrep CE](../.github/workflows/semgrep.yml)
 
 For an end-to-end acceptance run, record the exact commit and successful CI run, then run the native CLI on a real source range. Keep the actual source, generated art and detailed private review outside the public repository. Bind the retained evidence to the native plan IDs, accepted original digests, assembled pages, paired editions and exported files. Record the physical pages covered, unresolved items and actual readback results. Each hardware, service or editorial claim needs an identifiable observation. [Build and verify a book](getting-started.md)
 

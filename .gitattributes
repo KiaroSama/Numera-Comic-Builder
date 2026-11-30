@@ -1,0 +1,4 @@
+# Native briefs and receipts bind the exact bytes of these bundled inputs.
+skills/numera-comic-builder/references/upstream/inkstone/beats.md -text
+skills/numera-comic-builder/references/upstream/storydiffusion/styles.json -text
+skills/numera-comic-builder/references/upstream/tt-automanga/layouts.json -text
