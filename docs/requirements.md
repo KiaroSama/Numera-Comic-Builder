@@ -11,7 +11,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
 | R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
 | R05 | The planner supports a variable-length book and the audit checks selected source span IDs. Correct characterization, event coverage and a faithful translation require editorial review. |
-| R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. The editor identifies each subject and records the source and story period for each reference. Approved six-view sheets are required before story panel generation. |
+| R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. The editor identifies each subject and records the source and story period for each reference. Every depicted character needs an approved six-view sheet before the panel or whole page containing them starts. |
 | R07 | Cast continuity requires a reviewed model sheet for each character and applicable costume/state, plus explicit links from panel jobs to approved sheet revisions. The reviewer checks identity, age, clothing and asymmetry across views. Automatic visual likeness and full cross-chapter conflict detection remain open. |
 | R08 | The generation ledger accepts real host artifacts and supports an explicit local service. The two primary provider routes have request adapters. Account access and actual model identity need provider evidence. |
 | R09 | Project settings support manga, western comic, manhwa, manhua and webtoon. Monochrome is the default art instruction. The renderer preserves its source pixels. |
@@ -56,13 +56,13 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 
 ## Character sheet acceptance
 
-The production requirement extends R06, R07, A05 and A06. Before the first story panel, every visible character needs an approved, model-generated turnaround for the applicable outfit and physical state. The reviewer inspects the actual image. It must show the face from the front, three-quarter and profile angles and the whole body from the front, side and back. The full-body views must show the same outfit and character proportions from each angle. [Review criteria](architecture.md#character-turnarounds-and-panel-approval)
+The production requirement extends R06, R07, A05 and A06. Before rendering any story panel, every character depicted in it needs an approved, model-generated turnaround for the applicable outfit and physical state. For a whole-page request, check the combined cast across its panels. The reviewer inspects the actual image. It must show the face from the front, three-quarter and profile angles and the whole body from the front, side and back. The full-body views must show the same outfit and character proportions from each angle. [Review criteria](architecture.md#character-turnarounds-and-panel-approval)
 
 Use the book’s process notes to preserve the following evidence.
 
 - Each cast/state ID, source page or official reference URL, applicable story period and rationale for resolving any conflicts. Preserve a user-locked assignment and label a detail inferred by the generator.
 - The original generated sheet's SHA-256 and revision, its six view regions, the reviewer, review date, decision and observations. Record the exact defect in any rejected draft and identify the replacement.
-- Roster approval time, the first subsequent story render, and each panel's bindings to approved states and sheet digests. Identify any pre-approval panel drafts as rejected in the production record.
+- The actual approval timestamp for each relevant sheet, the actual start time of each panel or whole-page render, and that render’s bindings to the approved states and digests. Identify any pre-approval panel drafts as rejected in the production record.
 - Any source angle or costume detail that remained unseen in the references, plus the decision the reviewer made on the generated interpretation.
 
 A practical run supplies private, book-specific sheet images and its actual review notes. The host gate is responsible for verifying declared job bindings and image digests. Visual identity, a complete roster and the accuracy of the reviewer’s finding require inspection of the material for that book.

@@ -37,27 +37,26 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
             || matches!(url.host(),Some(Host::Ipv6(ip)) if ip.is_loopback()),
         "Local services require a literal loopback address"
     );
-    let request = with_ledger(project, false, |l, _, _| current(l, id))?;
-    ensure!(
-        request.request.provider_id == "local",
-        "This request does not select the local provider"
-    );
-    let make_obs = |state, handle| Observation {
-        request_sha256: request.request_sha256.clone(),
-        state,
-        handle,
-    };
-    let job = observed(project, id, make_obs(State::SubmissionIntent, None), true)?;
-    let root = project.canonicalize()?;
-    let effective_prompt = with_ledger(project, false, |l, _, _| {
+    let (request, root, effective_prompt) = with_ledger(project, false, |l, root, _| {
+        let job = current(l, id)?;
+        ensure!(
+            job.request.provider_id == "local",
+            "This request does not select the local provider"
+        );
         let mut prompt = job.request.prompt.clone();
         prompt.push_str(&crate::cast_gate::instructions(&job.request, l)?);
         for constraint in &job.request.constraints {
             prompt.push('\n');
             prompt.push_str(constraint);
         }
-        Ok(prompt)
+        Ok((job, root.to_path_buf(), prompt))
     })?;
+    let make_obs = |state, handle| Observation {
+        request_sha256: request.request_sha256.clone(),
+        state,
+        handle,
+    };
+    let job = observed(project, id, make_obs(State::SubmissionIntent, None), true)?;
     let payload = json!({"version":1,"request_sha256":job.request_sha256,"attempt":job.attempt,"project_directory":root,"request":job.request,"effective_prompt":effective_prompt});
     let agent = ureq::Agent::config_builder()
         .proxy(None)

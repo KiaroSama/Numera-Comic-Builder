@@ -131,11 +131,11 @@ fn profile(page: &Raster) -> Result<Option<&[u8]>> {
             let expected = s.to_be_bytes();
             ensure!(
                 actual
-                    .chunks_exact(4)
-                    .zip(expected.chunks_exact(4))
-                    .all(|(a, b)| u32::from_be_bytes([a[0], a[1], a[2], a[3]])
-                        .abs_diff(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-                        <= 1),
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(expected.as_chunks::<4>().0)
+                    .all(|(a, b)| u32::from_be_bytes(*a).abs_diff(u32::from_be_bytes(*b)) <= 1),
                 "sRGB and cHRM chunks conflict"
             );
         }
@@ -202,7 +202,7 @@ fn jpeg(page: &Raster, quality: Quality) -> Result<(Vec<u8>, u32, u32)> {
     let mut out = Vec::new();
     let mut encoder = JpegEncoder::new_with_quality(&mut out, q);
     if num == 1 {
-        let gray: Vec<u8> = img.as_raw().chunks_exact(3).map(|p| p[0]).collect();
+        let gray: Vec<u8> = img.pixels().map(|p| p[0]).collect();
         encoder.encode(&gray, img.width(), img.height(), ExtendedColorType::L8)?;
     } else {
         encoder.encode(

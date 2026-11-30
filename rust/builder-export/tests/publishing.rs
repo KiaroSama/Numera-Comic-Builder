@@ -55,8 +55,10 @@ fn both_editions_share_exact_16_bit_art_and_only_masked_ink_changes() -> Result<
     let mut changed = 0;
     for ((c, r), &m) in clean
         .pixels
-        .chunks_exact(8)
-        .zip(reader.pixels.chunks_exact(8))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(reader.pixels.as_chunks::<8>().0)
         .zip(&mask.pixels)
     {
         if c != r {
@@ -87,12 +89,16 @@ fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<
     let bytes = fs::read(pdf)?;
     let color: Vec<u8> = master
         .pixels
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .flat_map(|p| p[..6].iter().copied())
         .collect();
     let alpha: Vec<u8> = master
         .pixels
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .flat_map(|p| p[6..8].iter().copied())
         .collect();
     fn stream_present(pdf: &[u8], expected: &[u8]) -> bool {
@@ -122,7 +128,7 @@ fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<
         let mut z = zip::ZipArchive::new(File::open(path)?)?;
         if ext == "epub" {
             let mime = z.by_index(0)?;
-            assert_eq!(mime.name(), "mimetype");
+            assert_eq!(mime.name()?, "mimetype");
             assert_eq!(mime.compression(), zip::CompressionMethod::Stored);
         }
         let mut embedded = Vec::new();
@@ -160,8 +166,10 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
     assert!(reader.pixels != clean.pixels);
     for ((a, b), &occluded) in clean
         .pixels
-        .chunks_exact(8)
-        .zip(reader.pixels.chunks_exact(8))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(reader.pixels.as_chunks::<8>().0)
         .zip(&mask)
     {
         if occluded == 255 {

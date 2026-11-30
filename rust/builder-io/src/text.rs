@@ -2,18 +2,16 @@ use super::*;
 
 pub(super) fn unicode(bytes: &[u8]) -> Result<(String, &'static str)> {
     if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
-        ensure!(
-            (bytes.len() - 2).is_multiple_of(2),
-            "Truncated UTF-16 input"
-        );
+        let (pairs, remainder) = bytes[2..].as_chunks::<2>();
+        ensure!(remainder.is_empty(), "Truncated UTF-16 input");
         let little = bytes[0] == 255;
-        let units = bytes[2..]
-            .chunks_exact(2)
+        let units = pairs
+            .iter()
             .map(|b| {
                 if little {
-                    u16::from_le_bytes([b[0], b[1]])
+                    u16::from_le_bytes(*b)
                 } else {
-                    u16::from_be_bytes([b[0], b[1]])
+                    u16::from_be_bytes(*b)
                 }
             })
             .collect::<Vec<_>>();

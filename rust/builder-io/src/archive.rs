@@ -18,7 +18,10 @@ impl Entries {
         let mut total = 0u64;
         for i in 0..zip.len() {
             let mut f = zip.by_index(i)?;
-            let raw = f.name().to_owned();
+            let raw = f
+                .name()
+                .context("Invalid ZIP member filename")?
+                .into_owned();
             ensure!(
                 f.enclosed_name().is_some()
                     && !raw.contains(['\\', ':', '\0'])
