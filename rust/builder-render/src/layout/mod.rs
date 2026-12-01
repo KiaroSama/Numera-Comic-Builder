@@ -327,7 +327,8 @@ pub fn prepare_layout(plan: &Path, destination: &Path) -> Result<Value> {
     plate::keep(tmp, &out.join(&rel), &receipt_sha)?;
     let manifest = json!({"title":plan.title,"dpi":plan.dpi,"reading_direction":plan.reading_direction,"layout_receipt":rel,"layout_receipt_sha256":receipt_sha,"pages":prepared});
     let path = out.join("composition.json");
-    atomic_json(&path, &manifest)?;
+    let destination = crate::output::Directory::output(destination)?;
+    atomic_json(&destination, "composition.json", &manifest)?;
     Ok(
         json!({"composition":path,"sha256":crate::raster::file_sha(&path)?,"pages":plan.pages.len(),"layout_receipt":out.join(rel),"layout_receipt_sha256":receipt_sha}),
     )
