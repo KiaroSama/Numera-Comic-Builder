@@ -175,7 +175,9 @@ fn visual_checks_follow_whole_page_and_split_panel_prompts() -> Result<()> {
     assert_eq!(split["mode"], "panels");
     let jobs = split["jobs"].as_array().context("Split jobs are missing")?;
     assert_eq!(jobs.len(), 2);
-    for (job, expected) in jobs.iter().zip(checks.chunks_exact(3)) {
+    let (panel_checks, remainder) = checks.as_chunks::<3>();
+    assert!(remainder.is_empty());
+    for (job, expected) in jobs.iter().zip(panel_checks) {
         let id = job["job_id"].as_str().context("Split job ID is missing")?;
         let payload = provider_request(root, id)?;
         let prompt = payload["transport"]["arguments"]["prompt"]
@@ -185,7 +187,7 @@ fn visual_checks_follow_whole_page_and_split_panel_prompts() -> Result<()> {
             .lines()
             .filter(|line| line.starts_with("Visual check for panel "))
             .collect();
-        assert_eq!(actual.as_slice(), expected);
+        assert_eq!(actual.as_slice(), expected.as_slice());
     }
     Ok(())
 }
