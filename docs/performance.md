@@ -42,3 +42,7 @@ The PDF exporter processes one page at a time and keeps a PDF object offset tabl
 ## Intake bounds
 
 The importer currently caps an encoded source at 512 MiB, an archive entry at 64 MiB, an image at 100 million pixels, and a selection's source inventory at 50,000 units where enforced. These are input checks. Production timing and memory still depend on the document, extraction needs and decoded page size. [Intake limits](../rust/builder-io/src/lib.rs)
+
+The portable x64 build jobs measure two synthetic books with 20 and 100 pages from the staged Linux and Windows binaries on that workflow SHA. The fixtures alternate grayscale 8- and 16-bit plates with a speech balloon and an outlined transformed sound effect. The JSON artifacts record the sample dimensions, trial elapsed time, sampled process working set, free-disk reserve, MAX and lossless file sizes, and the selected CPU or optional comparison backend. These measurements describe the native compositor and export. Hosted image throughput and costs require separate real service evidence.
+
+[CI runs and measurement artifacts](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)

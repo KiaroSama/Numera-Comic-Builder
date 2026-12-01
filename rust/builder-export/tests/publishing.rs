@@ -1,3 +1,5 @@
+#[path = "../../builder-delivery/tests/support/mod.rs"]
+mod support;
 use anyhow::{Context, Result};
 use builder_export::export;
 use builder_render::{
@@ -88,7 +90,8 @@ fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<
     let book: Book = serde_json::from_reader(File::open(out.join("book.json"))?)?;
     let master = Raster::load(&out.join(&book.pages[0].clean))?;
     let pdf = d.path().join("max.pdf");
-    export(&out, &pdf, "clean", "max")?;
+    let approval = support::approve(d.path(), &out)?;
+    export(&approval, &pdf, "clean", "max")?;
     let bytes = fs::read(pdf)?;
     let color: Vec<u8> = master
         .pixels
@@ -127,7 +130,7 @@ fn raw_pdf_has_matching_color_and_alpha_samples_and_resolvable_xref() -> Result<
     assert!(std::str::from_utf8(&bytes[start..start + 35])?.contains("/Type /XRef"));
     for ext in ["cbz", "epub", "zip"] {
         let path = d.path().join(format!("out.{ext}"));
-        export(&out, &path, "clean", "max")?;
+        export(&approval, &path, "clean", "max")?;
         let mut z = zip::ZipArchive::new(File::open(path)?)?;
         if ext == "epub" {
             let mime = z.by_index(0)?;
@@ -195,9 +198,10 @@ fn color_opening_and_monochrome_story_keep_their_samples_and_order_in_both_pdfs(
             .all(|page| page["unmasked_changed_pixels"] == 0)
     );
 
+    let approval = support::approve(root, &book_path)?;
     for edition in ["clean", "lettered"] {
         let path = root.join(format!("{edition}.pdf"));
-        export(&book_path, &path, edition, "max")?;
+        export(&approval, &path, edition, "max")?;
         let pdf = fs::read(path)?;
         let marker = |text: &[u8]| pdf.windows(text.len()).position(|w| w == text);
         let rgb = marker(b"/ColorSpace /DeviceRGB /BitsPerComponent 16").context("RGB image")?;
@@ -245,7 +249,8 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
         b"Unused font bytes",
     )?;
     let archive = d.path().join("bundle.zip");
-    export(&out, &archive, "lettered", "lossless")?;
+    let approval = support::approve(d.path(), &out)?;
+    export(&approval, &archive, "lettered", "lossless")?;
     let extracted = d.path().join("editable");
     zip::ZipArchive::new(File::open(archive)?)?.extract(&extracted)?;
     assert!(extracted.join("assets/fonts/DejaVu-LICENSE.txt").is_file());
@@ -255,5 +260,46 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
     compose(&extracted.join("composition.json"), &revision)?;
     let next: Book = serde_json::from_reader(File::open(revision.join("book.json"))?)?;
     assert_eq!(p.lettered_sha256, next.pages[0].lettered_sha256);
+    Ok(())
+}
+
+#[test]
+fn manga_portrait_and_double_page_spread_keep_their_own_native_trim() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut pages = Vec::new();
+    for (id, width, height, gray) in [("portrait", 180, 270, 56), ("spread", 360, 270, 172)] {
+        let art = format!("{id}.png");
+        builder_render::raster::save_mask(
+            &root.join(&art),
+            width,
+            height,
+            &vec![gray; (width * height) as usize],
+        )?;
+        pages.push(json!({"id":id,"trim":[width,height],"rows":[{"panels":[{
+            "id":format!("{id}-plate"),"art":art,"sha256":file_sha(&root.join(&art))?
+        }]}]}));
+    }
+    let spec = root.join("layouts.json");
+    fs::write(
+        &spec,
+        serde_json::to_vec(
+            &json!({"title":"Varied manga plates","dpi":72,"reading_direction":"rtl","pages":pages}),
+        )?,
+    )?;
+    let native = prepare_layout(&spec, &root.join("layout"))?;
+    let book = root.join("book");
+    compose(
+        Path::new(native["composition"].as_str().context("Composition path")?),
+        &book,
+    )?;
+    let approval = support::approve(root, &book)?;
+    let output = root.join("varied.pdf");
+    export(&approval, &output, "lettered", "lossless")?;
+    let pdf = fs::read(output)?;
+    let portrait = b"/MediaBox [0 0 180.00000000 270.00000000]";
+    let spread = b"/MediaBox [0 0 360.00000000 270.00000000]";
+    assert!(pdf.windows(portrait.len()).any(|bytes| bytes == portrait));
+    assert!(pdf.windows(spread.len()).any(|bytes| bytes == spread));
     Ok(())
 }

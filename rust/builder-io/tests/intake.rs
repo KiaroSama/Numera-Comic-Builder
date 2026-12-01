@@ -130,6 +130,10 @@ fn two_page_pdf() -> Vec<u8> {
         stream(b"",b"q 32 0 0 27 5 4 cm /X Do Q"),
         stream(b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",&[125]),
     ];
+    pdf(objects)
+}
+
+fn pdf(objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut output = b"%PDF-1.4\n".to_vec();
     let mut offsets = vec![0];
     for (i, o) in objects.iter().enumerate() {
@@ -185,6 +189,231 @@ fn pdf_retains_page_local_geometry_original_stream_and_blocked_scan() -> Result<
     assert_eq!(art.width, 1);
     assert!(art.locator["stream_sha256"].is_string());
     assert!(out.join("assets/sha256").join(&art.asset).is_file());
+    Ok(())
+}
+
+#[test]
+fn pdf_vector_mixed_illustration() -> Result<()> {
+    let tmp = tempdir()?;
+    let src = tmp.path().join("illustrated.pdf");
+    let out = tmp.path().join("book");
+    let bytes = pdf(vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /CropBox [10 15 140 105] /Rotate 90 /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << /Font << /F1 6 0 R >> /XObject << /F 9 0 R /X 11 0 R >> >> /Contents 8 0 R >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 120] /Resources << /XObject << /X 11 0 R >> >> /Contents 10 0 R >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        stream(b"", b"BT /F1 12 Tf 25 85 Td (Direct vector) Tj ET\n25 25 m 50 50 75 60 95 25 c h f"),
+        stream(b"", b"BT /F1 12 Tf 25 85 Td (Form drawing) Tj ET\nq 1 0 0 1 25 20 cm /F Do Q q 8 0 0 8 10 10 cm /X Do Q"),
+        stream(b"/Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 70 50] /Resources << >>", b"0 0 m 20 50 55 35 70 0 c h f"),
+        stream(b"", b"q 32 0 0 27 5 4 cm /X Do Q"),
+        stream(b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", &[125]),
+    ]);
+    fs::write(&src, &bytes)?;
+    import(&src, &out, 1, None)?;
+    let index = inspect(&out)?;
+    assert_eq!(fs::read(out.join(&index.original_path))?, bytes);
+    assert_eq!(index.total_pages, 3);
+    for (page, text) in index.pages.iter().zip(["Direct vector", "Form drawing"]) {
+        assert!(page.spans.iter().any(|span| span.transcription == text));
+        assert_eq!(page.extraction_status, "needs_review");
+        let visual = page
+            .review_regions
+            .iter()
+            .find(|region| region.locator["scope"] == "pdf_visual_inventory")
+            .expect("Non-raster graphics must remain visible for review");
+        let geometry = page.geometry.as_ref().expect("PDF page geometry");
+        assert!(visual.resolution.is_none());
+        assert_eq!(visual.locator["page"], page.number);
+        assert_eq!(visual.locator["visible_box"], geometry["visible_box"]);
+        assert_eq!(visual.locator["rotation"], geometry["rotation"]);
+    }
+    let cropped = index.pages[0].geometry.as_ref().expect("Crop geometry");
+    assert_eq!(cropped["visible_box"], json!([10.0, 15.0, 140.0, 105.0]));
+    assert_eq!(cropped["rotation"], 90);
+    assert!(index.pages[2].spans.is_empty());
+    assert_eq!(index.pages[2].illustrations.len(), 1);
+    assert_eq!(index.pages[2].extraction_status, "blocked_capability");
+
+    let extraction = out.join("sources/extraction");
+    let (revision, mut legacy) = builder_store::current::<builder_io::SourceIndex>(&extraction)?;
+    for page in &mut legacy.pages {
+        page.review_regions
+            .retain(|region| region.locator["scope"] != "pdf_visual_inventory");
+    }
+    legacy.refresh_status();
+    let image_review_id = legacy.pages[1].review_regions[0].id.clone();
+    builder_store::publish(&extraction, &legacy, Some(&revision))?;
+    let receipt_path = tmp.path().join("review.json");
+    fs::write(
+        &receipt_path,
+        serde_json::to_vec(&json!({
+            "source_digest":legacy.source_digest,
+            "region_id":image_review_id,
+            "reviewer":"Test reader",
+            "method":"original PDF visual review",
+            "disposition":"illustration_only",
+        }))?,
+    )?;
+    apply_ocr(&out, &receipt_path)?;
+    import(&src, &out, 1, None)?;
+    let migrated = inspect(&out)?;
+    assert_eq!(migrated.pages[1].review_regions.len(), 2);
+    assert_eq!(migrated.pages[1].review_regions[0].id, image_review_id);
+    assert!(migrated.pages[1].review_regions[0].resolution.is_some());
+    assert!(migrated.pages[1].review_regions[1].resolution.is_none());
+    Ok(())
+}
+
+#[test]
+fn epub_unspined_cover() -> Result<()> {
+    let tmp = tempdir()?;
+    let cover = tmp.path().join("cover.png");
+    image::GrayImage::from_pixel(3, 5, image::Luma([74])).save(&cover)?;
+    let image = fs::read(&cover)?;
+    let image_href = "OPS/art/cover page.png";
+    let container =
+        b"<container><rootfiles><rootfile full-path='OPS/content.opf'/></rootfiles></container>";
+    for (label, opf) in [
+        (
+            "epub2",
+            "<package version='2.0'><metadata><meta name='cover' content='cover-image'/></metadata><manifest><item id='cover-image' href='art/cover%20page.png' media-type='image/png'/><item id='a' href='text.xhtml'/></manifest><spine><itemref idref='a'/></spine></package>",
+        ),
+        (
+            "epub3",
+            "<package version='3.0'><manifest><item id='cover-image' href='art/cover%20page.png' media-type='image/png' properties='cover-image'/><item id='a' href='text.xhtml'/></manifest><spine><itemref idref='a'/></spine></package>",
+        ),
+    ] {
+        let src = tmp.path().join(format!("{label}.epub"));
+        let out = tmp.path().join(label);
+        archive(
+            &src,
+            &[
+                ("META-INF/container.xml", container),
+                ("OPS/content.opf", opf.as_bytes()),
+                (
+                    "OPS/text.xhtml",
+                    b"<html><body><p>Story begins.</p></body></html>",
+                ),
+                (image_href, &image),
+            ],
+        )?;
+        import(&src, &out, 1, None)?;
+        let index = inspect(&out)?;
+        assert_eq!(index.total_pages, 1);
+        assert_eq!(index.pages[0].spans[0].transcription, "Story begins.");
+        assert!(index.pages[0].illustrations.is_empty());
+        let expected_asset = builder_store::digest(&image);
+        let index = serde_json::to_value(index)?;
+        let cover = &index["reference_inventory"][0];
+        assert_eq!(cover["asset"], expected_asset);
+        assert_eq!(cover["locators"][0]["role"], "epub_cover");
+        assert_eq!(cover["locators"][0]["member"], image_href);
+        assert_eq!(
+            fs::read(out.join("assets/sha256").join(expected_asset))?,
+            image
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn epub_inline_svg_cover_stays_visible_as_unresolved_source() -> Result<()> {
+    let tmp = tempdir()?;
+    let src = tmp.path().join("cover.epub");
+    let out = tmp.path().join("book");
+    let vector = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="50"><path d="M0 0 L40 50"/><image href="https://example.invalid/never-load.png"/></svg>"#;
+    let mut cover = b"<html xmlns='http://www.w3.org/1999/xhtml'><body>".to_vec();
+    cover.extend_from_slice(vector);
+    cover.extend_from_slice(b"</body></html>");
+    archive(&src, &[
+        ("META-INF/container.xml", b"<container><rootfiles><rootfile full-path='OPS/content.opf'/></rootfiles></container>"),
+        ("OPS/content.opf", b"<package version='2.0'><metadata><meta name='cover' content='cover'/></metadata><manifest><item id='cover' href='cover.xhtml' media-type='application/xhtml+xml'/><item id='a' href='text.xhtml'/></manifest><spine><itemref idref='a'/></spine></package>"),
+        ("OPS/cover.xhtml", &cover),
+        ("OPS/text.xhtml", b"<html><body><p>Story begins.</p></body></html>"),
+    ])?;
+    import(&src, &out, 1, None)?;
+    let index = inspect(&out)?;
+    assert_eq!(index.total_pages, 1);
+    let index = serde_json::to_value(index)?;
+    let asset = builder_store::digest(vector);
+    let references = index["reference_inventory"]
+        .as_array()
+        .expect("Source references");
+    let svg = references
+        .iter()
+        .find(|reference| reference["asset"] == asset)
+        .expect("Exact SVG fragment must be retained for review");
+    assert_eq!(svg["media_type"], "image/svg+xml");
+    assert_eq!(svg["locators"][0]["member"], "OPS/cover.xhtml");
+    assert!(svg["review_required"].is_string());
+    assert_eq!(
+        fs::read(out.join("assets/sha256").join(asset))?.as_slice(),
+        vector
+    );
+    assert!(!serde_json::to_string(&index)?.contains("example.invalid"));
+    Ok(())
+}
+
+#[test]
+fn docx_header_image() -> Result<()> {
+    let tmp = tempdir()?;
+    let src = tmp.path().join("novel.docx");
+    let out = tmp.path().join("book");
+    let cover = tmp.path().join("art.png");
+    image::GrayImage::from_pixel(2, 4, image::Luma([160])).save(&cover)?;
+    let bytes = fs::read(&cover)?;
+    archive(&src, &[
+        ("word/document.xml", br#"<w:document xmlns:w="urn:w" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Narrative.</w:t></w:r></w:p><w:sectPr><w:headerReference r:id="header"/><w:footerReference r:id="footer"/></w:sectPr></w:body></w:document>"#),
+        ("word/footnotes.xml", br#"<w:footnotes xmlns:w="urn:w"><w:footnote w:id="1"><w:p><w:r><w:t>A note.</w:t></w:r></w:p></w:footnote></w:footnotes>"#),
+        ("word/_rels/document.xml.rels", br#"<Relationships><Relationship Id="header" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="parts/header.xml"/><Relationship Id="footer" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer.xml"/><Relationship Id="unreferenced" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="missing.xml"/></Relationships>"#),
+        ("word/parts/header.xml", br#"<w:hdr xmlns:w="urn:w" xmlns:a="urn:a" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:r><w:t>Header legend.</w:t><a:blip r:embed="art"/></w:r></w:p></w:hdr>"#),
+        ("word/parts/_rels/header.xml.rels", br#"<Relationships><Relationship Id="art" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/art.png"/></Relationships>"#),
+        ("word/footer.xml", br#"<w:ftr xmlns:w="urn:w" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:r><w:t>Footer legend.</w:t><v:imagedata r:id="local"/><v:imagedata r:id="remote"/></w:r></w:p></w:ftr>"#),
+        ("word/_rels/footer.xml.rels", br#"<Relationships><Relationship Id="local" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/same.png"/><Relationship Id="remote" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" TargetMode="External" Target="https://example.invalid/never-load.png"/></Relationships>"#),
+        ("word/media/art.png", &bytes),
+        ("word/media/same.png", &bytes),
+    ])?;
+    import(&src, &out, 1, None)?;
+    let index = inspect(&out)?;
+    assert_eq!(index.total_pages, 2);
+    assert_eq!(index.pages[0].spans.len(), 1);
+    assert_eq!(index.pages[0].spans[0].transcription, "Narrative.");
+    let expected_asset = builder_store::digest(&bytes);
+    let index = serde_json::to_value(index)?;
+    let inventory = index["reference_inventory"]
+        .as_array()
+        .expect("Source references");
+    assert_eq!(inventory.len(), 2);
+    let art = inventory
+        .iter()
+        .find(|entry| entry["asset"] == expected_asset)
+        .expect("Archive artwork must appear once by digest");
+    assert_eq!(art["locators"][0]["part"], "word/parts/header.xml");
+    assert_eq!(art["locators"][0]["member"], "word/media/art.png");
+    assert_eq!(art["locators"][1]["part"], "word/footer.xml");
+    assert_eq!(art["locators"][1]["relationship"], "local");
+    assert!(
+        inventory
+            .iter()
+            .any(|entry| entry["review_required"].is_string()
+                && entry["locators"][0]["relationship"] == "remote")
+    );
+    assert!(!serde_json::to_string(&index)?.contains("example.invalid"));
+    assert_eq!(
+        fs::read(out.join("assets/sha256").join(expected_asset))?,
+        bytes
+    );
+    import(&src, &out, 2, Some(2))?;
+    let selected = inspect(&out)?;
+    assert_eq!(selected.total_pages, 2);
+    assert_eq!(selected.pages.len(), 1);
+    assert_eq!(selected.pages[0].spans[0].transcription, "A note.");
+    assert_eq!(
+        serde_json::to_value(selected)?["reference_inventory"].as_array(),
+        Some(inventory)
+    );
     Ok(())
 }
 

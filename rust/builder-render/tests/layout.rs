@@ -29,7 +29,7 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
     let hash = sample(r)?;
     let out = r.join("result");
     let mut plan = json!({"title":"Fixture","trim":[12,16],"margin":1,"pages":[{"id":"p","source_pages":[3],"header":2,"footer":1,"rows":[{"caption_height":3,"panels":[
-        {"id":"right","art":"fixture.png","sha256":hash,"crop":[2,0,4,4],"regions":[{"id":"r","kind":"speech","text":"Hi","source_pages":[3],"font_face":"dejavu_sans_bold_oblique","space":"caption","rect":[0.25,0.0,0.50,1.0],"tail":[0.5,1.0],"tail_space":"art"}]},
+        {"id":"right","art":"fixture.png","sha256":hash,"crop":[2,0,4,4],"regions":[{"id":"r","kind":"speech","text":"Hi","source_pages":[3],"font_face":"dejavu_sans_bold_oblique","balloon_shape":"oval","space":"caption","rect":[0.25,0.0,0.50,1.0],"tail":[0.5,1.0],"tail_space":"art"}]},
         {"id":"left","art":"fixture.png","sha256":hash,"crop":[0,0,2,4]}]}]}]});
     let path = r.join("plan.json");
     fs::write(&path, serde_json::to_vec(&plan)?)?;
@@ -41,6 +41,7 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
     let pg = &data["pages"][0];
     let region = &pg["regions"][0];
     assert_eq!(region["font_face"], "dejavu_sans_bold_oblique");
+    assert_eq!(region["balloon_shape"], "oval");
     for (k, n) in [
         ("x", 6),
         ("y", 9),

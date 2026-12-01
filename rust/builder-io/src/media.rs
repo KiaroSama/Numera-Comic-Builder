@@ -188,6 +188,10 @@ pub(super) fn pdf(
 ) -> Result<(usize, Vec<SourcePage>)> {
     let doc = PdfDocument::from_bytes(bytes.to_vec())
         .context("Cannot open PDF; encrypted documents need an authorized unencrypted copy")?;
+    ensure!(
+        !doc.is_encrypted(),
+        "Encrypted PDFs need an authorized unencrypted copy"
+    );
     let count = doc.page_count()?;
     let [first, last] = sel.check(count)?;
     let mut pages = vec![];
@@ -300,6 +304,7 @@ pub(super) fn pdf(
                 json!({"page":n}),
             );
         }
+        pdf_visual::collect(&doc, i, &mut page)?;
         pages.push(page);
     }
     Ok((count, pages))

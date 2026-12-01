@@ -2,10 +2,11 @@
 mod archive;
 mod documents;
 mod media;
+mod pdf_visual;
 mod reading;
 mod text;
 use anyhow::{Context, Result, bail, ensure};
-use builder_core::{Illustration, ReviewRegion, SourceSpan};
+use builder_core::{Illustration, ReviewRegion, SourceReference, SourceSpan};
 pub use builder_core::{SourceIndex, SourcePage};
 use builder_store::{asset, digest, immutable, publish};
 use serde::Deserialize;
@@ -146,6 +147,7 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
         None
     };
     let sel = Selection { first, last };
+    let mut reference_inventory = Vec::new();
     let (format, source_bytes, total_pages, pages) = if input.is_dir() {
         let (bytes, total, pages) = media::folder(input, out, sel)?;
         ("image-folder".to_owned(), bytes, total, pages)
@@ -158,7 +160,11 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
             "html" | "htm" | "xhtml" => documents::html_file(input, &bytes, out, sel)?,
             "fb2" => documents::fb2(&bytes, out, sel)?,
             "rtf" => text::rtf(&bytes, out, sel)?,
-            "epub" | "docx" | "zip" | "cbz" => archive::ingest(&bytes, &ext, out, sel)?,
+            "epub" | "docx" | "zip" | "cbz" => {
+                let (total, pages, references) = archive::ingest(&bytes, &ext, out, sel)?;
+                reference_inventory = references;
+                (total, pages)
+            }
             x if media::image_ext(x) => media::single_image(&bytes, out, sel, &name(input)?)?,
             _ => bail!(
                 "Unsupported input format '{ext}'. Supply a DRM-free PDF, EPUB, text, or supported image/document."
@@ -181,6 +187,7 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
         total_pages,
         selected_range: range,
         pages,
+        reference_inventory,
     };
     let expected = prior.as_ref().map(|(rev, _)| rev.as_str()).unwrap_or("");
     if let Some((_, old)) = &prior
@@ -198,6 +205,7 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
                 let fresh: Vec<_> = page.spans.iter().map(|s| (&s.digest, &s.locator)).collect();
                 let old_assets: Vec<_> = previous.illustrations.iter().map(|i| &i.asset).collect();
                 let new_assets: Vec<_> = page.illustrations.iter().map(|i| &i.asset).collect();
+                let previous_region_count = previous.review_regions.len();
                 // Local HTML images can change while the source HTML bytes stay identical.
                 if base == fresh
                     && old_assets == new_assets
@@ -205,10 +213,16 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
                         .review_regions
                         .iter()
                         .map(|r| (&r.reason, &r.locator))
-                        .eq(page.review_regions.iter().map(|r| (&r.reason, &r.locator)))
+                        .eq(page
+                            .review_regions
+                            .iter()
+                            .take(previous_region_count)
+                            .map(|r| (&r.reason, &r.locator)))
                 {
                     let candidates = std::mem::take(&mut page.reading_candidates);
+                    let new_regions = page.review_regions.split_off(previous_region_count);
                     *page = previous.clone();
+                    page.review_regions.extend(new_regions);
                     // Keep accepted historical evidence while discovering fresh candidates.
                     for candidate in candidates {
                         if !page.reading_candidates.contains(&candidate) {

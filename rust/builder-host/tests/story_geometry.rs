@@ -1,6 +1,6 @@
 #[path = "support/human.rs"]
 mod human;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use builder_host::{
     accept, cast_register, cast_review, geometry_recipe, page_preflight, page_prepare, prepare,
     provider_request,
@@ -111,6 +111,119 @@ fn art_only_payload_reserves_continuous_art_and_keeps_legacy_request_identity() 
     assert!(prompt.contains("without speech or thought balloon outlines"));
     assert!(prompt.contains("Reserve [0.0, 0.0, 0.5, 0.25] for later lettering."));
     assert!(!prompt.contains("empty dialogue boxes"));
+    Ok(())
+}
+
+#[test]
+fn visual_checks_follow_whole_page_and_split_panel_prompts() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut base = request(root)?;
+    human::confirm(root, &base)?;
+    let baseline = prepare(root, &put(root, "request.json", &base)?)?;
+    let legacy_prompt = provider_request(root, "courtyard-001")?;
+    base["geometry"]["panels"][0]["visual_checks"] = json!([]);
+    let empty = prepare(root, &put(root, "request.json", &base)?)?;
+    assert_eq!(baseline["request_sha256"], empty["request_sha256"]);
+    assert_eq!(legacy_prompt, provider_request(root, "courtyard-001")?);
+
+    base["job_id"] = json!("checked-page");
+    base["page"] = json!("page-02");
+    base["geometry"]["panels"][0]["visual_checks"] = json!([
+        {"kind":"identity","note":"Keep the same notched bronze brooch."},
+        {"kind":"posture","note":"Keep her weight on the leading foot."},
+        {"kind":"prop_state","note":"Keep the umbrella half open.","anchor_required":false}
+    ]);
+    base["geometry"]["panels"][1]["visual_checks"] = json!([
+        {"kind":"expression","note":"Raise one eyebrow."},
+        {"kind":"reflection","note":"Keep the lamp’s reflection beneath the lamp."},
+        {"kind":"art_effect","note":"Use short hatching around the reflected glow."}
+    ]);
+    let mut spec = json!({"base":base,"panels":[{"id":"right","rect":[8,0,13,16],"prompt":"Walk in the rain."},{"id":"left","rect":[0,0,8,16],"prompt":"Look over one shoulder."}]});
+    let whole = page_prepare(root, &put(root, "page.json", &spec)?)?;
+    assert_eq!(whole["mode"], "page");
+    assert!(
+        whole["jobs"][0]["geometry"]["panels"][0]["visual_checks"][2]
+            .get("anchor_required")
+            .is_none()
+    );
+    let payload = provider_request(root, "checked-page")?;
+    let prompt = payload["transport"]["arguments"]["prompt"]
+        .as_str()
+        .context("Whole-page prompt is missing")?;
+    let checks: Vec<_> = prompt
+        .lines()
+        .filter(|line| line.starts_with("Visual check for panel "))
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            "Visual check for panel right (identity). Keep the same notched bronze brooch.",
+            "Visual check for panel right (posture). Keep her weight on the leading foot.",
+            "Visual check for panel right (prop state). Keep the umbrella half open.",
+            "Visual check for panel left (expression). Raise one eyebrow.",
+            "Visual check for panel left (reflection). Keep the lamp’s reflection beneath the lamp.",
+            "Visual check for panel left (art effect). Use short hatching around the reflected glow."
+        ]
+    );
+
+    spec["base"]["page"] = json!("page-03");
+    spec["fit"] = json!("cover");
+    spec["panels"][0]["crop"] = json!([0, 0, 13, 16]);
+    spec["panels"][1]["crop"] = json!([0, 0, 8, 16]);
+    let split = page_prepare(root, &put(root, "page.json", &spec)?)?;
+    assert_eq!(split["mode"], "panels");
+    let jobs = split["jobs"].as_array().context("Split jobs are missing")?;
+    assert_eq!(jobs.len(), 2);
+    for (job, expected) in jobs.iter().zip(checks.chunks_exact(3)) {
+        let id = job["job_id"].as_str().context("Split job ID is missing")?;
+        let payload = provider_request(root, id)?;
+        let prompt = payload["transport"]["arguments"]["prompt"]
+            .as_str()
+            .context("Split-panel prompt is missing")?;
+        let actual: Vec<_> = prompt
+            .lines()
+            .filter(|line| line.starts_with("Visual check for panel "))
+            .collect();
+        assert_eq!(actual.as_slice(), expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn visual_check_kinds_and_notes_are_validated_before_preparation() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut request = request(root)?;
+    human::confirm(root, &request)?;
+    for (checks, expected) in [
+        (
+            json!([{"kind":"other","note":"Keep the lamp steady."}]),
+            "unknown variant `other`",
+        ),
+        (
+            json!([{"kind":"posture","note":"   "}]),
+            "nonblank single line",
+        ),
+        (
+            json!([{"kind":"posture","note":"Stay seated.\nTurn toward the door."}]),
+            "nonblank single line",
+        ),
+        (
+            json!([{"kind":"posture","note":"é".repeat(501)}]),
+            "at most 1000 bytes",
+        ),
+        (
+            json!(vec![json!({"kind":"posture","note":"Stay seated."}); 17]),
+            "at most 16 visual checks",
+        ),
+    ] {
+        request["geometry"]["panels"][0]["visual_checks"] = checks;
+        let failure = prepare(root, &put(root, "request.json", &request)?)
+            .err()
+            .context("Invalid visual checks were accepted")?;
+        assert!(format!("{failure:#}").contains(expected), "{failure:#}");
+    }
     Ok(())
 }
 
@@ -318,23 +431,49 @@ fn only_a_current_hash_bound_accepted_original_can_anchor_a_new_scope() -> Resul
     let png = root.join("prior.png");
     image::GrayImage::new(21, 16).save(&png)?;
     let hash = digest(&png)?;
+    let mut next = r.clone();
+    next["job_id"] = json!("next-shot");
+    next["page"] = json!("page-02");
+    next["geometry"]["panels"][0]["visual_checks"] = json!([
+        {"kind":"prop_state","note":"Keep the umbrella half open.","anchor_required":true}
+    ]);
+    let missing = prepare(root, &put(root, "next.json", &next)?)
+        .err()
+        .context("The check accepted a missing anchor")?;
+    assert!(missing.to_string().contains("needs a continuity anchor"));
+
+    next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
+    let same_bytes = json!({"role":"continuity","path":"prior.png","sha256":hash});
+    next["references"] = json!([same_bytes]);
+    let pending = prepare(root, &put(root, "next.json", &next)?)
+        .err()
+        .context("The check accepted an unaccepted anchor")?;
+    assert!(pending.to_string().contains("accepted current story job"));
+
     let ack = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":21,"height":16,"reference_sha256":[]});
     let accepted = accept(root, "courtyard-001", &put(root, "ack.json", &ack)?, &png)?;
     let original = &accepted["original"];
-    let mut next = r.clone();
-    next["job_id"] = json!("next-shot");
-    next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
-    next["references"] = json!([{"role":"continuity","path":original,"sha256":hash}]);
+    let wrong_path = prepare(root, &put(root, "next.json", &next)?)
+        .err()
+        .context("Matching bytes were accepted at the wrong path")?;
+    assert!(
+        wrong_path
+            .to_string()
+            .contains("Attach the accepted anchor original")
+    );
+
+    next["references"] = json!([same_bytes,{"role":"continuity","path":original,"sha256":hash}]);
+    next["page"] = r["page"].clone();
     assert!(prepare(root, &put(root, "next.json", &next)?).is_err());
     next["page"] = json!("page-02");
     prepare(root, &put(root, "next.json", &next)?)?;
-    assert!(
-        provider_request(root, "next-shot")?["transport"]["arguments"]["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("Continuity reference 1 shows panel right")
-    );
-    let original = root.join(original.as_str().unwrap());
+    let payload = provider_request(root, "next-shot")?;
+    let prompt = payload["transport"]["arguments"]["prompt"]
+        .as_str()
+        .context("Anchored prompt is missing")?;
+    assert!(prompt.contains("Continuity reference 2 shows panel right"));
+    assert!(prompt.contains("Visual check for panel right (prop state) against continuity reference 2. Keep the umbrella half open."));
+    let original = root.join(original.as_str().context("Accepted path is missing")?);
     let bytes = fs::read(&original)?;
     fs::write(&original, b"corrupt")?;
     assert!(provider_request(root, "next-shot").is_err());

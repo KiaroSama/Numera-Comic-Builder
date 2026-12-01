@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "0.1.0",
-  "description": "Build English comics from novels with a CLI, source-backed characters, scene-specific references, human cast approval, right-to-left storyboards, color openings and editable lettering.",
+  "description": "Build English comics from novels with a CLI, source-backed characters, shot continuity, human review, varied manga layouts, color openings and editable lettering.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"

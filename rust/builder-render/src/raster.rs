@@ -20,7 +20,10 @@ pub fn sha(bytes: &[u8]) -> String {
 }
 
 pub fn file_sha(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
+    reader_sha(File::open(path)?)
+}
+
+pub(crate) fn reader_sha(mut file: impl Read) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 32768];
     loop {
@@ -200,7 +203,15 @@ impl Raster {
 }
 
 pub fn save_mask(path: &Path, width: u32, height: u32, bytes: &[u8]) -> Result<()> {
-    let mut file = BufWriter::new(File::create(path)?);
+    write_mask(BufWriter::new(File::create(path)?), width, height, bytes)
+}
+
+pub(crate) fn write_mask(
+    mut file: impl Write,
+    width: u32,
+    height: u32,
+    bytes: &[u8],
+) -> Result<()> {
     let mut enc = png::Encoder::new(&mut file, width, height);
     enc.set_color(ColorType::Grayscale);
     enc.set_depth(BitDepth::Eight);

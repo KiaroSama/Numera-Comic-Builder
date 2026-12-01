@@ -1,3 +1,4 @@
+mod support;
 use anyhow::Result;
 use builder_delivery::{bundle, verify};
 use builder_render::{
@@ -50,7 +51,8 @@ fn native_editable_roundtrip_preserves_both_page_editions() -> Result<()> {
     let book = fixture(tmp.path())?;
     assert_eq!(verify(&book)?["page_count"], 1);
     let archive = tmp.path().join("sample.zip");
-    bundle(&book, &archive, "editable")?;
+    let approval = support::approve(tmp.path(), &book)?;
+    bundle(&approval, &archive, "editable")?;
     let files = tmp.path().join("extracted");
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
     zip.extract(&files)?;
@@ -63,7 +65,7 @@ fn native_editable_roundtrip_preserves_both_page_editions() -> Result<()> {
         assert_eq!(old["pages"][0][field], new["pages"][0][field]);
     }
     let web = tmp.path().join("webtoon.zip");
-    bundle(&book, &web, "webtoon")?;
+    bundle(&approval, &web, "webtoon")?;
     let mut z = zip::ZipArchive::new(File::open(web)?)?;
     let m: Value = serde_json::from_reader(z.by_name("webtoon.json")?)?;
     assert_eq!(m["slices"][0]["source_offset_y"], 0);
@@ -85,6 +87,7 @@ fn native_editable_roundtrip_preserves_both_page_editions() -> Result<()> {
 fn even_a_rehashed_forged_mask_is_rejected() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let book = fixture(tmp.path())?;
+    let approval = support::approve(tmp.path(), &book)?;
     let idx = json_file(&book.join("book.json"))?;
     let map = book.join(idx["pages"][0]["text_map"].as_str().unwrap());
     let revision = map.parent().unwrap();
@@ -99,7 +102,7 @@ fn even_a_rehashed_forged_mask_is_rejected() -> Result<()> {
     assert!(format!("{:#}", verify(&book).unwrap_err()).contains("union of rendered glyph"));
     let target = tmp.path().join("existing.zip");
     fs::write(&target, b"previous output")?;
-    assert!(bundle(&book, &target, "editable").is_err());
+    assert!(bundle(&approval, &target, "editable").is_err());
     assert_eq!(fs::read(target)?.as_slice(), b"previous output");
     Ok(())
 }

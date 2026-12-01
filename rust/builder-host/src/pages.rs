@@ -132,11 +132,14 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         !spec.panels.is_empty() && spec.panels.len() <= 128,
         "Declare one to 128 panels"
     );
+    crate::quota::check_identity(l, base)?;
     ensure!(
         base.references.iter().all(|r| r.role != "cast_identity"),
         "Place cast identities in each visible panel's cast bindings"
     );
-    let capacity = reference_capacity(base).unwrap_or(0);
+    let capacity = reference_capacity(base)
+        .unwrap_or(0)
+        .min(crate::provider::reference_limit(base));
     if let Some(geometry) = &base.geometry {
         geometry.check_plan(&spec.panels)?;
     }
@@ -240,6 +243,9 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
             spec.panels.iter().map(|p| p.id.clone()).collect(),
         )?];
         jobs = vec![r];
+    }
+    for request in &jobs {
+        crate::provider::check_transport(request, root)?;
     }
     for p in &parts {
         ensure!(

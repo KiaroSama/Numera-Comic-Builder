@@ -20,6 +20,18 @@ pub struct Canvas {
     pub accept_native_dimensions: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationQuality {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Xhigh,
+    Max,
+    Auto,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
@@ -92,11 +104,15 @@ pub struct RenderJobRequest {
     #[serde(default)]
     pub constraints: Vec<String>,
     pub canvas: Canvas,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_quality: Option<GenerationQuality>,
     #[serde(default)]
     pub references: Vec<Reference>,
     pub budget: Budget,
     #[serde(default)]
     pub capabilities: Capabilities,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_smoke: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +174,8 @@ pub struct ResultReceipt {
     pub reference_sha256: Vec<String>,
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_response_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -183,4 +201,8 @@ pub(crate) struct Ledger {
     pub page_plans: BTreeMap<String, crate::page_types::Plan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub human_cast_decisions: Vec<crate::human_review::Recorded>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_budget: Option<crate::quota::BookBudget>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attempt_cost_bounds: BTreeMap<String, Vec<Option<f64>>>,
 }

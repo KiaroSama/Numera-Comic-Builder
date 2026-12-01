@@ -7,22 +7,29 @@ mod grayscale;
 pub use grayscale::grayscale_reference_png;
 mod layout;
 mod lettering;
+mod output;
+mod revision;
 mod text_sheets;
 pub use effects::{TextEffect, render as paint_text_effect};
 pub use layout::{assemble_page_assets, prepare_layout, prepare_reference_source};
 pub use lettering::paint_shell;
-use text_sheets::write_text_sheets;
 pub mod raster;
 use anyhow::{Context, Result, ensure};
-use raster::{Raster, file_sha, sha};
+use output::Directory;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Write,
     path::{Component, Path},
 };
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BalloonShape {
+    Oval,
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct Region {
@@ -45,6 +52,8 @@ pub struct Region {
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_face: Option<FontFace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balloon_shape: Option<BalloonShape>,
     #[serde(default)]
     pub min_font_size: Option<f32>,
     #[serde(default)]
@@ -141,222 +150,18 @@ fn valid_id(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
-fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let mut f =
-        tempfile::NamedTempFile::new_in(path.parent().context("Missing parent directory")?)?;
+fn atomic_json(dir: &Directory, name: &str, value: &impl Serialize) -> Result<()> {
+    dir.ensure_attached()?;
+    dir.regular_file_exists(name)?;
+    let mut f = tempfile::NamedTempFile::new_in(dir.path())?;
     serde_json::to_writer_pretty(&mut f, value)?;
     writeln!(f)?;
     f.as_file().sync_all()?;
-    f.persist(path)?;
-    Ok(())
+    dir.ensure_attached()?;
+    f.persist(dir.path().join(name))?;
+    dir.ensure_attached()
 }
 
-fn render_one(
-    base: &Path,
-    out: &Path,
-    p: &PageInput,
-    fonts: &FontSet,
-    evidence: &PageEvidence,
-) -> Result<ComposedPage> {
-    ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
-    let input = safe_asset(base, &p.art)?;
-    let art_hash = file_sha(&input)?;
-    let occlusions: Vec<_> = p
-        .regions
-        .iter()
-        .map(|r| {
-            r.effect
-                .as_ref()
-                .and_then(|e| e.occlusion.as_ref())
-                .map(|name| {
-                    let path = safe_asset(base, name)?;
-                    let digest = file_sha(&path)?;
-                    Ok::<_, anyhow::Error>((path, digest))
-                })
-                .transpose()
-        })
-        .collect::<Result<_>>()?;
-    let occlusion_hashes = occlusions
-        .iter()
-        .map(|p| p.as_ref().map(|(_, digest)| digest))
-        .collect::<Vec<_>>();
-    let face_record = fonts.page_record(p);
-    let revision = if p.regions.iter().any(|r| r.font_face.is_some()) {
-        sha(&serde_json::to_vec(&(
-            "renderer-5-font-faces",
-            evidence,
-            &occlusion_hashes,
-            p,
-            &art_hash,
-            &face_record,
-        ))?)
-    } else {
-        sha(&serde_json::to_vec(&(
-            "renderer-4",
-            evidence,
-            &occlusion_hashes,
-            p,
-            &art_hash,
-            &fonts.get(FontFace::BarlowSemibold).hash,
-            &fonts.get(FontFace::BarlowSemiboldItalic).hash,
-        ))?)
-    };
-    let rel = format!("pages/{}/revisions/{revision}", p.id);
-    let dest = out.join(&rel);
-    let parent = dest.parent().context("Missing revision directory")?;
-    fs::create_dir_all(parent)?;
-    if dest.is_dir() {
-        let entry: ComposedPage =
-            serde_json::from_reader(File::open(dest.join("index-entry.json"))?)?;
-        ensure!(
-            entry.revision == revision
-                && entry.id == p.id
-                && entry.clean == format!("{rel}/clean.png")
-                && entry.lettered == format!("{rel}/lettered.png"),
-            "Stored page index does not match its revision"
-        );
-        ensure!(
-            file_sha(&dest.join("clean.png"))? == entry.clean_sha256
-                && file_sha(&dest.join("lettered.png"))? == entry.lettered_sha256
-                && file_sha(&dest.join("art.png"))? == art_hash,
-            "Stored revision is corrupt for page {}",
-            p.id
-        );
-        return Ok(entry);
-    }
-    let temp = tempfile::tempdir_in(parent)?;
-    let dir = temp.path();
-    fs::create_dir(dir.join("layers"))?;
-    fs::copy(input, dir.join("art.png"))?;
-    ensure!(
-        file_sha(&dir.join("art.png"))? == art_hash,
-        "Artwork changed during composition"
-    );
-    let mut page = Raster::load(&dir.join("art.png"))?;
-    let w = page.info.width;
-    let h = page.info.height;
-    let mut ids = HashSet::new();
-    for r in &p.regions {
-        ensure!(
-            valid_id(&r.id) && ids.insert(&r.id),
-            "Invalid or duplicate region id {}",
-            r.id
-        );
-        ensure!(
-            r.w > 0
-                && r.h > 0
-                && r.x.checked_add(r.w).is_some_and(|b| b <= w)
-                && r.y.checked_add(r.h).is_some_and(|b| b <= h),
-            "Region {} exceeds {} × {} canvas",
-            r.id,
-            w,
-            h
-        );
-        ensure!(
-            r.tail_x.is_some() == r.tail_y.is_some()
-                && r.tail_x.is_none_or(|x| x < w)
-                && r.tail_y.is_none_or(|y| y < h),
-            "Invalid balloon tail in {}",
-            r.id
-        );
-        ensure!(
-            r.text.chars().count() <= 16384,
-            "Text region {} exceeds the length limit",
-            r.id
-        );
-        lettering::paint_shell(&mut page, r);
-    }
-    let clean = dir.join("clean.png");
-    page.save(&clean)?;
-    let clean_sha256 = file_sha(&clean)?;
-    let clean_pixels = page.pixel_sha();
-    let mut mask = vec![0u8; w as usize * h as usize];
-    let mut regions = Vec::new();
-    for (n, r) in p.regions.iter().enumerate() {
-        let face = FontFace::for_region(r);
-        let font = fonts.get(face);
-        let occlusion = if let Some((path, digest)) = &occlusions[n] {
-            let job = dir.join("layers").join(format!("{}-occlusion.png", r.id));
-            fs::copy(path, &job)?;
-            ensure!(
-                file_sha(&job)? == *digest,
-                "Occlusion changed during composition"
-            );
-            Some(Raster::load(&job)?)
-        } else {
-            None
-        };
-        let mut region = lettering::letter(&mut page, &mut mask, r, font, n, occlusion.as_ref())?;
-        if let Some(face) = r.font_face {
-            region["font_face"] = json!(face);
-            region["font_family"] = json!(face.family());
-            region["font_weight"] = json!(face.weight());
-            region["font_style"] = json!(face.style());
-        }
-        if let Some((_, digest)) = &occlusions[n] {
-            region["occlusion_asset"] = json!(format!("layers/{}-occlusion.png", r.id));
-            region["occlusion_sha256"] = json!(digest);
-        }
-        regions.push(region);
-    }
-    let lettered = dir.join("lettered.png");
-    page.save(&lettered)?;
-    let lettered_sha256 = file_sha(&lettered)?;
-    let lettered_pixels = page.pixel_sha();
-    let clean_again = Raster::load(&clean)?;
-    let stride = page.bytes_per_sample() * page.channels();
-    let mut changed = 0usize;
-    for ((a, b), &m) in clean_again
-        .pixels
-        .chunks_exact(stride)
-        .zip(page.pixels.chunks_exact(stride))
-        .zip(&mask)
-    {
-        if a != b {
-            ensure!(m > 0, "Unmasked change in page {}", p.id);
-            changed += 1;
-        }
-    }
-    ensure!(
-        clean_again.pixel_sha() == clean_pixels,
-        "Clean PNG readback differs from its raster"
-    );
-    drop(clean_again);
-    ensure!(
-        Raster::load(&lettered)?.pixel_sha() == lettered_pixels,
-        "Lettered PNG readback differs from its raster"
-    );
-    raster::save_mask(&dir.join("layers/text-mask.png"), w, h, &mask)?;
-    let map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
-     "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,"art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
-     "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png",
-     "fonts":face_record});
-    atomic_json(&dir.join("text-map.json"), &map)?;
-    write_text_sheets(dir, p, &map)?;
-    atomic_json(
-        &dir.join("manifest.json"),
-        &json!({"schema_version":1,"page_id":p.id,"revision":revision,"art_sha256":art_hash,
-        "clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,"source_pages":p.source_pages,"bits_per_component":page.info.bit_depth as u8,"color_type":format!("{:?}",page.info.color_type),
-        "text_map_sha256":file_sha(&dir.join("text-map.json"))?,"text_map_md_sha256":file_sha(&dir.join("text-map.md"))?,"text_map_csv_sha256":file_sha(&dir.join("text-map.csv"))?,
-        "mask_sha256":file_sha(&dir.join("layers/text-mask.png"))?,"unmasked_changed_pixels":0,"changed_pixels":changed,"width":w,"height":h}),
-    )?;
-    let entry = ComposedPage {
-        id: p.id.clone(),
-        title: p.title.clone(),
-        revision,
-        width: w,
-        height: h,
-        source_pages: p.source_pages.clone(),
-        clean: format!("{rel}/clean.png"),
-        lettered: format!("{rel}/lettered.png"),
-        text_map: format!("{rel}/text-map.json"),
-        clean_sha256,
-        lettered_sha256,
-    };
-    atomic_json(&dir.join("index-entry.json"), &entry)?;
-    fs::rename(dir, &dest)?;
-    Ok(entry)
-}
 pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     let path = fs::canonicalize(manifest)?;
     let base = path
@@ -369,35 +174,42 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         input.dpi.is_finite() && input.dpi > 0.0,
         "DPI must be finite and positive"
     );
-    fs::create_dir_all(out)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(out.join(".compose.lock"))?;
-    lock.lock()?;
-    let fonts = FontSet::load(&input.pages)?;
     ensure!(
         matches!(input.reading_direction.as_str(), "rtl" | "ltr" | "vertical"),
         "Unknown reading direction"
     );
     let mut ids = HashSet::new();
-    let mut entries = Vec::new();
-    for (i, p) in input.pages.iter().enumerate() {
+    for p in &input.pages {
+        ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
         ensure!(ids.insert(&p.id), "Duplicate page id {}", p.id);
+    }
+    let out = Directory::output(out)?;
+    let _lock = out.lock()?;
+    let pages = out.make_dir("pages")?;
+    let font_dir = out.make_dir("assets")?.make_dir("fonts")?;
+    let fonts = FontSet::load(&input.pages)?;
+    fonts.store(&font_dir)?;
+    let mut entries = Vec::with_capacity(input.pages.len());
+    for (i, p) in input.pages.iter().enumerate() {
         let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
+        let page_dir = pages.make_dir(&p.id)?;
         entries.push(
-            render_one(base, out, p, &fonts, &evidence)
+            revision::render_one(base, &page_dir, &font_dir, p, &fonts, &evidence)
                 .with_context(|| format!("Compose page {}", p.id))?,
         );
     }
-    fonts.store(out)?;
     for e in &entries {
-        atomic_json(
-            &out.join("pages").join(&e.id).join("current.json"),
-            &json!({"revision":e.revision}),
-        )?;
+        let page_dir = pages
+            .open_dir(&e.id)?
+            .context("Missing composed page directory")?;
+        let revisions = page_dir
+            .open_dir("revisions")?
+            .context("Missing page revisions")?;
+        let revision = revisions
+            .open_dir(&e.revision)?
+            .context("Missing composed page revision")?;
+        atomic_json(&page_dir, "current.json", &json!({"revision":e.revision}))?;
+        revision.ensure_attached()?;
     }
     let mut editable = Vec::with_capacity(entries.len());
     for (i, (source, page)) in input.pages.iter().zip(&entries).enumerate() {
@@ -422,8 +234,11 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         editable.push(page_data);
     }
     let composition = json!({"title":input.title,"reading_direction":input.reading_direction,"dpi":input.dpi,"pages":editable});
+    font_dir.ensure_attached()?;
+    pages.ensure_attached()?;
     atomic_json(
-        &out.join("book.json"),
+        &out,
+        "book.json",
         &Book {
             schema_version: 1,
             title: input.title,

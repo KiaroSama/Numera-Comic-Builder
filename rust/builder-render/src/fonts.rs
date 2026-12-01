@@ -1,13 +1,11 @@
 //! Original, independently licensed font faces used by the lettering engine.
-use crate::{PageInput, Region, lettering::Typeface};
-use anyhow::Result;
+use crate::{PageInput, Region, lettering::Typeface, output::Directory};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Write,
-    path::Path,
+    io::{Read, Write},
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +22,16 @@ pub enum FontFace {
     DejaVuSansOblique,
     #[serde(rename = "dejavu_sans_bold_oblique")]
     DejaVuSansBoldOblique,
+    #[serde(rename = "comic_neue_regular")]
+    ComicNeueRegular,
+    #[serde(rename = "comic_neue_bold")]
+    ComicNeueBold,
+    #[serde(rename = "comic_neue_bold_italic")]
+    ComicNeueBoldItalic,
+    #[serde(rename = "bangers_regular")]
+    BangersRegular,
+    #[serde(rename = "kalam_bold")]
+    KalamBold,
 }
 
 /// Font table row in a composed page. Older maps identify their Barlow faces by SHA only.
@@ -54,6 +62,16 @@ const DEJAVU_NOTICES: &[FontNotice] = &[
         include_bytes!("../assets/DejaVu-AUTHORS.txt"),
     ),
 ];
+const COMIC_NEUE_NOTICES: &[FontNotice] = &[(
+    "ComicNeue-OFL.txt",
+    include_bytes!("../assets/ComicNeue-OFL.txt"),
+)];
+const BANGERS_NOTICES: &[FontNotice] = &[(
+    "Bangers-OFL.txt",
+    include_bytes!("../assets/Bangers-OFL.txt"),
+)];
+const KALAM_NOTICES: &[FontNotice] =
+    &[("Kalam-OFL.txt", include_bytes!("../assets/Kalam-OFL.txt"))];
 pub(crate) const DEFAULT_FACES: [FontFace; 2] =
     [FontFace::BarlowSemibold, FontFace::BarlowSemiboldItalic];
 
@@ -68,27 +86,47 @@ impl FontFace {
             Self::DejaVuSansBold => include_bytes!("../assets/DejaVuSans-Bold.ttf"),
             Self::DejaVuSansOblique => include_bytes!("../assets/DejaVuSans-Oblique.ttf"),
             Self::DejaVuSansBoldOblique => include_bytes!("../assets/DejaVuSans-BoldOblique.ttf"),
+            Self::ComicNeueRegular => include_bytes!("../assets/ComicNeue-Regular.ttf"),
+            Self::ComicNeueBold => include_bytes!("../assets/ComicNeue-Bold.ttf"),
+            Self::ComicNeueBoldItalic => include_bytes!("../assets/ComicNeue-BoldItalic.ttf"),
+            Self::BangersRegular => include_bytes!("../assets/Bangers-Regular.ttf"),
+            Self::KalamBold => include_bytes!("../assets/Kalam-Bold.ttf"),
         }
     }
 
     pub fn family(self) -> &'static str {
         match self {
             Self::BarlowSemibold | Self::BarlowSemiboldItalic => "Barlow Semi Condensed",
-            _ => "DejaVu Sans",
+            Self::DejaVuSansRegular
+            | Self::DejaVuSansBold
+            | Self::DejaVuSansOblique
+            | Self::DejaVuSansBoldOblique => "DejaVu Sans",
+            Self::ComicNeueRegular | Self::ComicNeueBold | Self::ComicNeueBoldItalic => {
+                "Comic Neue"
+            }
+            Self::BangersRegular => "Bangers",
+            Self::KalamBold => "Kalam",
         }
     }
 
     pub fn weight(self) -> u16 {
         match self {
             Self::BarlowSemibold | Self::BarlowSemiboldItalic => 600,
-            Self::DejaVuSansBold | Self::DejaVuSansBoldOblique => 700,
-            Self::DejaVuSansRegular | Self::DejaVuSansOblique => 400,
+            Self::DejaVuSansBold
+            | Self::DejaVuSansBoldOblique
+            | Self::ComicNeueBold
+            | Self::ComicNeueBoldItalic
+            | Self::KalamBold => 700,
+            Self::DejaVuSansRegular
+            | Self::DejaVuSansOblique
+            | Self::ComicNeueRegular
+            | Self::BangersRegular => 400,
         }
     }
 
     pub fn style(self) -> &'static str {
         match self {
-            Self::BarlowSemiboldItalic => "italic",
+            Self::BarlowSemiboldItalic | Self::ComicNeueBoldItalic => "italic",
             Self::DejaVuSansOblique | Self::DejaVuSansBoldOblique => "oblique",
             _ => "normal",
         }
@@ -97,7 +135,15 @@ impl FontFace {
     pub fn notices(self) -> &'static [FontNotice] {
         match self {
             Self::BarlowSemibold | Self::BarlowSemiboldItalic => BARLOW_NOTICES,
-            _ => DEJAVU_NOTICES,
+            Self::DejaVuSansRegular
+            | Self::DejaVuSansBold
+            | Self::DejaVuSansOblique
+            | Self::DejaVuSansBoldOblique => DEJAVU_NOTICES,
+            Self::ComicNeueRegular | Self::ComicNeueBold | Self::ComicNeueBoldItalic => {
+                COMIC_NEUE_NOTICES
+            }
+            Self::BangersRegular => BANGERS_NOTICES,
+            Self::KalamBold => KALAM_NOTICES,
         }
     }
 
@@ -116,16 +162,41 @@ impl FontFace {
     }
 }
 
-fn write_asset(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    let path = dir.join(name);
-    if path.try_exists()? && fs::read(&path)? == bytes {
-        return Ok(());
+fn verify_asset(dir: &Directory, name: &str, bytes: &[u8]) -> Result<()> {
+    // Older Windows checkouts could embed the Barlow notice with CRLF line endings.
+    let legacy = (name == "OFL.txt").then(|| {
+        let mut crlf = Vec::new();
+        for &byte in bytes {
+            if byte == b'\n' {
+                crlf.push(b'\r');
+            }
+            crlf.push(byte);
+        }
+        crlf
+    });
+    let max = legacy.as_ref().map_or(bytes.len(), Vec::len);
+    let mut actual = Vec::new();
+    dir.read(name)?
+        .take(max as u64 + 1)
+        .read_to_end(&mut actual)?;
+    ensure!(
+        actual == bytes || legacy.as_ref() == Some(&actual),
+        "Immutable font asset differs: {name}"
+    );
+    Ok(())
+}
+
+fn write_asset(dir: &Directory, name: &str, bytes: &[u8]) -> Result<()> {
+    if dir.regular_file_exists(name)? {
+        return verify_asset(dir, name, bytes);
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    dir.ensure_attached()?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir.path())?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
+    tmp.persist_noclobber(dir.path().join(name))
+        .with_context(|| format!("Store font asset {name}"))?;
+    verify_asset(dir, name, bytes)
 }
 
 pub(crate) struct FontSet {
@@ -166,16 +237,27 @@ impl FontSet {
         }).collect()
     }
 
-    pub(crate) fn store(&self, out: &Path) -> Result<()> {
-        let dir = out.join("assets/fonts");
-        fs::create_dir_all(&dir)?;
+    pub(crate) fn verify_page(&self, dir: &Directory, page: &PageInput) -> Result<()> {
         let mut notices = BTreeMap::new();
-        for (face, font) in &self.faces {
-            write_asset(&dir, &format!("{}.ttf", font.hash), face.bytes())?;
+        for face in Self::page_faces(page) {
+            let font = self.get(face);
+            verify_asset(dir, &format!("{}.ttf", font.hash), face.bytes())?;
             notices.extend(face.notices().iter().copied());
         }
         for (name, bytes) in notices {
-            write_asset(&dir, name, bytes)?;
+            verify_asset(dir, name, bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn store(&self, dir: &Directory) -> Result<()> {
+        let mut notices = BTreeMap::new();
+        for (face, font) in &self.faces {
+            write_asset(dir, &format!("{}.ttf", font.hash), face.bytes())?;
+            notices.extend(face.notices().iter().copied());
+        }
+        for (name, bytes) in notices {
+            write_asset(dir, name, bytes)?;
         }
         Ok(())
     }

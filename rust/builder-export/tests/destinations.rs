@@ -1,3 +1,5 @@
+#[path = "../../builder-delivery/tests/support/mod.rs"]
+mod support;
 use anyhow::Result;
 use builder_render::{Book, compose};
 use serde_json::{Value, json};
@@ -36,14 +38,15 @@ fn protected_book_and_project_files_survive_all_export_routes() -> Result<()> {
     let source = temp.path().join("sources/originals/file.pdf");
     fs::create_dir_all(source.parent().unwrap())?;
     fs::write(&source, b"private original")?;
+    let approval = support::approve(temp.path(), &book)?;
     for target in [&master, &source] {
-        assert!(builder_export::export(&book, target, "lettered", "lossless").is_err());
-        assert!(builder_delivery::bundle(&book, target, "editable").is_err());
+        assert!(builder_export::export(&approval, target, "lettered", "lossless").is_err());
+        assert!(builder_delivery::bundle(&approval, target, "editable").is_err());
     }
     assert_eq!(fs::read(master)?, original);
     assert_eq!(fs::read(source)?.as_slice(), b"private original");
     let nested = temp.path().join("sources/new/path/output.pdf");
-    assert!(builder_export::export(&book, &nested, "clean", "max").is_err());
+    assert!(builder_export::export(&approval, &nested, "clean", "max").is_err());
     assert!(!temp.path().join("sources/new").exists());
     Ok(())
 }
@@ -53,7 +56,8 @@ fn webtoon_filename_routes_to_verified_slices() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let book = book(temp.path(), 2100)?;
     let out = temp.path().join("exports/volume.webtoon.zip");
-    builder_export::export(&book, &out, "clean", "lossless")?;
+    let approval = support::approve(temp.path(), &book)?;
+    builder_export::export(&approval, &out, "clean", "lossless")?;
     let mut zip = zip::ZipArchive::new(File::open(out)?)?;
     let manifest: Value = serde_json::from_reader(zip.by_name("webtoon.json")?)?;
     let slices = manifest["slices"].as_array().unwrap();

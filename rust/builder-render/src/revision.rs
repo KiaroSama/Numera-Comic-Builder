@@ -1,0 +1,377 @@
+use crate::{
+    ComposedPage, FontFace, PageEvidence, PageInput,
+    fonts::FontSet,
+    lettering,
+    output::Directory,
+    raster::{Raster, file_sha, reader_sha, sha, write_mask},
+    safe_asset,
+    text_sheets::write_text_sheets,
+    valid_id,
+};
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, BufReader, BufWriter, Seek, Write},
+    path::{Path, PathBuf},
+};
+
+struct Revision<'a> {
+    page: &'a PageInput,
+    fonts: &'a FontSet,
+    evidence: &'a PageEvidence,
+    art: (PathBuf, String),
+    occlusions: Vec<Option<(PathBuf, String)>>,
+    face_record: Vec<Value>,
+    id: String,
+}
+
+pub(crate) fn render_one(
+    base: &Path,
+    page_dir: &Directory,
+    font_dir: &Directory,
+    p: &PageInput,
+    fonts: &FontSet,
+    evidence: &PageEvidence,
+) -> Result<ComposedPage> {
+    let input = safe_asset(base, &p.art)?;
+    let art_hash = file_sha(&input)?;
+    let occlusions: Vec<_> = p
+        .regions
+        .iter()
+        .map(|r| {
+            r.effect
+                .as_ref()
+                .and_then(|effect| effect.occlusion.as_ref())
+                .map(|name| {
+                    let path = safe_asset(base, name)?;
+                    let digest = file_sha(&path)?;
+                    Ok::<_, anyhow::Error>((path, digest))
+                })
+                .transpose()
+        })
+        .collect::<Result<_>>()?;
+    let occlusion_hashes = occlusions
+        .iter()
+        .map(|asset| asset.as_ref().map(|(_, digest)| digest))
+        .collect::<Vec<_>>();
+    let face_record = fonts.page_record(p);
+    let id = if p.regions.iter().any(|r| r.font_face.is_some()) {
+        sha(&serde_json::to_vec(&(
+            "renderer-5-font-faces",
+            evidence,
+            &occlusion_hashes,
+            p,
+            &art_hash,
+            &face_record,
+        ))?)
+    } else {
+        sha(&serde_json::to_vec(&(
+            "renderer-4",
+            evidence,
+            &occlusion_hashes,
+            p,
+            &art_hash,
+            &fonts.get(FontFace::BarlowSemibold).hash,
+            &fonts.get(FontFace::BarlowSemiboldItalic).hash,
+        ))?)
+    };
+    let revision = Revision {
+        page: p,
+        fonts,
+        evidence,
+        art: (input, art_hash),
+        occlusions,
+        face_record,
+        id,
+    };
+    let parent = page_dir.make_dir("revisions")?;
+    if let Some(dir) = parent.open_dir(&revision.id)? {
+        return (|| -> Result<ComposedPage> {
+            fonts.verify_page(font_dir, p)?;
+            let entry = revision.check(&dir, false)?;
+            dir.ensure_attached()?;
+            Ok(entry)
+        })()
+        .with_context(|| format!("Immutable page revision {} is corrupt", revision.id));
+    }
+    parent.ensure_attached()?;
+    let stage = tempfile::tempdir_in(parent.path())?;
+    let stage_name = stage.path().file_name().context("Missing stage name")?;
+    let stage_dir = parent.open_dir(stage_name)?.context("Missing page stage")?;
+    let entry = revision.check(&stage_dir, true)?;
+    stage_dir.ensure_attached()?;
+    drop(stage_dir);
+    parent.publish_revision(stage.path(), &revision.id)?;
+    Ok(entry)
+}
+
+fn validate_regions(p: &PageInput, width: u32, height: u32) -> Result<()> {
+    let mut ids = HashSet::new();
+    for r in &p.regions {
+        ensure!(
+            valid_id(&r.id) && ids.insert(&r.id),
+            "Invalid or duplicate region id {}",
+            r.id
+        );
+        ensure!(
+            r.w > 0
+                && r.h > 0
+                && r.x.checked_add(r.w).is_some_and(|b| b <= width)
+                && r.y.checked_add(r.h).is_some_and(|b| b <= height),
+            "Region {} exceeds {} × {} canvas",
+            r.id,
+            width,
+            height
+        );
+        ensure!(
+            r.tail_x.is_some() == r.tail_y.is_some()
+                && r.tail_x.is_none_or(|x| x < width)
+                && r.tail_y.is_none_or(|y| y < height),
+            "Invalid balloon tail in {}",
+            r.id
+        );
+        ensure!(
+            r.text.chars().count() <= 16384,
+            "Text region {} exceeds the length limit",
+            r.id
+        );
+    }
+    Ok(())
+}
+
+fn read_png(dir: &Directory, name: &str) -> Result<(Raster, String)> {
+    let mut file = BufReader::new(dir.read(name)?);
+    let digest = reader_sha(&mut file)?;
+    file.rewind()?;
+    let pixels = Raster::read_png(file).with_context(|| format!("Decode {name}"))?;
+    Ok((pixels, digest))
+}
+
+fn read_original(
+    dir: &Directory,
+    name: &str,
+    original: &(PathBuf, String),
+    stage: bool,
+) -> Result<Raster> {
+    if stage {
+        let mut destination = dir.create_file(name)?;
+        io::copy(&mut File::open(&original.0)?, &mut destination)?;
+        destination.sync_all()?;
+    }
+    let (raster, digest) = read_png(dir, name)?;
+    ensure!(
+        digest == original.1,
+        "Original asset digest mismatch in {name}"
+    );
+    Ok(raster)
+}
+
+fn check_edition(
+    dir: &Directory,
+    name: &str,
+    expected: &Raster,
+    stage: bool,
+) -> Result<(Raster, String, String)> {
+    if stage {
+        let mut file = BufWriter::new(dir.create_file(name)?);
+        expected.write_png(&mut file)?;
+        file.flush()?;
+        file.get_ref().sync_all()?;
+    }
+    let (raster, checksum) = read_png(dir, name)?;
+    let pixel_sha = raster.pixel_sha();
+    ensure!(
+        pixel_sha == expected.pixel_sha(),
+        "Pixel readback differs from the rendered page in {name}"
+    );
+    Ok((raster, checksum, pixel_sha))
+}
+
+fn check_json(
+    dir: &Directory,
+    name: &str,
+    expected: &impl Serialize,
+    stage: bool,
+) -> Result<String> {
+    let check = || -> Result<String> {
+        if stage {
+            let mut file = BufWriter::new(dir.create_file(name)?);
+            serde_json::to_writer_pretty(&mut file, expected)?;
+            writeln!(file)?;
+            file.flush()?;
+            file.get_ref().sync_all()?;
+        }
+        let mut file = BufReader::new(dir.read(name)?);
+        let actual: Value = serde_json::from_reader(&mut file)?;
+        let expected = serde_json::from_slice::<Value>(&serde_json::to_vec(expected)?)?;
+        ensure!(
+            actual == expected,
+            "Contents differ from the rendered revision"
+        );
+        file.rewind()?;
+        reader_sha(file)
+    };
+    check().with_context(|| format!("Verify {name}"))
+}
+
+#[derive(Default)]
+struct HashWriter(Sha256);
+
+impl Write for HashWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.update(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn check_sheets(
+    dir: &Directory,
+    page: &PageInput,
+    map: &Value,
+    stage: bool,
+) -> Result<[String; 2]> {
+    let names = ["text-map.csv", "text-map.md"];
+    if stage {
+        let mut csv = BufWriter::new(dir.create_file(names[0])?);
+        let mut md = BufWriter::new(dir.create_file(names[1])?);
+        write_text_sheets(&mut csv, &mut md, page, map)?;
+        csv.flush()?;
+        md.flush()?;
+        csv.get_ref().sync_all()?;
+        md.get_ref().sync_all()?;
+    }
+    let mut csv = HashWriter::default();
+    let mut md = HashWriter::default();
+    write_text_sheets(&mut csv, &mut md, page, map)?;
+    let expected = [hex::encode(csv.0.finalize()), hex::encode(md.0.finalize())];
+    for (name, hash) in names.into_iter().zip(&expected) {
+        ensure!(
+            reader_sha(dir.read(name)?)? == *hash,
+            "Readable text sheet differs from the rendered revision in {name}"
+        );
+    }
+    Ok(expected)
+}
+
+fn check_mask(dir: &Directory, w: u32, h: u32, mask: &[u8], stage: bool) -> Result<String> {
+    let name = "text-mask.png";
+    if stage {
+        let file = dir.create_file(name)?;
+        write_mask(BufWriter::new(&file), w, h, mask)?;
+        file.sync_all()?;
+    }
+    let (recorded, digest) = read_png(dir, name)?;
+    ensure!(
+        (recorded.info.width, recorded.info.height) == (w, h)
+            && recorded.info.color_type == png::ColorType::Grayscale
+            && recorded.info.bit_depth == png::BitDepth::Eight
+            && recorded.pixels == mask,
+        "Stored coverage differs from rendered glyphs in {name}"
+    );
+    Ok(digest)
+}
+
+impl Revision<'_> {
+    fn check(&self, dir: &Directory, stage: bool) -> Result<ComposedPage> {
+        let p = self.page;
+        let evidence = self.evidence;
+        let revision = &self.id;
+        let rel = format!("pages/{}/revisions/{revision}", p.id);
+        let art_hash = &self.art.1;
+        let face_record = &self.face_record;
+        let mut page = read_original(dir, "art.png", &self.art, stage)?;
+        let w = page.info.width;
+        let h = page.info.height;
+        validate_regions(p, w, h)?;
+        for r in &p.regions {
+            lettering::paint_shell(&mut page, r);
+        }
+        let (clean, clean_sha256, clean_pixels) = check_edition(dir, "clean.png", &page, stage)?;
+        let layers = if stage {
+            dir.make_dir("layers")?
+        } else {
+            dir.open_dir("layers")?
+                .context("Missing revision layers directory")?
+        };
+        let mut mask = vec![0u8; w as usize * h as usize];
+        let mut regions = Vec::with_capacity(p.regions.len());
+        for (n, (r, original)) in p.regions.iter().zip(&self.occlusions).enumerate() {
+            let occlusion_name = format!("{}-occlusion.png", r.id);
+            let occlusion = original
+                .as_ref()
+                .map(|asset| read_original(&layers, &occlusion_name, asset, stage))
+                .transpose()?;
+            let font = self.fonts.get(FontFace::for_region(r));
+            let mut region =
+                lettering::letter(&mut page, &mut mask, r, font, n, occlusion.as_ref())?;
+            if let Some(face) = r.font_face {
+                region["font_face"] = json!(face);
+                region["font_family"] = json!(face.family());
+                region["font_weight"] = json!(face.weight());
+                region["font_style"] = json!(face.style());
+            }
+            if let Some((_, digest)) = original {
+                region["occlusion_asset"] = json!(format!("layers/{occlusion_name}"));
+                region["occlusion_sha256"] = json!(digest);
+            }
+            regions.push(region);
+        }
+        let stride = page.bytes_per_sample() * page.channels();
+        let mut changed = 0usize;
+        for ((a, b), &coverage) in clean
+            .pixels
+            .chunks_exact(stride)
+            .zip(page.pixels.chunks_exact(stride))
+            .zip(&mask)
+        {
+            if a != b {
+                ensure!(coverage > 0, "Unmasked change in page {}", p.id);
+                changed += 1;
+            }
+        }
+        drop(clean);
+        let (_, lettered_sha256, lettered_pixels) =
+            check_edition(dir, "lettered.png", &page, stage)?;
+        let mask_sha = check_mask(&layers, w, h, &mask, stage)?;
+        let map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
+            "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,
+            "art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
+            "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png","fonts":face_record});
+        let map_sha = check_json(dir, "text-map.json", &map, stage)?;
+        let [csv_sha, md_sha] = check_sheets(dir, p, &map, stage)?;
+        check_json(
+            dir,
+            "manifest.json",
+            &json!({"schema_version":1,"page_id":p.id,"revision":revision,"art_sha256":art_hash,
+                "clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,"source_pages":p.source_pages,
+                "bits_per_component":page.info.bit_depth as u8,"color_type":format!("{:?}",page.info.color_type),
+                "text_map_sha256":map_sha,"text_map_md_sha256":md_sha,"text_map_csv_sha256":csv_sha,
+                "mask_sha256":mask_sha,"unmasked_changed_pixels":0,"changed_pixels":changed,"width":w,"height":h}),
+            stage,
+        )?;
+        let entry = ComposedPage {
+            id: p.id.clone(),
+            title: p.title.clone(),
+            revision: revision.clone(),
+            width: w,
+            height: h,
+            source_pages: p.source_pages.clone(),
+            clean: format!("{rel}/clean.png"),
+            lettered: format!("{rel}/lettered.png"),
+            text_map: format!("{rel}/text-map.json"),
+            clean_sha256,
+            lettered_sha256,
+        };
+        check_json(dir, "index-entry.json", &entry, stage)?;
+        layers.ensure_attached()?;
+        Ok(entry)
+    }
+}

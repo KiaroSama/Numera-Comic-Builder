@@ -1,4 +1,4 @@
-use crate::{Region, raster::Raster};
+use crate::{BalloonShape, Region, raster::Raster};
 use anyhow::{Context, Result, bail, ensure};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
@@ -95,6 +95,13 @@ fn shell_distance(r: &Region, x: f32, y: f32) -> f32 {
     let rad = radius(r);
     let halfx = r.w as f32 * 0.5;
     let halfy = r.h as f32 * 0.5;
+    if r.balloon_shape == Some(BalloonShape::Oval) {
+        let dx = (x - r.x as f32 - halfx) / halfx;
+        let dy = (y - r.y as f32 - halfy) / halfy;
+        // Divide the ellipse equation by the gradient to measure its edge in pixels.
+        let gradient = (dx / halfx).hypot(dy / halfy).max(f32::EPSILON);
+        return (dx * dx + dy * dy - 1.0) / (2.0 * gradient);
+    }
     if matches!(r.kind.as_str(), "thought" | "shout") {
         let dx = (x - r.x as f32 - halfx) / halfx;
         let dy = (y - r.y as f32 - halfy) / halfy;
@@ -109,6 +116,19 @@ fn shell_distance(r: &Region, x: f32, y: f32) -> f32 {
     let dx = (x - r.x as f32 - halfx).abs() - halfx + rad;
     let dy = (y - r.y as f32 - halfy).abs() - halfy + rad;
     dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - rad
+}
+fn shell_name(r: &Region) -> &'static str {
+    if naked(&r.kind) {
+        "none"
+    } else if r.balloon_shape == Some(BalloonShape::Oval) {
+        "ellipse"
+    } else {
+        match r.kind.as_str() {
+            "thought" => "scalloped-ellipse",
+            "shout" => "burst-ellipse",
+            _ => "rounded-rectangle",
+        }
+    }
 }
 fn opacity(distance: f32) -> u8 {
     ((0.5 - distance).clamp(0.0, 1.0) * 255.0).round() as u8
@@ -297,6 +317,11 @@ pub fn letter(
     order: usize,
     occlusion: Option<&Raster>,
 ) -> Result<Value> {
+    ensure!(
+        r.balloon_shape.is_none() || !naked(&r.kind),
+        "Balloon shape requires a framed text region: {}",
+        r.id
+    );
     let canvas = page.info.width;
     let mut size = r
         .font_size
@@ -365,11 +390,13 @@ pub fn letter(
     let support = painted.then(
         || json!({"x":bounds.0,"y":bounds.1,"width":bounds.2-bounds.0,"height":bounds.3-bounds.1}),
     );
-    Ok(
-        json!({"region_id":r.id,"panel_id":r.panel_id,"kind":r.kind,"speaker":r.speaker,"text":r.text,"language":"en","reading_order":order+1,
+    let mut record = json!({"region_id":r.id,"panel_id":r.panel_id,"kind":r.kind,"speaker":r.speaker,"text":r.text,"language":"en","reading_order":order+1,
        "bounds_px":{"x":r.x,"y":r.y,"width":r.w,"height":r.h},"raster_support_px":support,"font_sha256":font.hash,"font_size_px":layout.size,
        "line_height_px":layout.leading,"lines":layout.lines,"alignment":r.align.as_deref().unwrap_or("center"),"transform":r.effect.as_ref().map_or_else(||json!([1,0,0,1,0,0]),|e|json!({"homography":e.matrix,"local_origin":[r.x,r.y],"bend_px":e.bend_px,"outline_px":e.outline_px,"outline_ink":e.outline_ink})),"ink":r.ink.unwrap_or(19),
-       "tail":r.tail_x.zip(r.tail_y),"shell":if naked(&r.kind){"none"}else if r.kind=="thought"{"scalloped-ellipse"}else if r.kind=="shout"{"burst-ellipse"}else{"rounded-rectangle"},"corner_radius":radius(r),"z_index":order+1,
-       "source_pages":r.source_pages,"source_span_ids":r.source_span_ids,"beat_ids":r.beat_ids}),
-    )
+       "tail":r.tail_x.zip(r.tail_y),"shell":shell_name(r),"corner_radius":if r.balloon_shape.is_some(){0.0}else{radius(r)},"z_index":order+1,
+       "source_pages":r.source_pages,"source_span_ids":r.source_span_ids,"beat_ids":r.beat_ids});
+    if let Some(shape) = r.balloon_shape {
+        record["balloon_shape"] = json!(shape);
+    }
+    Ok(record)
 }

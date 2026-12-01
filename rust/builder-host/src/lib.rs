@@ -9,6 +9,7 @@ mod local;
 mod page_types;
 mod pages;
 mod provider;
+mod quota;
 mod reference_plan;
 mod storage;
 pub mod story_geometry;
@@ -26,7 +27,8 @@ pub use cast::{cast_list, cast_register, cast_review};
 pub use human_review::{approval_packet, human_approve};
 pub use local::submit_local;
 pub use pages::{page_assets, page_preflight, page_prepare};
-pub use provider::provider_request;
+pub use provider::{ProviderPreflightError, provider_request};
+pub use quota::{budget_status, configure_budget};
 pub use reference_plan::cast_reference_plan;
 pub use story_geometry::geometry_recipe;
 pub use upstream::{beat_brief, layout_template};
@@ -96,26 +98,7 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
             && u64::from(req.canvas.width) * u64::from(req.canvas.height) <= 48_000_000,
         "Unsupported canvas dimensions"
     );
-    ensure!(
-        req.budget.book_images > 0 && req.budget.chapter_images > 0,
-        "Image budget is exhausted"
-    );
-    ensure!(
-        req.budget.max_attempts > 0 && req.budget.max_attempts <= 10,
-        "Choose one to ten bounded attempts"
-    );
-    ensure!(
-        req.budget
-            .max_parallel_images
-            .is_none_or(|limit| (1..=16).contains(&limit)),
-        "Choose one to sixteen concurrent images"
-    );
-    for cap in [req.budget.max_cost_usd, req.budget.max_image_cost_usd]
-        .into_iter()
-        .flatten()
-    {
-        ensure!(cap.is_finite() && cap >= 0.0, "Invalid image cost limit");
-    }
+    quota::validate_budget(&req.budget)?;
     if !req.references.is_empty() {
         ensure!(
             pages::reference_capacity(req).is_some_and(|max| max >= req.references.len()),
@@ -144,9 +127,12 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
 }
 
 fn same_scope(r: &RenderJobRequest, q: &RenderJobRequest) -> bool {
+    q.project_id == r.project_id && same_book_scope(r, q)
+}
+
+fn same_book_scope(r: &RenderJobRequest, q: &RenderJobRequest) -> bool {
     let character_sheet = Some(types::Intent::CharacterSheet);
-    q.project_id == r.project_id
-        && q.chapter == r.chapter
+    q.chapter == r.chapter
         && q.scene == r.scene
         && q.page == r.page
         && (q.intent == character_sheet) == (r.intent == character_sheet)
@@ -193,7 +179,10 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
         return current(l, &req.job_id);
     }
     check_request(&req, root)?;
+    quota::check_identity(l, &req)?;
+    provider::check_transport(&req, root)?;
     cast_gate::instructions(&req, l, root)?;
+    quota::bind(l, root, &req)?;
     let job = Job {
         prompt_sha256: sha(req.prompt.as_bytes()),
         request: req,
@@ -219,94 +208,6 @@ pub fn prepare(project: &Path, request_json: &Path) -> Result<Value> {
 
 pub fn list(project: &Path) -> Result<Value> {
     with_ledger(project, false, |l, _, _| Ok(json!({"jobs":l.jobs})))
-}
-
-pub(crate) fn reserve(l: &Ledger, j: &Job) -> Result<()> {
-    let mut book_count = 0u64;
-    let mut chapter_count = 0u64;
-    let budget = &j.request.budget;
-    let now = timestamp()?;
-    ensure!(
-        budget.deadline_unix_s.is_none_or(|t| now < t),
-        "Image deadline has passed"
-    );
-    let (mut book_limit, mut chapter_limit) = (budget.book_images, budget.chapter_images);
-    let mut total_cost = 0.0f64;
-    let mut cost_cap = budget.max_cost_usd;
-    let mut unknown_spend = false;
-    let mut active_count = 0u32;
-    let mut parallel_limit = budget.max_parallel_images.unwrap_or(1);
-    for other in l
-        .jobs
-        .values()
-        .filter(|other| other.request.project_id == j.request.project_id)
-    {
-        let b = &other.request.budget;
-        book_limit = book_limit.min(b.book_images);
-        if let Some(cap) = b.max_cost_usd {
-            cost_cap = Some(cost_cap.map_or(cap, |prev| prev.min(cap)));
-        }
-        if other.attempt > 0 {
-            let expected = b.max_image_cost_usd;
-            let actual = other
-                .result
-                .as_ref()
-                .and_then(|v| v.pointer("/receipt/cost_usd"))
-                .and_then(Value::as_f64);
-            let previous = other.attempt.saturating_sub(1);
-            if let Some(value) = actual.or(expected) {
-                total_cost += value;
-            } else {
-                unknown_spend = true;
-            }
-            if previous > 0 {
-                if let Some(limit) = expected {
-                    total_cost += limit * f64::from(previous);
-                } else {
-                    unknown_spend = true;
-                }
-            }
-        }
-        book_count += u64::from(other.attempt);
-        if other.request.chapter == j.request.chapter {
-            chapter_limit = chapter_limit.min(b.chapter_images);
-            chapter_count += u64::from(other.attempt);
-        }
-        match other.state {
-            State::UnknownOutcome | State::CancelRequested => {
-                bail!("Another image submission is unresolved");
-            }
-            State::SubmissionIntent | State::Submitted | State::Running => {
-                ensure!(
-                    !same_scope(&j.request, &other.request),
-                    "Another image submission for the same scope is unresolved"
-                );
-                active_count += 1;
-                parallel_limit = parallel_limit.min(b.max_parallel_images.unwrap_or(1));
-            }
-            _ => {}
-        }
-    }
-    ensure!(
-        active_count < parallel_limit,
-        "Another image submission is unresolved and the concurrent image limit is reached"
-    );
-    ensure!(
-        book_count < u64::from(book_limit) && chapter_count < u64::from(chapter_limit),
-        "Book or chapter image-count budget exhausted"
-    );
-    if let Some(cap) = cost_cap {
-        let amount = budget.max_image_cost_usd.ok_or_else(|| {
-            anyhow::anyhow!(
-                "A priced route or an explicit upper bound is required to enforce the cost budget"
-            )
-        })?;
-        ensure!(
-            !unknown_spend && total_cost + amount <= cap,
-            "Book cost budget unavailable or exhausted"
-        );
-    }
-    Ok(())
 }
 
 pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool) -> Result<Job> {
@@ -341,13 +242,10 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
         } else {
             match (job.state, obs.state) {
                 (Prepared | Failed, SubmissionIntent) => {
-                    ensure!(
-                        job.attempt < job.request.budget.max_attempts,
-                        "Attempt budget exhausted"
-                    );
                     check_request(&job.request, root)?;
+                    provider::check_submission(&job.request, root)?;
                     cast_gate::instructions(&job.request, l, root)?;
-                    reserve(l, &job)?;
+                    quota::reserve(l, &job, root)?;
                     job.attempt += 1;
                     job.handle = None;
                 }

@@ -115,6 +115,8 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 builder_render::assemble_page_assets(&root, &assets)?
             }
             Job::Prepare { request } => builder_host::prepare(&root, &request)?,
+            Job::ConfigureBudget { spec } => builder_host::configure_budget(&root, &spec)?,
+            Job::BudgetStatus => builder_host::budget_status(&root)?,
             Job::List => builder_host::list(&root)?,
             Job::Payload { job } => builder_host::provider_request(&root, &job)?,
             Job::Reconcile { job, observation } => {
@@ -192,10 +194,11 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             kind,
         } => {
             let dir = book.unwrap_or(default_book);
+            let approval = builder_delivery::require_publication_approval(&root, &dir)?;
             if let Some(k) = kind {
-                builder_delivery::bundle(&dir, &output, &k)?
+                builder_delivery::bundle(&approval, &output, &k)?
             } else {
-                builder_export::export(&dir, &output, &edition, &quality)?
+                builder_export::export(&approval, &output, &edition, &quality)?
             }
             json!({"output":output,"bytes":fs::metadata(&output)?.len(),"edition":edition,"quality":quality})
         }
@@ -278,7 +281,14 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             log(&root, "ERROR", "Command failed");
-            eprintln!("{}", json!({"error":format!("{e:#}")}));
+            let mut payload = json!({"error":format!("{e:#}")});
+            if let Some(reason) = e.downcast_ref::<builder_host::ProviderPreflightError>() {
+                payload["code"] = json!(reason.code());
+                if reason.code() == "provider_capability_unverified" {
+                    payload["status"] = json!("blocked_external");
+                }
+            }
+            eprintln!("{payload}");
             let code = if e.downcast_ref::<std::io::Error>().is_some() {
                 6
             } else {

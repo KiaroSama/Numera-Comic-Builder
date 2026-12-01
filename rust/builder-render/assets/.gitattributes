@@ -1,3 +1,7 @@
 # Preserve the original release notices byte for byte on every build host.
+OFL.txt -text
 DejaVu-LICENSE.txt -text -whitespace
 DejaVu-AUTHORS.txt -text
+Bangers-OFL.txt -text -whitespace
+ComicNeue-OFL.txt -text -whitespace
+Kalam-OFL.txt -text -whitespace

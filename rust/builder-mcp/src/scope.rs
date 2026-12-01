@@ -72,7 +72,7 @@ impl Output {
 
     pub fn publish(
         &self,
-        book: &Path,
+        approval: &builder_delivery::PublicationApproval,
         filename: &str,
         edition: &str,
         quality: &str,
@@ -83,9 +83,10 @@ impl Output {
             .prefix(".numera-export-")
             .tempdir_in(&self.anchor)?;
         let prepared = stage.path().join(filename);
-        builder_export::export(book, &prepared, edition, quality)?;
+        builder_export::export(approval, &prepared, edition, quality)?;
         let bytes = fs::metadata(&prepared)?.len();
         // Hard-link creation is atomic, and fails if a concurrent writer won the name.
+        approval.check_current()?;
         fs::hard_link(&prepared, &target)
             .context("Publish new export without overwriting an existing file")?;
         Ok(bytes)

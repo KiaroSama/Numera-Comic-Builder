@@ -44,6 +44,8 @@ The asset paths are relative to the composition manifest. Page IDs and region ID
 
 Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](../rust/builder-render/src/lib.rs) · [Effect types](../rust/builder-render/src/effects.rs)
 
+Select a manga face per region with `font_face`. Available choices include `comic_neue_regular`, `comic_neue_bold`, `comic_neue_bold_italic`, `bangers_regular` and `kalam_bold`. Set `balloon_shape: "oval"` to fit a framed region inside an ellipse. The option works in normalized layout plans and in native-pixel compositions. The JSON text map and editable composition preserve the explicit choice. An on-art region such as `sfx` or `on_art_text` has no shell.
+
 ## Published snapshot
 
 `book.json` is authoritative for page order, revision, dimension, paths and edition hashes. The embedded `composition` object points to editable resources inside the snapshot. Each page revision lives under `pages/<page-id>/revisions/<revision>/`.
@@ -59,3 +61,7 @@ Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tai
 Map coordinates start at the upper-left pixel and increase rightward and downward. The declared region `bounds_px` describes the layout rectangle. The ink's `raster_support_px` records `x`, `y`, `width` and `height` after effects. Its right and bottom edges are exclusive. It can extend beyond the layout rectangle. Font assets and their license are under `assets/fonts/` in the composed book.
 
 The editable ZIP includes the current snapshot, a standalone `composition.json`, maps, masks, fonts and recognized supplementary plans if supplied. It excludes the private source novel, old revisions and provider credentials. A full project backup must also preserve the source, job ledger and editorial histories. [Recovery](recovery.md)
+
+A layout can supply a `trim` of `[width, height]` on each page. The page override can retain a portrait opening, a narrower or broader authored composition or a double-width spread. Place panels by the reading order and preserve the original region coordinates. The renderer retains the raster bounds of each ready plate and the PDF writes the corresponding physical width and height at the book's DPI.
+
+A panel in `geometry.panels` may have up to sixteen `visual_checks`. Use `identity`, `expression`, `posture`, `prop_state`, `reflection` or `art_effect` as `kind`. Give each entry a concrete single-line `note`. Set `anchor_required` for a check that depends on a different accepted shot and attach that exact accepted job and original through `geometry.anchor` and its continuity reference. The resulting provider request preserves those checks on whole pages and on their corresponding split panels. Review the resulting images for those visible details.

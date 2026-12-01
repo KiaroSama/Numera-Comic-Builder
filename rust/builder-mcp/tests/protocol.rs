@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "linux", windows))]
+#[path = "../../builder-delivery/tests/support/mod.rs"]
+mod support;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{fs, io::Cursor, path::Path};
@@ -153,17 +156,29 @@ fn authorized_export_uses_shared_writer_and_preserves_original_asset_bytes() -> 
     fs::create_dir(&book)?;
     fs::create_dir(root.join("exports"))?;
     fs::write(root.join("project.json"), b"{}")?;
-    let asset = book.join("one.png");
+    let asset = root.join("one.png");
     builder_render::raster::save_mask(&asset, 2, 1, &[0, 255])?;
-    let hash = builder_render::raster::file_sha(&asset)?;
-    let index = json!({"schema_version":1,"title":"Protocol fixture","dpi":144,
-        "pages":[{"id":"p1","title":"First","revision":"fixture","width":2,"height":1,"source_pages":[1],
-            "clean":"one.png","lettered":"one.png","text_map":"map.json","clean_sha256":hash,"lettered_sha256":hash}]});
-    fs::write(book.join("book.json"), serde_json::to_vec(&index)?)?;
+    let original = fs::read(&asset)?;
+    let spec = root.join("compose.json");
+    fs::write(
+        &spec,
+        serde_json::to_vec(&json!({"title":"Protocol fixture","dpi":144,
+        "pages":[{"id":"p1","art":"one.png","source_pages":[1]}]}))?,
+    )?;
+    builder_render::compose(&spec, &book)?;
     let mut messages = hello();
     messages.push(tool(2, "export", json!({"filename":"reader.png"})));
+    let rejected = run(root, Some(Path::new("exports")), &messages)?;
+    assert_eq!(rejected[1]["result"]["isError"], true, "{}", rejected[1]);
+    assert!(!root.join("exports/reader.png").exists());
+    let _approval = support::approve(root, &book)?;
     let replies = run(root, Some(Path::new("exports")), &messages)?;
     assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
-    assert_eq!(fs::read(root.join("exports/reader.png"))?, fs::read(asset)?);
+    let index: builder_render::Book = serde_json::from_slice(&fs::read(book.join("book.json"))?)?;
+    assert_eq!(
+        fs::read(root.join("exports/reader.png"))?,
+        fs::read(book.join(&index.pages[0].lettered))?
+    );
+    assert_eq!(fs::read(asset)?, original);
     Ok(())
 }

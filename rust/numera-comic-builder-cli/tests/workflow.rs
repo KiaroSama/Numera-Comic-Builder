@@ -205,6 +205,43 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
     assert_eq!(text_map["regions"][0]["source_span_ids"], *spans);
     let review = cli(root, &["resume", "--manifest", manifest], 4)?;
     assert_eq!(review["status"], "needs_review");
+    for extension in ["pdf", "cbz", "epub", "zip"] {
+        let output = format!("pending.{extension}");
+        let refusal = cli(root, &["export", "--output", &output], 2)?;
+        assert!(
+            refusal["error"]
+                .as_str()
+                .context("Publication error")?
+                .contains("approval")
+        );
+        assert!(!root.join(output).exists());
+    }
+    write_json(
+        root,
+        "review.json",
+        &json!({"book_digest":review["book_digest"], "dependency_sha256":review["dependency_sha256"], "reviewer":"fixture-reader",
+        "observations":["Compared the caption and both images to the first source page."]}),
+    )?;
+    run(&[
+        "review",
+        "--reviewer",
+        "fixture-reader",
+        "--decision",
+        "changes_requested",
+        "--evidence",
+        "review.json",
+    ])?;
+    cli(root, &["export", "--output", "rejected.pdf"], 2)?;
+    assert!(!root.join("rejected.pdf").exists());
+    run(&[
+        "review",
+        "--reviewer",
+        "fixture-reader",
+        "--decision",
+        "approved",
+        "--evidence",
+        "review.json",
+    ])?;
     for edition in ["clean", "lettered"] {
         let name = format!("{edition}.pdf");
         let exported = run(&["export", "--edition", edition, "--output", &name])?;
@@ -216,5 +253,18 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
         file_sha(&root.join("clean.pdf"))?,
         file_sha(&root.join("lettered.pdf"))?
     );
+    fs::write(root.join("source.txt"), "Rain fell. The gauge leaked.")?;
+    run(&[
+        "import",
+        "--input",
+        "source.txt",
+        "--first",
+        "1",
+        "--last",
+        "1",
+    ])?;
+    assert_eq!(run(&["review"])?["status"], "stale");
+    cli(root, &["export", "--output", "stale.pdf"], 2)?;
+    assert!(!root.join("stale.pdf").exists());
     Ok(())
 }

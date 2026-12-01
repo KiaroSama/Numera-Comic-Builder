@@ -199,7 +199,7 @@ fn story2board(
         .map(|a| anchor_shot(r, a, l, root))
         .transpose()?;
     let (top, bottoms): (&Shot, &[Shot]) = match &anchored {
-        Some(anchor) => (anchor, &g.panels),
+        Some((anchor, _)) => (anchor, &g.panels),
         None => (first, &g.panels[1..]),
     };
     ensure!(

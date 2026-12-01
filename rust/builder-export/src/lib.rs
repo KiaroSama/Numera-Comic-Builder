@@ -49,7 +49,13 @@ impl Input {
         Ok(path)
     }
 }
-pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> Result<()> {
+pub fn export(
+    approval: &builder_delivery::PublicationApproval,
+    output: &Path,
+    edition: &str,
+    quality: &str,
+) -> Result<()> {
+    let book_dir = approval.book();
     let ed = match edition {
         "clean" | "empty" => Edition::Clean,
         "lettered" | "reader" => Edition::Lettered,
@@ -81,7 +87,7 @@ pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> R
         .and_then(|v| v.to_str())
         .unwrap_or_default();
     if name.to_ascii_lowercase().ends_with(".webtoon.zip") {
-        return builder_delivery::bundle(&book.root, &output, "webtoon");
+        return builder_delivery::bundle(approval, &output, "webtoon");
     }
     // Older snapshots can point directly to page files outside the standard revision tree.
     if output.try_exists()?
@@ -156,6 +162,7 @@ pub fn export(book_dir: &Path, output: &Path, edition: &str, quality: &str) -> R
         let archive = zip::ZipArchive::new(tmp.as_file_mut())?;
         ensure!(!archive.is_empty(), "Archive is empty");
     }
+    approval.check_current()?;
     tmp.persist(&output)
         .with_context(|| format!("Publish {}", output.display()))?;
     Ok(())

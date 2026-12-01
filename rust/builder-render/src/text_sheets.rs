@@ -1,11 +1,14 @@
 use crate::{FontFace, PageInput};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{fs::File, io::Write, path::Path};
+use std::io::Write;
 
-pub(crate) fn write_text_sheets(dir: &Path, page: &PageInput, map: &Value) -> Result<()> {
-    let mut csv = File::create(dir.join("text-map.csv"))?;
-    let mut md = File::create(dir.join("text-map.md"))?;
+pub(crate) fn write_text_sheets(
+    mut csv: impl Write,
+    mut md: impl Write,
+    page: &PageInput,
+    map: &Value,
+) -> Result<()> {
     let styled = page.regions.iter().any(|r| r.font_face.is_some());
     let columns = if styled {
         ",font_family,font_weight,font_style,font_size_px,font_sha256"

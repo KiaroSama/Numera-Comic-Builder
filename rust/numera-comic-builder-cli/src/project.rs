@@ -130,18 +130,7 @@ pub fn fingerprint(book: &Path) -> Result<String> {
     Ok(builder_store::digest(&fs::read(book.join("book.json"))?))
 }
 pub fn review_state(root: &Path, book: &Path) -> Result<Value> {
-    let key = fingerprint(book)?;
-    let (_, items) = state(&root.join("reviews/history"))?;
-    let current: Vec<_> = items
-        .as_array()
-        .context("Invalid review history")?
-        .iter()
-        .filter(|x| x["book_digest"] == key)
-        .collect();
-    let approved = current.last().is_some_and(|x| x["decision"] == "approved");
-    Ok(
-        json!({"book_digest":key,"status":if approved{"approved"}else{"needs_review"},"history":current}),
-    )
+    builder_delivery::publication_status(root, book)
 }
 pub fn review(
     root: &Path,
@@ -150,41 +139,7 @@ pub fn review(
     decision: &str,
     evidence: &Path,
 ) -> Result<Value> {
-    ensure!(
-        ["approved", "changes_requested"].contains(&decision),
-        "Unknown review decision"
-    );
-    ensure!(!reviewer.trim().is_empty(), "Reviewer identity is required");
-    let engine = builder_delivery::verify(book)?;
-    let key = fingerprint(book)?;
-    let document = read(evidence)?;
-    ensure!(
-        document["book_digest"] == key && document["reviewer"] == reviewer,
-        "Review evidence does not match the current book and reviewer"
-    );
-    ensure!(
-        document["observations"]
-            .as_array()
-            .is_some_and(|o| !o.is_empty()),
-        "Expected specific review observations"
-    );
-    let dir = root.join("reviews/history");
-    let (old, mut all) = state(&dir)?;
-    let entries = all.as_array_mut().context("Invalid review history")?;
-    if decision == "approved" {
-        ensure!(
-            !entries
-                .iter()
-                .rev()
-                .take_while(|x| x["decision"] != "approved")
-                .any(|x| x["decision"] == "repair" && x["worker"] == reviewer),
-            "A repair requires a distinct reviewer"
-        );
-    }
-    let receipt = json!({"book_digest":key,"reviewer":reviewer,"decision":decision,"evidence_sha256":builder_store::asset(root,&fs::read(evidence)?)?,"structural":engine});
-    entries.push(receipt.clone());
-    builder_store::publish(&dir, &all, Some(old.as_deref().unwrap_or("")))?;
-    Ok(receipt)
+    builder_delivery::record_review(root, book, reviewer, decision, &fs::read(evidence)?)
 }
 pub fn repair(root: &Path, book: &Path, finding: &str, worker: &str) -> Result<Value> {
     ensure!(

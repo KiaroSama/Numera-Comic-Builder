@@ -2,9 +2,13 @@
 mod archive;
 mod destination;
 mod model;
+mod publication;
 mod verify;
 mod webtoon;
 
 pub use archive::bundle;
 pub use destination::publication_path;
+pub use publication::{
+    PublicationApproval, publication_status, record_review, require_publication_approval,
+};
 pub use verify::verify;

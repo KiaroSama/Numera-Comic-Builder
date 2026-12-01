@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use builder_render::{Book, ComposedPage, Region, raster, safe_asset};
+use builder_render::{BalloonShape, Book, ComposedPage, Region, raster, safe_asset};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -156,6 +156,7 @@ pub(crate) struct MappedRegion {
     pub raster_support_px: Option<Bounds>,
     pub font_sha256: String,
     pub font_face: Option<builder_render::FontFace>,
+    pub balloon_shape: Option<BalloonShape>,
     pub font_family: Option<String>,
     pub font_weight: Option<u16>,
     pub font_style: Option<String>,
@@ -188,6 +189,7 @@ impl MappedRegion {
             tail_y: self.tail.map(|xy| xy[1]),
             font_size: Some(self.font_size_px),
             font_face: self.font_face,
+            balloon_shape: self.balloon_shape,
             min_font_size: Some(self.font_size_px),
             align: Some(self.alignment.clone()),
             ink: Some(self.ink),

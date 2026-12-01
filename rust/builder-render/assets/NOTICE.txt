@@ -5,3 +5,14 @@ The font binaries are distributed unchanged. See OFL.txt.
 DejaVu Sans 2.37, regular, bold, oblique and bold oblique. These unchanged files come from the official DejaVu release.
 https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37
 The copyright notices and redistribution terms are in DejaVu-LICENSE.txt. Credits are in DejaVu-AUTHORS.txt.
+
+Comic Neue 2.003, Regular, Bold and Bold Italic. Copyright 2014 The Comic Neue Project Authors. See ComicNeue-OFL.txt.
+https://github.com/google/fonts/tree/9b83905ab4e7a6034297ff95598d37644fb7d378/ofl/comicneue
+
+Bangers 2.100, Regular. Copyright 2010 The Bangers Project Authors. See Bangers-OFL.txt.
+https://github.com/google/fonts/tree/c13390277dfb1fcc7415d84ef7ef9cfc1e52f8c1/ofl/bangers
+
+Kalam 2.001, Bold. Copyright 2014 Indian Type Foundry. See Kalam-OFL.txt.
+https://github.com/google/fonts/tree/6e4b84c976cadb3c49a40fd9a1c203e4f7fcf2da/ofl/kalam
+
+The Comic Neue, Bangers and Kalam binaries are distributed unchanged under the SIL Open Font License 1.1.

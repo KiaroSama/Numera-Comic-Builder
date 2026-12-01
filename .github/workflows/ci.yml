@@ -177,6 +177,17 @@ jobs:
       - name: Stage and run the canonical binary
         shell: pwsh
         run: ./.github/scripts/stage-native-binary.ps1
+      - name: Measure native editions on the staged x64 binary
+        if: matrix.platform == 'windows-x64' || matrix.platform == 'linux-x64'
+        shell: pwsh
+        run: ./.github/scripts/measure-native-editions.ps1 -Binary "bin/$env:EXECUTABLE_NAME" -Report "edition-performance.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform == 'windows-x64' || matrix.platform == 'linux-x64'
+        with:
+          name: edition-performance-${{ matrix.target }}
+          path: edition-performance.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.target }}

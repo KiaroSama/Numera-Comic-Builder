@@ -13,13 +13,13 @@ Use the installed `numera-comic-builder` executable, or its absolute path under 
 
 Apply the bundled Humanizer guide to the English draft. Read each line aloud in the speaker's voice. Use natural contractions, short reactions and conversational word order. Preserve the speaker's intent, names, who knows what and which details are uncertain. Keep a character's register through their word choice and rhythm. [English Humanizer](../numera-comic-builder/references/voice/humanizer/SKILL.md)
 
-Choose the delivery before fitting the box. Start normal speech at `dejavu_sans_regular`. Use `dejavu_sans_oblique` for a thought, quiet aside or gentle stress. Use `dejavu_sans_bold` for a call or sharp command and `dejavu_sans_bold_oblique` for a strong emotional push or moving sound effect. Use `font_size` and `min_font_size` to keep that difference visible without making quiet words hard to read.
+Choose the delivery before fitting the box. For manga, use `comic_neue_bold` for speech, `comic_neue_regular` for a whisper, and `comic_neue_bold_italic` for thoughts or strong stress. Use `kalam_bold` when a caption calls for a handwritten voice and `bangers_regular` for impact lettering. Keep quiet speech legible at page size. Set `font_size` and `min_font_size` for each region. DejaVu Sans remains available for a conventional sans-serif treatment.
 
 Set short explanations with the speaker's usual lettering when that person says the line. Put narrator context in `caption` regions and keep a consistent look for remote speech. A supplemental reading note has its own page and heading after the story. Preserve its source spans and check that the reader learns the needed facts before the panels that rely on them.
 
 ## Place the words
 
-Put `composition.json` beside the page PNGs. Coordinates are native pixels from the top left. List pages and regions in reading order. Choose a box inside an existing empty balloon for `on_art_text`. Use `dialogue` with `tail_x` and `tail_y` when a new shell and tail are needed. Use `caption` for a caption box and `sfx` for lettering directly on art. Preserve existing page, panel, region, source-span and beat IDs.
+Put `composition.json` beside the page PNGs. Coordinates are native pixels from the top left. List pages and regions in reading order. Choose a box inside an existing empty balloon for `on_art_text`. Use `dialogue` with `balloon_shape: "oval"` for an oval speech shell and `tail_x` and `tail_y` for its tip. A `whisper` can use the same shape with a dashed rim. Use `caption` for a caption box and `sfx` for lettering directly on art. Preserve existing page, panel, region, source-span and beat IDs.
 
 This example fits a 320 × 480 unlettered master with room near the speaker and beside the falling drop.
 
@@ -30,14 +30,14 @@ This example fits a 320 × 480 unlettered master with room near the speaker and 
   "pages": [{
     "id": "p1", "art": "rain.png",
     "regions": [
-      {"id":"voice","panel_id":"window","kind":"dialogue","speaker":"May","text":"Hear that?","x":146,"y":44,"w":132,"h":64,"tail_x":180,"tail_y":135,"font_face":"dejavu_sans_oblique","font_size":22,"min_font_size":18},
-      {"id":"drop","panel_id":"window","kind":"sfx","text":"PLIP","x":38,"y":300,"w":100,"h":48,"font_face":"dejavu_sans_bold_oblique","font_size":26,"effect":{"bend_px":3,"outline_px":1,"outline_ink":255}}
+      {"id":"voice","panel_id":"window","kind":"dialogue","speaker":"May","text":"Hear that?","x":146,"y":44,"w":132,"h":64,"tail_x":180,"tail_y":135,"balloon_shape":"oval","font_face":"comic_neue_bold","font_size":22,"min_font_size":18},
+      {"id":"drop","panel_id":"window","kind":"sfx","text":"PLIP","x":38,"y":300,"w":100,"h":48,"font_face":"bangers_regular","font_size":26,"effect":{"matrix":[0.985,0.174,-4,-0.174,0.985,9,0,0,1],"bend_px":3,"outline_px":1,"outline_ink":255}}
     ]
   }]
 }
 ```
 
-Fit the copy at reading size. Lead the eye from the first balloon on the right along the panel's reading path. Point each speech tail toward its visible speaker. Place balloons in quiet art and protect faces, hands and any object that carries the beat. Use stronger shapes and type for shouts and smaller type for quiet speech. Place sound effects near their source and leave planned silent panels clear. If a line crowds the box, rewrap it, move it or use an intended margin or caption band. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
+Fit the copy at reading size. Lead the eye from the first balloon on the right along the panel's reading path. Point each speech tail toward its visible speaker. Place balloons in quiet art and protect faces, hands and any object that carries the beat. Use `shout` for a burst and `thought` for a scalloped shell. For an unframed thought, use `on_art_text` with italic lettering and an outline if the background calls for it. Place sound effects near their source and leave planned silent panels clear. If a line crowds the box, rewrap it, move it or use an intended margin or caption band. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
 
 ## Verify and deliver
 
@@ -47,7 +47,7 @@ numera-comic-builder verify
 numera-comic-builder review
 ```
 
-Both editions share each page's art, color mode, crop, resolution and balloon shells. The revision also retains `art.png` before the shells and glyphs were drawn. Verification reconstructs the union of glyph and effect masks and checks for zero pixel changes outside it. Inspect the clean and lettered pages together at reading size, including the transition out of the colored introduction and the last story beat before any extras. Give the current `book_digest` and both editions to an independent reviewer. Their evidence JSON contains that digest, their `reviewer` ID and an `observations` array recording the panel, speaker, fit, SFX and clean art they examined.
+Both editions share each page's art, color mode, crop, resolution and balloon shells. The revision also retains `art.png` before the shells and glyphs were drawn. Verification reconstructs the union of glyph and effect masks and checks for zero pixel changes outside it. Inspect the clean and lettered pages together at reading size, including the transition out of the colored introduction and the last story beat before any extras. Give the current `book_digest`, `dependency_sha256` and both editions to an independent reviewer. Copy both digests from `review` to the evidence JSON, along with the reviewer ID and an `observations` array recording the panel, speaker, fit, SFX and clean art they examined.
 
 ```sh
 numera-comic-builder review --reviewer reader --decision approved --evidence review.json

@@ -103,3 +103,24 @@ fn exactly_five_fit_one_page_and_an_oversized_panel_reports_its_id() -> Result<(
     assert!(list(root)?["jobs"].as_object().unwrap().is_empty());
     Ok(())
 }
+
+#[test]
+fn provider_preflight_checks_the_jobs_that_will_actually_be_submitted() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let mut spec = plan(root)?;
+    spec["base"]["provider_id"] = json!("google");
+    spec["base"]["canonical_model_id"] = json!("gemini-3.1-flash-image");
+    spec["base"]["canvas"] = json!({"width":848,"height":1264});
+    spec["base"]["capabilities"]["max_references"] = json!(14);
+    spec["panels"][0]["rect"] = json!([0, 0, 848, 632]);
+    spec["panels"][1]["rect"] = json!([0, 632, 848, 632]);
+    let preview = page_preflight(root, &write(root, "layout.json", &spec)?)?;
+    assert_eq!(preview["mode"], "page");
+    assert_eq!(preview["jobs"][0]["canvas"]["width"], 848);
+    spec["base"]["capabilities"]["max_references"] = json!(3);
+    let error = page_preflight(root, &write(root, "layout.json", &spec)?).unwrap_err();
+    assert!(error.to_string().contains("unsupported_provider_canvas"));
+    assert_eq!(list(root)?["jobs"], json!({}));
+    Ok(())
+}

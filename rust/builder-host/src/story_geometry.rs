@@ -11,6 +11,9 @@ use std::{collections::BTreeSet, fmt::Write, path::Path};
 
 pub use recipes::geometry_recipe;
 
+const MAX_VISUAL_CHECKS: usize = 16;
+const MAX_VISUAL_NOTE_BYTES: usize = 1000;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoryGeometry {
@@ -31,6 +34,41 @@ struct Shot {
     subjects: Vec<Subject>,
     #[serde(default)]
     dialogue: Vec<[f64; 4]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    visual_checks: Vec<VisualCheck>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct VisualCheck {
+    kind: VisualCheckKind,
+    note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    anchor_required: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VisualCheckKind {
+    Identity,
+    Expression,
+    Posture,
+    PropState,
+    Reflection,
+    ArtEffect,
+}
+
+impl VisualCheckKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Identity => "identity",
+            Self::Expression => "expression",
+            Self::Posture => "posture",
+            Self::PropState => "prop state",
+            Self::Reflection => "reflection",
+            Self::ArtEffect => "art effect",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -52,6 +90,33 @@ struct Anchor {
 impl Shot {
     fn cast(&self) -> BTreeSet<&str> {
         self.subjects.iter().map(|s| s.cast_id.as_str()).collect()
+    }
+
+    fn validate_visual_checks(&self, has_anchor: bool) -> Result<()> {
+        ensure!(
+            self.visual_checks.len() <= MAX_VISUAL_CHECKS,
+            "Panel {} supports at most {MAX_VISUAL_CHECKS} visual checks",
+            self.id
+        );
+        for check in &self.visual_checks {
+            ensure!(
+                check.note.len() <= MAX_VISUAL_NOTE_BYTES
+                    && !check.note.trim().is_empty()
+                    && !check
+                        .note
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+                "Each visual check in panel {} needs a nonblank single line of at most {MAX_VISUAL_NOTE_BYTES} bytes",
+                self.id
+            );
+            ensure!(
+                !check.anchor_required || has_anchor,
+                "The {} visual check in panel {} needs a continuity anchor",
+                check.kind.label(),
+                self.id
+            );
+        }
+        Ok(())
     }
 }
 
@@ -142,6 +207,7 @@ impl StoryGeometry {
             for rect in s.subjects.iter().map(|s| &s.rect).chain(&s.dialogue) {
                 corners(*rect)?;
             }
+            s.validate_visual_checks(self.anchor.is_some())?;
             cast.extend(visible);
         }
         ensure!(
@@ -167,7 +233,7 @@ fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
     Ok([x, y, (x + w).min(1.0), (y + h).min(1.0)])
 }
 
-fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Result<Shot> {
+fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Result<(Shot, usize)> {
     let previous = current(l, &a.job_id)?;
     let p = &previous.request;
     let different_scope = p.chapter != r.chapter
@@ -201,12 +267,11 @@ fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Res
             && sha(&bounded(&content(root, path)?, 128 << 20)?) == a.original_sha256,
         "Anchor receipt or accepted original changed"
     );
-    ensure!(
-        r.references
-            .iter()
-            .any(|rf| rf.role == "continuity" && rf.path == path && rf.sha256 == a.original_sha256),
-        "Attach the accepted anchor original as a continuity reference"
-    );
+    let reference = r
+        .references
+        .iter()
+        .position(|rf| rf.role == "continuity" && rf.path == path && rf.sha256 == a.original_sha256)
+        .context("Attach the accepted anchor original as a continuity reference")?;
     let shot = p
         .geometry
         .as_ref()
@@ -226,7 +291,7 @@ fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Res
             cast.cast_id
         );
     }
-    Ok(shot)
+    Ok((shot, reference + 1))
 }
 
 pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
@@ -246,22 +311,17 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         )
     };
     let mut prompt = String::from(instruction);
-    if let Some(a) = &g.anchor {
-        let s = anchor_shot(r, a, l, root)?;
-        let index = r
-            .references
-            .iter()
-            .position(|rf| rf.role == "continuity" && rf.sha256 == a.original_sha256)
-            .context("Missing continuity reference")?;
+    let anchor_reference = if let Some(a) = &g.anchor {
+        let (s, reference) = anchor_shot(r, a, l, root)?;
         writeln!(
             prompt,
-            "Continuity reference {} shows panel {} at pixel frame {:?}: {}.",
-            index + 1,
-            s.id,
-            s.frame,
-            s.prompt
+            "Continuity reference {reference} shows panel {} at pixel frame {:?}: {}.",
+            s.id, s.frame, s.prompt
         )?;
-    }
+        Some(reference)
+    } else {
+        None
+    };
     for s in &g.panels {
         writeln!(prompt, "Panel {} at {:?}: {}", s.id, s.frame, s.prompt)?;
         for subject in &s.subjects {
@@ -274,6 +334,18 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         }
         for rect in &s.dialogue {
             writeln!(prompt, "Reserve {:?} for {purpose}.", corners(*rect)?)?;
+        }
+        for check in &s.visual_checks {
+            write!(
+                prompt,
+                "Visual check for panel {} ({})",
+                s.id,
+                check.kind.label()
+            )?;
+            if let Some(reference) = anchor_reference.filter(|_| check.anchor_required) {
+                write!(prompt, " against continuity reference {reference}")?;
+            }
+            writeln!(prompt, ". {}", check.note.trim())?;
         }
     }
     Ok(prompt)

@@ -1,14 +1,89 @@
 use super::{current, valid_hash};
-use crate::storage::{bounded, document, sha, subdir, timestamp, with_ledger, write_atomic};
+use crate::storage::{
+    bounded, content, document, sha, subdir, timestamp, with_ledger, write_atomic,
+};
 use crate::types::{Evidence, Job, ResultReceipt, State};
 use anyhow::{Context, Result, ensure};
 use image::{GenericImageView, ImageFormat, ImageReader, Limits};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 const MAX_ART_BYTES: usize = 128 << 20;
+const MAX_RESPONSE_BYTES: u64 = 192 << 20;
+
+fn transport_evidence(
+    root: &Path,
+    job: &Job,
+    receipt: &ResultReceipt,
+    extension: &str,
+) -> Result<Option<Value>> {
+    if !job.request.live_smoke && receipt.service_response_sha256.is_none() {
+        return Ok(None);
+    }
+    let expected_evidence = match receipt.provider_id.as_str() {
+        "google" | "openai" => Evidence::HostReported,
+        "local" => Evidence::LocalServiceReported,
+        _ => anyhow::bail!("Service evidence requires a named provider route"),
+    };
+    ensure!(
+        job.attempt > 0
+            && receipt.evidence == expected_evidence
+            && receipt
+                .canonical_model_id
+                .as_ref()
+                .is_some_and(|model| !model.trim().is_empty()),
+        "Service evidence requires a reserved attempt and reported model identity"
+    );
+    let handle = job
+        .handle
+        .as_deref()
+        .context("Reconcile the service request handle first")?;
+    let response_sha = receipt
+        .service_response_sha256
+        .as_deref()
+        .filter(|hash| valid_hash(hash))
+        .context("Service evidence requires the SHA-256 of the response")?;
+    let path = format!("jobs/host/response-evidence/{response_sha}.response");
+    let mut file = File::open(content(root, &path)?)?.take(MAX_RESPONSE_BYTES + 1);
+    let mut sha = Sha256::new();
+    let mut size = 0u64;
+    let mut chunk = [0; 16 * 1024];
+    loop {
+        let count = file.read(&mut chunk)?;
+        if count == 0 {
+            break;
+        }
+        sha.update(&chunk[..count]);
+        size += count as u64;
+    }
+    ensure!(
+        size > 0 && size <= MAX_RESPONSE_BYTES && hex::encode(sha.finalize()) == response_sha,
+        "Service response bytes exceed the limit or differ from the receipt"
+    );
+    let references: Vec<_> = job
+        .request
+        .references
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| json!({"index":index + 1,"role":reference.role,"sha256":reference.sha256}))
+        .collect();
+    Ok(Some(json!({
+        "status":"service_reported",
+        "handle":handle,
+        "provider_id":receipt.provider_id,
+        "route_model_id":receipt.route_model_id,
+        "canonical_model_id":receipt.canonical_model_id,
+        "response_sha256":response_sha,
+        "response_bytes":size,
+        "original_format":extension,
+        "attempt":receipt.attempt,
+        "references":references,
+        "cost_status":if receipt.cost_usd.is_some() { "reported" } else { "unknown" }
+    })))
+}
 
 fn inspect_original(j: &Job, r: &ResultReceipt, bytes: &[u8]) -> Result<(&'static str, Value)> {
     ensure!(r.original, "A preview cannot be accepted as an original");
@@ -108,7 +183,7 @@ pub fn accept(
     let receipt: ResultReceipt = document(result_json)?;
     let bytes = bounded(original_image, MAX_ART_BYTES)?;
     with_ledger(project, true, |ledger, root, dir| {
-        let checked = (|| -> Result<(_, _, _)> {
+        let checked = (|| -> Result<(_, _, _, _)> {
             let j = current(ledger, job_id)?;
             crate::check_request(&j.request, root)?;
             if j.state != State::Succeeded {
@@ -126,9 +201,10 @@ pub fn accept(
                 && receipt.evidence == Evidence::ManualImport);
             ensure!(allowed, "Current job state cannot accept this evidence");
             let (ext, info) = inspect_original(&j, &receipt, &bytes)?;
-            Ok((j, ext, info))
+            let evidence = transport_evidence(root, &j, &receipt, ext)?;
+            Ok((j, ext, info, evidence))
         })();
-        let (mut job, ext, info) = match checked {
+        let (mut job, ext, info, evidence) = match checked {
             Ok(v) => v,
             Err(error) => {
                 let quarantine = subdir(dir, "quarantine")?;
@@ -158,7 +234,25 @@ pub fn accept(
         } else {
             write_atomic(&path, &bytes)?;
         }
-        let proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":"pending_visual_review"});
+        let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":"pending_visual_review"});
+        if job
+            .result
+            .as_ref()
+            .is_none_or(|result| result.get("geometry").is_some())
+        {
+            let canvas = &job.request.canvas;
+            let actual = json!({"width":receipt.width,"height":receipt.height});
+            proposal["geometry"] = json!({
+                "requested":{"width":canvas.width,"height":canvas.height},
+                "actual":actual,
+                "transformed":actual,
+                "transform":"identity",
+                "matches_requested":receipt.width == canvas.width && receipt.height == canvas.height
+            });
+        }
+        if let Some(evidence) = evidence {
+            proposal["transport_evidence"] = evidence;
+        }
         if job.state == State::Succeeded {
             ensure!(
                 job.result.as_ref() == Some(&proposal),

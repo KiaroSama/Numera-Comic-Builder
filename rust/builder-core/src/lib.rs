@@ -23,6 +23,8 @@ pub struct SourceIndex {
     pub total_pages: usize,
     pub selected_range: [usize; 2],
     pub pages: Vec<SourcePage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_inventory: Vec<SourceReference>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourcePage {
@@ -80,6 +82,21 @@ pub struct Illustration {
     pub locator: Value,
     pub width: u32,
     pub height: u32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceReference {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    pub locators: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_required: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewRegion {

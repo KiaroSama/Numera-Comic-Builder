@@ -44,6 +44,16 @@ fn accepts_the_same_original_idempotently_and_quarantines_a_changed_receipt() ->
         fs::read(&art)?
     );
     assert_eq!(result["image"]["width"], 2);
+    assert_eq!(
+        result["geometry"]["requested"],
+        json!({"width":1024,"height":1536})
+    );
+    assert_eq!(result["geometry"]["actual"], json!({"width":2,"height":3}));
+    assert_eq!(
+        result["geometry"]["transformed"],
+        result["geometry"]["actual"]
+    );
+    assert_eq!(result["geometry"]["transform"], "identity");
     assert!(
         result["image"]["pixel_sha256"]
             .as_str()
@@ -58,6 +68,16 @@ fn accepts_the_same_original_idempotently_and_quarantines_a_changed_receipt() ->
             .join(format!("{digest}.original"))
             .exists()
     );
+    let ledger_path = root.join("jobs/host/ledger.json");
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&ledger_path)?)?;
+    let mut legacy_result = result;
+    legacy_result
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Expected an accepted result"))?
+        .remove("geometry");
+    ledger["jobs"]["courtyard-001"]["result"] = legacy_result.clone();
+    fs::write(ledger_path, serde_json::to_vec(&ledger)?)?;
+    assert_eq!(accept(root, "courtyard-001", &p, &art)?, legacy_result);
     Ok(())
 }
 #[test]
@@ -91,6 +111,9 @@ fn provider_payloads_keep_image_endpoints_and_aliases_separate() -> Result<()> {
         req["provider_id"] = json!(provider);
         req["route_model_id"] = json!(format!("gateway/{model}"));
         req["canonical_model_id"] = json!(model);
+        if provider == "google" {
+            req["canvas"] = json!({"width":848,"height":1264});
+        }
         prepare(r, &put(r, "request.json", &req)?)?;
         let body = provider_request(r, provider)?;
         assert_eq!(body["execution"], "prepared_only");
@@ -105,6 +128,237 @@ fn provider_payloads_keep_image_endpoints_and_aliases_separate() -> Result<()> {
             assert!(body["transport"]["body"]["contents"][0]["parts"][0]["text"].is_string());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn provider_google_openai_geometry() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    for (provider, model, width, height, native_fields) in [
+        (
+            "google",
+            "gemini-3.1-flash-image",
+            848,
+            1264,
+            json!({"aspectRatio":"2:3","imageSize":"1K"}),
+        ),
+        (
+            "google",
+            "gemini-3.1-flash-image",
+            1696,
+            2528,
+            json!({"aspectRatio":"2:3","imageSize":"2K"}),
+        ),
+        (
+            "google",
+            "gemini-3.1-flash-image",
+            384,
+            688,
+            json!({"aspectRatio":"9:16","imageSize":"512"}),
+        ),
+        (
+            "google",
+            "gemini-3.1-flash-image",
+            1536,
+            12288,
+            json!({"aspectRatio":"1:8","imageSize":"4K"}),
+        ),
+        (
+            "openai",
+            "gpt-image-2.6-sunburst",
+            1024,
+            1536,
+            json!({"size":"1024x1536","quality":"high","output_format":"png"}),
+        ),
+        (
+            "openai",
+            "gpt-image-2.6-sunburst",
+            1536,
+            864,
+            json!({"size":"1536x864","quality":"high","output_format":"png"}),
+        ),
+        (
+            "openai",
+            "gpt-image-2.6-sunburst",
+            3840,
+            2160,
+            json!({"size":"3840x2160","quality":"high","output_format":"png"}),
+        ),
+        (
+            "openai",
+            "gpt-image-2.6-sunburst",
+            1280,
+            512,
+            json!({"size":"1280x512","quality":"high","output_format":"png"}),
+        ),
+    ] {
+        let mut req = request()?;
+        let id = format!("{provider}-{width}-{height}");
+        req["job_id"] = json!(id);
+        req["provider_id"] = json!(provider);
+        req["route_model_id"] = json!(format!("test/{model}"));
+        req["canonical_model_id"] = json!(model);
+        req["canvas"] = json!({"width":width,"height":height});
+        prepare(root, &put(root, "request.json", &req)?)?;
+        let out = provider_request(root, &id)?;
+        assert_eq!(out["target_canvas"]["width"], width);
+        assert_eq!(out["target_canvas"]["height"], height);
+        assert_eq!(out["execution"], "prepared_only");
+        let body = &out["transport"]["body"];
+        if provider == "google" {
+            assert_eq!(body["generationConfig"]["imageConfig"], native_fields);
+        } else {
+            for key in ["size", "quality", "output_format"] {
+                assert_eq!(body[key], native_fields[key]);
+            }
+        }
+    }
+    for (provider, model, width, height) in [
+        ("google", "gemini-3.1-flash-image", 1024, 1536),
+        ("openai", "gpt-image-2.6-sunburst", 1000, 1000),
+        ("openai", "gpt-image-2.6-sunburst", 512, 512),
+        ("openai", "gpt-image-2.6-sunburst", 4000, 1600),
+        ("openai", "gpt-image-2.6-sunburst", 2048, 512),
+        ("openai", "gpt-image-2.6-sunburst", 3840, 2176),
+    ] {
+        let mut req = request()?;
+        let id = format!("unsupported-{provider}-{width}-{height}");
+        req["job_id"] = json!(id);
+        req["provider_id"] = json!(provider);
+        req["route_model_id"] = json!(model);
+        req["canonical_model_id"] = json!(model);
+        req["canvas"] = json!({"width":width,"height":height,"accept_native_dimensions":true});
+        let error = prepare(root, &put(root, "request.json", &req)?).unwrap_err();
+        assert!(error.to_string().contains("unsupported_provider_canvas"));
+        assert!(list(root)?["jobs"].get(&id).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn provider_edit_keeps_reference_order_and_generation_quality() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let (_, first) = image(root)?;
+    let second = root.join("second.png");
+    image::RgbImage::from_pixel(2, 3, image::Rgb([7, 9, 15])).save(&second)?;
+    let second = hex::encode(Sha256::digest(fs::read(second)?));
+    let mut req = request()?;
+    req["provider_id"] = json!("openai");
+    req["canonical_model_id"] = json!("gpt-image-2.6-sunburst");
+    req["generation_quality"] = json!("medium");
+    req["references"] = json!([
+        {"role":"identity","path":"returned.png","sha256":first},
+        {"role":"location","path":"second.png","sha256":second},
+    ]);
+    req["capabilities"] = json!({"evidence":"Synthetic route","reference_inputs":"supported","max_references":8,"editing":"supported"});
+    prepare(root, &put(root, "request.json", &req)?)?;
+    let out = provider_request(root, "courtyard-001")?;
+    let edit = &out["transport"];
+    assert_eq!(edit["encoding"], "multipart/form-data");
+    assert_eq!(edit["fields"]["size"], "1024x1536");
+    assert_eq!(edit["fields"]["quality"], "medium");
+    assert_eq!(edit["fields"]["output_format"], "png");
+    assert_eq!(edit["files"][0]["sha256"], first);
+    assert_eq!(edit["files"][1]["sha256"], second);
+    Ok(())
+}
+
+#[test]
+fn named_provider_requires_observed_capabilities_before_reserving() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let mut req = request()?;
+    req["provider_id"] = json!("google");
+    req["canonical_model_id"] = json!("gemini-3.1-flash-image");
+    req["canvas"] = json!({"width":848,"height":1264});
+    let job = prepare(root, &put(root, "request.json", &req)?)?;
+    assert_eq!(
+        provider_request(root, "courtyard-001")?["execution"],
+        "prepared_only"
+    );
+    let observation = put(
+        root,
+        "observation.json",
+        &json!({"request_sha256":job["request_sha256"],"state":"submission_intent"}),
+    )?;
+    let error = reconcile(root, "courtyard-001", &observation).unwrap_err();
+    assert!(error.to_string().contains("provider_capability_unverified"));
+    assert_eq!(list(root)?["jobs"]["courtyard-001"]["attempt"], 0);
+    Ok(())
+}
+
+#[test]
+fn model_live_smoke_verifies_local_evidence_and_reserves_a_single_attempt() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let mut req = request()?;
+    req["provider_id"] = json!("local");
+    req["route_model_id"] = json!("test-loopback");
+    req["canonical_model_id"] = json!("synthetic-model");
+    req["canvas"] = json!({"width":2,"height":3});
+    req["live_smoke"] = json!(true);
+    req["budget"] = json!({"book_images":1,"chapter_images":1,"max_attempts":1});
+    assert!(prepare(root, &put(root, "request.json", &req)?).is_err());
+    req["budget"]["max_cost_usd"] = json!(0.0);
+    req["budget"]["max_image_cost_usd"] = json!(0.0);
+    req["capabilities"] = json!({"generation":"supported","original_retrieval":"supported","evidence":"Synthetic route","observed_unix_s":1});
+    let job = prepare(root, &put(root, "request.json", &req)?)?;
+    let hash = &job["request_sha256"];
+    for (state, handle) in [
+        ("submission_intent", None),
+        ("submitted", Some("service-24")),
+    ] {
+        reconcile(
+            root,
+            "courtyard-001",
+            &put(
+                root,
+                "observation.json",
+                &json!({"request_sha256":hash,"state":state,"handle":handle}),
+            )?,
+        )?;
+    }
+    let (image, image_digest) = image(root)?;
+    let mut returned = receipt(hash, &image_digest);
+    returned["provider_id"] = json!("local");
+    returned["route_model_id"] = json!("test-loopback");
+    returned["canonical_model_id"] = json!("synthetic-model");
+    returned["attempt"] = json!(1);
+    returned["evidence"] = json!("local_service_reported");
+    assert!(
+        accept(
+            root,
+            "courtyard-001",
+            &put(root, "receipt.json", &returned)?,
+            &image
+        )
+        .is_err()
+    );
+    let report = b"synthetic response evidence bytes";
+    let response_sha = hex::encode(Sha256::digest(report));
+    fs::create_dir(root.join("jobs/host/response-evidence"))?;
+    let report_name = format!("jobs/host/response-evidence/{response_sha}.response");
+    fs::write(root.join(&report_name), b"wrong bytes")?;
+    returned["service_response_sha256"] = json!(response_sha);
+    let r = put(root, "receipt.json", &returned)?;
+    assert!(accept(root, "courtyard-001", &r, &image).is_err());
+    fs::write(root.join(&report_name), report)?;
+    let accepted = accept(root, "courtyard-001", &r, &image)?;
+    assert_eq!(accepted["transport_evidence"]["status"], "service_reported");
+    assert_eq!(accepted["transport_evidence"]["handle"], "service-24");
+    assert_eq!(
+        accepted["transport_evidence"]["response_sha256"],
+        response_sha
+    );
+    assert_eq!(accepted["transport_evidence"]["cost_status"], "unknown");
+    assert_eq!(accepted["status"], "pending_visual_review");
+    assert_eq!(accept(root, "courtyard-001", &r, &image)?, accepted);
+    assert_eq!(
+        fs::read(root.join(accepted["original"].as_str().unwrap_or_default()))?,
+        fs::read(image)?
+    );
     Ok(())
 }
 #[test]

@@ -166,7 +166,10 @@ impl Tools {
                 let mut result = json!({"filename":opt.filename,"edition":opt.edition,"quality":opt.quality,"status":"preview"});
                 if name == "export" {
                     let output = self.output.as_ref().context("Publishing is disabled")?;
-                    let bytes = output.publish(&book, &opt.filename, &opt.edition, &opt.quality)?;
+                    let approval =
+                        builder_delivery::require_publication_approval(&self.project, &book)?;
+                    let bytes =
+                        output.publish(&approval, &opt.filename, &opt.edition, &opt.quality)?;
                     result["status"] = json!("exported");
                     result["bytes"] = json!(bytes);
                 }

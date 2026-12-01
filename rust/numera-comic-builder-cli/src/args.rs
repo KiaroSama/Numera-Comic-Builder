@@ -251,6 +251,13 @@ pub enum Job {
         #[arg(long)]
         request: PathBuf,
     },
+    /// Register or update the project owner's persistent image budget.
+    ConfigureBudget {
+        #[arg(long)]
+        spec: PathBuf,
+    },
+    /// Show the registered book, budget revision and accounted attempts.
+    BudgetStatus,
     List,
     Payload {
         #[arg(long)]

@@ -191,7 +191,7 @@ Place the following JSON in `book/layout-plan.json`. Use the actual art path and
 
 The native revision keeps `art.png` as the immutable unlettered master. The compositor builds `clean.png` with empty balloon shapes and `lettered.png` with the same shapes and the finished text.
 
-Use the bundled Humanizer guide to turn translated dialogue into spoken English. Give each line a suitable size and `font_face`. DejaVu Sans Regular works for ordinary speech, Oblique for a quiet aside, Bold for a call, and Bold Oblique for strong emphasis or movement. Read the actual lettering at page size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
+Use the bundled Humanizer guide to turn translated dialogue into spoken English. For manga, choose `comic_neue_bold` for speech, `comic_neue_regular` for a whisper and `comic_neue_bold_italic` for thoughts or emphasis. Use `bangers_regular` for impact lettering and `kalam_bold` for handwritten captions. Set `balloon_shape: "oval"` on speech or whisper regions to fit text inside an oval shell. Read the finished pages at reading size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
 
 ```json
 {
@@ -213,10 +213,11 @@ Use the bundled Humanizer guide to turn translated dialogue into spoken English.
 numera-comic-builder --project book layout --plan book/layout-plan.json --out book/layout
 numera-comic-builder --project book compose --manifest book/layout/composition.json --out book/book
 numera-comic-builder --project book verify
+numera-comic-builder --project book review
 numera-comic-builder --project book review --reviewer EDITOR --decision approved --evidence book/review.json
 numera-comic-builder --project book export --edition lettered --quality lossless --output delivery/reader.pdf
 numera-comic-builder --project book export --edition clean --quality lossless --output delivery/clean.pdf
 numera-comic-builder --project book export --kind editable --output delivery/editable.zip
 ```
 
-Use the current `book_sha256` from verification as `book_digest` in the review file, along with the same `reviewer` and an `observations` array containing specific findings. Verify the paired editions and visually check each page before recording approval. For uncompressed PDF image samples, choose `--quality max`. A `.webtoon.zip` filename selects the safe-cut webtoon exporter and retains translated text maps. [Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)
+Copy the current `book_digest` and `dependency_sha256` from `review` into the review file. Use the same `reviewer` and an `observations` array containing specific findings. Verify the paired editions and visually check each page before recording approval. For uncompressed PDF image samples, choose `--quality max`. A `.webtoon.zip` filename selects the safe-cut webtoon exporter and retains translated text maps. [Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)

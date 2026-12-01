@@ -153,12 +153,12 @@ fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
     Ok(())
 }
 /// Export `editable`, `png` (combined PNG package), or `webtoon` to a checked ZIP archive.
-pub fn bundle(book_dir: &Path, output: &Path, kind: &str) -> Result<()> {
+pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) -> Result<()> {
     ensure!(
         matches!(kind, "editable" | "png" | "webtoon"),
         "Unknown bundle kind {kind}"
     );
-    let s = Snapshot::open(book_dir)?;
+    let s = Snapshot::open(approval.book())?;
     verify_snapshot(&s)?;
     let output = crate::publication_path(&s.root, output)?;
     let parent = output.parent().context("Missing output parent")?;
@@ -187,6 +187,7 @@ pub fn bundle(book_dir: &Path, output: &Path, kind: &str) -> Result<()> {
         }
     }
     s.finish()?;
+    approval.check_current()?;
     tmp.persist(output)?;
     Ok(())
 }
