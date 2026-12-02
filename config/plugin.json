@@ -2,7 +2,7 @@
   "name": "numera-comic-builder",
   "title": "Numera Comic Builder",
   "version": "0.1.0",
-  "description": "Build English comics from novels with a CLI, source-backed characters, shot continuity, human review, varied manga layouts, color openings and editable lettering.",
+  "description": "Build English comics from novels with a CLI, source-backed characters, varied manga layouts, visual art review, color openings and editable lettering.",
   "author": "KiaroSama",
   "repository": "https://github.com/KiaroSama/Numera-Comic-Builder",
   "license": "GPL-3.0-or-later",

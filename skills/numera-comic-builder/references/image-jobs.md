@@ -51,7 +51,7 @@ Use `jobs preflight-page --spec FILE` before sending any image. The spec contain
 
 If the union fits, use the single page job. If it exceeds capacity, or the same character needs two appearance states on one page, the planner creates a job for each panel. A panel that exceeds capacity on its own must be replanned. The error names that panel and its reference files. Do not omit a character or sheet to make it fit.
 
-Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the normal payload, receipt and visual-review steps. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.
+Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the payload and transport receipt. If acceptance lists planned observations, record the [visual review](../../../docs/project-format.md#review-the-accepted-art) for that original. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part and gives the review digest when required. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.
 
 ## Upstream layout and style data
 

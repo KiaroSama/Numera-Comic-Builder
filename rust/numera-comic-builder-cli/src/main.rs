@@ -127,6 +127,7 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 receipt,
                 original,
             } => builder_host::accept(&root, &job, &receipt, &original)?,
+            Job::ArtReview { job, receipt } => builder_host::art_review(&root, &job, &receipt)?,
             Job::SubmitLocal { job, endpoint } => {
                 builder_host::submit_local(&root, &job, &endpoint)?
             }

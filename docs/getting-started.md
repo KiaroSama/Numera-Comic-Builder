@@ -183,7 +183,7 @@ numera-comic-builder --project book jobs page-assets --plan PLAN_ID
 numera-comic-builder --project book jobs assemble-page --plan PLAN_ID
 ```
 
-Replace the IDs with values from preparation. Repeat acceptance for all parts. `page-assets` rechecks accepted originals and cast bindings. `assemble-page` returns the page’s project-relative `art` and `sha256`, native destination rectangles and a trace back to the parts. `exact` requires the native dimensions to fit exactly. `contain` centers an image that fits inside its destination. `cover` requires an explicit source crop. These operations preserve native pixel scale. Check that the visible cast, event, time of day and composition agree with the script before lettering. Retain the actual image and a decision for each rejected or repaired revision.
+Replace the IDs with values from preparation. Repeat acceptance for all parts. If the result includes `planned_observations`, submit the [art review receipt](project-format.md#review-the-accepted-art) before running `page-assets`. That command rechecks accepted originals, cast bindings and required art observations. `assemble-page` returns the page’s project-relative `art` and `sha256`, native destination rectangles and a trace back to the parts. `exact` requires the native dimensions to fit exactly. `contain` centers an image that fits inside its destination. `cover` requires an explicit source crop. These operations preserve native pixel scale. Check that the visible cast, event, time of day and composition agree with the script before lettering. Retain the actual image and a decision for each rejected or repaired revision.
 
 ## Place editable lettering and export
 

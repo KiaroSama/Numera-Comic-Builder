@@ -1,4 +1,5 @@
 //! File-backed exchange between a book project and its image-generation host.
+mod art_review;
 mod artifact;
 mod cast;
 mod cast_gate;
@@ -22,6 +23,7 @@ use std::path::Path;
 use storage::{bounded, content, document, sha, timestamp, with_ledger};
 use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
+pub use art_review::art_review;
 pub use artifact::accept;
 pub use cast::{cast_list, cast_register, cast_review};
 pub use human_review::{approval_packet, human_approve};

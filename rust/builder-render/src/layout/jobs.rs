@@ -26,6 +26,7 @@ struct Part {
     rect: [u32; 4],
     crop: Option<[u32; 4]>,
     panel_ids: Vec<String>,
+    art_review_sha256: Option<String>,
 }
 pub fn assemble_page_assets(project: &Path, assets: &Value) -> Result<Value> {
     let data: JobAssets = serde_json::from_value(assets.clone())?;
@@ -92,7 +93,11 @@ pub fn assemble_page_assets(project: &Path, assets: &Value) -> Result<Value> {
         assets
             .paint(&mut output, &source, crop, x, y)
             .with_context(|| format!("Place job {}", p.job_id))?;
-        traces.push(json!({"job_id":p.job_id,"request_sha256":p.request_sha256,"panel_ids":p.panel_ids,"art":source.reference,"source_sha256":p.sha256,"original_encoding":source.encoding,"icc_policy":source.icc_policy,"working_png":source.working,"working_sha256":source.working_sha,"crop":crop.array(),"destination":[x,y,crop.w,crop.h]}));
+        let mut trace = json!({"job_id":p.job_id,"request_sha256":p.request_sha256,"panel_ids":p.panel_ids,"art":source.reference,"source_sha256":p.sha256,"original_encoding":source.encoding,"icc_policy":source.icc_policy,"working_png":source.working,"working_sha256":source.working_sha,"crop":crop.array(),"destination":[x,y,crop.w,crop.h]});
+        if let Some(review) = &p.art_review_sha256 {
+            trace["art_review_sha256"] = json!(review);
+        }
+        traces.push(trace);
     }
     let (art, sha256) = plate::save(&root, &output)?;
     let mut receipt = json!({"plan_id":data.plan_id,"page_id":data.page_id,"art":art,"sha256":sha256,"width":data.width,"height":data.height,"parts":traces});

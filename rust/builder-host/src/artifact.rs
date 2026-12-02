@@ -235,6 +235,12 @@ pub fn accept(
             write_atomic(&path, &bytes)?;
         }
         let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":"pending_visual_review"});
+        if let Some(geometry) = &job.request.geometry {
+            let planned = geometry.planned_observations();
+            if !planned.is_empty() {
+                proposal["planned_observations"] = serde_json::to_value(planned)?;
+            }
+        }
         if job
             .result
             .as_ref()

@@ -64,4 +64,35 @@ The editable ZIP includes the current snapshot, a standalone `composition.json`,
 
 A layout can supply a `trim` of `[width, height]` on each page. The page override can retain a portrait opening, a narrower or broader authored composition or a double-width spread. Place panels by the reading order and preserve the original region coordinates. The renderer retains the raster bounds of each ready plate and the PDF writes the corresponding physical width and height at the book's DPI.
 
-A panel in `geometry.panels` may have up to sixteen `visual_checks`. Use `identity`, `expression`, `posture`, `prop_state`, `reflection` or `art_effect` as `kind`. Give each entry a concrete single-line `note`. Set `anchor_required` for a check that depends on a different accepted shot and attach that exact accepted job and original through `geometry.anchor` and its continuity reference. The resulting provider request preserves those checks on whole pages and on their corresponding split panels. Review the resulting images for those visible details.
+A panel in `geometry.panels` may have up to sixteen `visual_checks`. Use `identity`, `expression`, `posture`, `prop_state`, `reflection`, `art_effect`, `panel_edge` or `acting_beat` as `kind`. Give each entry a concrete single-line `note`. Set `anchor_required` for a check that depends on a different accepted shot and attach that exact accepted job and original through `geometry.anchor` and its continuity reference.
+
+Use `panel_edge` to specify a visible boundary and what it does for the reading path. For example, a coat continues past the lower rule into the paper, toward the person in the next shot. The frame coordinates still locate the shot and its lettering reserves. Use one whole-page original for any page with this check. The per-panel layout and local recipe routes cannot preserve its page-wide relationship. Use `acting_beat` to name a physical cause and what changes in response, such as an eye breaking contact or a hand shifting its weight. Hosted page and panel jobs and local shot prompts carry that cue. Use the ordinary host or loopback job payload when the model must receive the exact continuity image. The optional DiffSensei and Story2Board recipes forward the acting text.
+
+## Review the accepted art
+
+`jobs accept` retains the original and reports its SHA-256 and `planned_observations`. On the clean original, a different reviewer checks each planned panel edge and acting beat before lettering. Read the whole sequence at publication width and inspect the observed detail at native size. When an observation fails, repair the relevant job in a new page revision and review its original.
+
+Write the actual request and original SHA-256 values, the reviewer ID and one observation for each listed panel and check into a JSON receipt. The check index starts at 1 within the panel's complete `visual_checks` list. The `region` uses normalized `[x, y, width, height]` on the original, measured from the top left. Choose a region that includes the visible evidence, describe what the reviewer saw and record whether it passed.
+
+```json
+{
+  "request_sha256": "<exact request SHA-256>",
+  "original_sha256": "<exact original SHA-256>",
+  "reviewer_id": "art-editor",
+  "observations": [
+    {
+      "panel_id": "right",
+      "check": 1,
+      "region": [0.25, 0.42, 0.35, 0.22],
+      "passed": true,
+      "note": "The coat crosses the lower rule and points toward the listener."
+    }
+  ]
+}
+```
+
+```sh
+numera-comic-builder --project BOOK --json jobs art-review --job JOB --receipt review.json
+```
+
+The receipt binds the reviewer’s notes to the exact original and request. The CLI validates hashes, matching observations and bounds. The reviewer judges the image. The native job assembly and continuity anchor routes require the receipt when either new check is planned, and assembly records its digest with the art. Legacy jobs keep their existing behavior.

@@ -56,6 +56,8 @@ enum VisualCheckKind {
     PropState,
     Reflection,
     ArtEffect,
+    PanelEdge,
+    ActingBeat,
 }
 
 impl VisualCheckKind {
@@ -67,8 +69,18 @@ impl VisualCheckKind {
             Self::PropState => "prop state",
             Self::Reflection => "reflection",
             Self::ArtEffect => "art effect",
+            Self::PanelEdge => "panel edge",
+            Self::ActingBeat => "acting beat",
         }
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct PlannedObservation<'a> {
+    pub panel_id: &'a str,
+    pub check: usize,
+    kind: VisualCheckKind,
+    note: &'a str,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -90,6 +102,12 @@ struct Anchor {
 impl Shot {
     fn cast(&self) -> BTreeSet<&str> {
         self.subjects.iter().map(|s| s.cast_id.as_str()).collect()
+    }
+
+    fn has_panel_edge(&self) -> bool {
+        self.visual_checks
+            .iter()
+            .any(|check| matches!(check.kind, VisualCheckKind::PanelEdge))
     }
 
     fn validate_visual_checks(&self, has_anchor: bool) -> Result<()> {
@@ -121,6 +139,34 @@ impl Shot {
 }
 
 impl StoryGeometry {
+    pub(crate) fn has_panel_edge(&self) -> bool {
+        self.panels.iter().any(Shot::has_panel_edge)
+    }
+
+    pub(crate) fn planned_observations(&self) -> Vec<PlannedObservation<'_>> {
+        self.panels
+            .iter()
+            .flat_map(|panel| {
+                panel
+                    .visual_checks
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, entry)| {
+                        matches!(
+                            entry.kind,
+                            VisualCheckKind::PanelEdge | VisualCheckKind::ActingBeat
+                        )
+                        .then_some(PlannedObservation {
+                            panel_id: &panel.id,
+                            check: index + 1,
+                            kind: entry.kind,
+                            note: entry.note.trim(),
+                        })
+                    })
+            })
+            .collect()
+    }
+
     pub(crate) fn check_plan(&self, panels: &[Panel]) -> Result<()> {
         ensure!(
             self.panels.len() == panels.len(),
@@ -145,6 +191,9 @@ impl StoryGeometry {
         let mut shot = self.panels[index].clone();
         shot.frame[0] = 0;
         shot.frame[1] = 0;
+        // Page planning also constructs provisional split candidates for whole-page jobs.
+        shot.visual_checks
+            .retain(|check| !matches!(check.kind, VisualCheckKind::PanelEdge));
         Self {
             panels: vec![shot],
             anchor: self.anchor.clone(),
@@ -163,6 +212,10 @@ impl StoryGeometry {
             "Expected one to 128 shot geometries"
         );
         if panel_job {
+            ensure!(
+                !self.has_panel_edge(),
+                "Visible panel-edge planning requires a whole-page original"
+            );
             let first = &self.panels[0];
             ensure!(
                 self.panels.len() == 1
@@ -218,7 +271,7 @@ impl StoryGeometry {
     }
 }
 
-fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
+pub(crate) fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
     let [x, y, w, h] = rect;
     ensure!(
         rect.iter().all(|n| n.is_finite())
@@ -267,6 +320,7 @@ fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Res
             && sha(&bounded(&content(root, path)?, 128 << 20)?) == a.original_sha256,
         "Anchor receipt or accepted original changed"
     );
+    crate::art_review::require(l, &previous, &a.original_sha256)?;
     let reference = r
         .references
         .iter()
@@ -311,6 +365,11 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         )
     };
     let mut prompt = String::from(instruction);
+    if g.has_panel_edge() {
+        prompt.push_str(
+            "The planning rectangles do not require visible borders. Use them for camera placement, reading order and lettering reserves. Draw the stated visible edges on a single original, with any specified open areas, oblique divides, overlap or continuation to trim. Keep the center of attention clear in each shot.\n",
+        );
+    }
     let anchor_reference = if let Some(a) = &g.anchor {
         let (s, reference) = anchor_shot(r, a, l, root)?;
         writeln!(

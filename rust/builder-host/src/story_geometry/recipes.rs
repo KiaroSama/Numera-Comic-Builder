@@ -104,6 +104,12 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
 
 fn shot_prompt(shot: &Shot, r: &RenderJobRequest) -> String {
     let mut prompt = shot.prompt.clone();
+    for check in &shot.visual_checks {
+        if matches!(check.kind, super::VisualCheckKind::ActingBeat) {
+            prompt.push('\n');
+            prompt.push_str(check.note.trim());
+        }
+    }
     if r.preserve_color {
         prompt.push_str(" Render in color.");
     }
@@ -240,6 +246,10 @@ pub fn geometry_recipe(project: &Path, spec: &Path, dialect: &str) -> Result<Val
         check_request(r, root)?;
         cast_gate::instructions(r, l, root)?;
         let g = r.geometry.as_ref().context("Job has no story geometry")?;
+        ensure!(
+            !g.has_panel_edge(),
+            "Visible panel-edge planning requires a whole-page original; this recipe returns independent shots"
+        );
         let mut out = match dialect {
             "diffsensei" => {
                 ensure!(

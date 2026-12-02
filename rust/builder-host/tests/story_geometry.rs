@@ -2,8 +2,8 @@
 mod human;
 use anyhow::{Context, Result};
 use builder_host::{
-    accept, cast_register, cast_review, geometry_recipe, page_preflight, page_prepare, prepare,
-    provider_request,
+    accept, art_review, cast_register, cast_review, geometry_recipe, page_assets, page_preflight,
+    page_prepare, prepare, provider_request,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -73,6 +73,83 @@ fn recipe(root: &Path, id: &str, dialect: &str) -> Result<Value> {
         &put(root, "brief.json", &json!({"job_id":id}))?,
         dialect,
     )
+}
+
+#[test]
+fn panel_edges_and_acting_require_observations_on_the_exact_original() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut base = request(root)?;
+    human::confirm(root, &base)?;
+    base["geometry"]["art_only"] = json!(true);
+    base["geometry"]["panels"][0]["visual_checks"] = json!([
+        {"kind":"panel_edge","note":"A loose scarf crosses the left edge and points toward the next shot."},
+        {"kind":"acting_beat","note":"Her fingers tighten on the rail after hearing the footstep."}
+    ]);
+    let spec = json!({"base":base,"panels":[
+        {"id":"right","rect":[8,0,13,16],"prompt":"Walk in the rain."},
+        {"id":"left","rect":[0,0,8,16],"prompt":"Look over one shoulder."}
+    ]});
+    let plan = page_prepare(root, &put(root, "page.json", &spec)?)?;
+    assert_eq!(plan["mode"], "page");
+    let plan_id = plan["plan_id"].as_str().context("Missing plan ID")?;
+    let payload = provider_request(root, "courtyard-001")?;
+    let prompt = payload["transport"]["arguments"]["prompt"]
+        .as_str()
+        .context("Missing prompt")?;
+    assert!(prompt.contains("The planning rectangles do not require visible borders"));
+    assert!(prompt.contains("(panel edge). A loose scarf crosses the left edge"));
+    assert!(prompt.contains("(acting beat). Her fingers tighten"));
+    assert!(recipe(root, "courtyard-001", "diffsensei").is_err());
+
+    let mut split = spec.clone();
+    split["fit"] = json!("cover");
+    split["panels"][0]["crop"] = json!([0, 0, 13, 16]);
+    split["panels"][1]["crop"] = json!([0, 0, 8, 16]);
+    let error = page_preflight(root, &put(root, "split.json", &split)?)
+        .err()
+        .context("A planned visible edge should reject split assembly")?;
+    assert!(error.to_string().contains("whole-page original"));
+
+    let png = root.join("art.png");
+    image::GrayImage::new(21, 16).save(&png)?;
+    let hash = digest(&png)?;
+    let transport = json!({"request_sha256":payload["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":21,"height":16,"reference_sha256":[]});
+    let transport_path = put(root, "transport.json", &transport)?;
+    let accepted = accept(root, "courtyard-001", &transport_path, &png)?;
+    assert_eq!(accepted["planned_observations"][0]["check"], 1);
+    assert_eq!(accepted["planned_observations"][1]["kind"], "acting_beat");
+    assert!(page_assets(root, plan_id).is_err());
+
+    let mut review = json!({"request_sha256":payload["request_sha256"],"original_sha256":hash,"reviewer_id":"reader","observations":[
+        {"panel_id":"right","check":1,"region":[0.25,0.0,0.5,0.5],"passed":true,"note":"The scarf continues through the line toward the other shot."},
+        {"panel_id":"right","check":2,"region":[0.5,0.5,0.5,0.5],"passed":true,"note":"Her curled fingers make contact with the upper rail."}
+    ]});
+    let mut invalid = review.clone();
+    invalid["observations"][1]["check"] = json!(1);
+    assert!(art_review(root, "courtyard-001", &put(root, "review.json", &invalid)?).is_err());
+    invalid = review.clone();
+    invalid["original_sha256"] = json!("a".repeat(64));
+    assert!(art_review(root, "courtyard-001", &put(root, "review.json", &invalid)?).is_err());
+    invalid = review.clone();
+    invalid["observations"][1]["passed"] = json!(false);
+    assert!(art_review(root, "courtyard-001", &put(root, "review.json", &invalid)?).is_err());
+    assert!(page_assets(root, plan_id).is_err());
+    review["observations"][1]["region"] = json!([0.9, 0.5, 0.5, 0.5]);
+    assert!(art_review(root, "courtyard-001", &put(root, "review.json", &review)?).is_err());
+    review["observations"][1]["region"] = json!([0.5, 0.5, 0.5, 0.5]);
+    let review_path = put(root, "review.json", &review)?;
+    let receipt = art_review(root, "courtyard-001", &review_path)?;
+    assert_eq!(
+        page_assets(root, plan_id)?["parts"][0]["art_review_sha256"],
+        receipt["art_review_sha256"]
+    );
+    assert_eq!(receipt, art_review(root, "courtyard-001", &review_path)?);
+    assert_eq!(
+        accepted,
+        accept(root, "courtyard-001", &transport_path, &png)?
+    );
+    Ok(())
 }
 
 #[test]
@@ -355,6 +432,35 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
             "--panel_prompts",
             "Look over one shoulder."
         ])
+    );
+    r["job_id"] = json!("local-acting");
+    r["geometry"]["panels"][1]["visual_checks"] = json!([
+        {"kind":"acting_beat","note":"She turns toward the latch after hearing it click."}
+    ]);
+    prepare(root, &put(root, "req.json", &r)?)?;
+    let local = recipe(root, "local-acting", "diffsensei")?;
+    assert_eq!(
+        local["calls"][1]["kwargs"]["prompt"]
+            .as_str()
+            .and_then(|prompt| prompt.lines().nth(1)),
+        Some(
+            "She turns toward the latch after hearing it click. traveller aria. A wool coat. Daylight. Buttoned collar."
+        )
+    );
+    let local = geometry_recipe(
+        root,
+        &put(
+            root,
+            "brief.json",
+            &json!({"job_id":"local-acting","subject_cast_id":"aria"}),
+        )?,
+        "story2board",
+    )?;
+    assert_eq!(
+        local["argv"].as_array().and_then(|args| args.last()),
+        Some(&json!(
+            "Look over one shoulder.\nShe turns toward the latch after hearing it click."
+        ))
     );
     Ok(())
 }

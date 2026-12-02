@@ -37,7 +37,9 @@ This example fits a 320 × 480 unlettered master with room near the speaker and 
 }
 ```
 
-Fit the copy at reading size. Lead the eye from the first balloon on the right along the panel's reading path. Point each speech tail toward its visible speaker. Place balloons in quiet art and protect faces, hands and any object that carries the beat. Use `shout` for a burst and `thought` for a scalloped shell. For an unframed thought, use `on_art_text` with italic lettering and an outline if the background calls for it. Place sound effects near their source and leave planned silent panels clear. If a line crowds the box, rewrap it, move it or use an intended margin or caption band. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
+Fit the copy at reading size. For manga, lead the eye from the right along the path approved on the raw plate. Point each speech tail toward its visible speaker. Place balloons in quiet art and protect faces, hands and any object that carries the beat. Use `shout` for a burst and `thought` for a scalloped shell. For an unframed thought, use `on_art_text` with italic lettering and an outline if the background calls for it. Check how a whisper or a shout reads next to ordinary speech at the same width. Anchor sound effects to the point and direction of the action, and leave planned silent panels clear. An optional page-sized 8-bit grayscale `effect.occlusion` mask can hide letters behind foreground ink.
+
+Keep the physical trim and planned fold when fitting copy. If a line crowds the box, rewrap it, move it near the speaker or use a deliberate caption reserve with a clear handoff to the next image. Review the same reading path on the unlettered and lettered pages. [Raw plate review](../numera-comic-builder/references/story-and-style.md#review-the-raw-plate)
 
 ## Verify and deliver
 

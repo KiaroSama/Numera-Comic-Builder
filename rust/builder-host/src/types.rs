@@ -195,6 +195,8 @@ pub struct Job {
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Ledger {
     pub jobs: BTreeMap<String, Job>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub art_reviews: BTreeMap<String, crate::art_review::Receipt>,
     #[serde(default)]
     pub cast: crate::cast_types::CastLedger,
     #[serde(default)]

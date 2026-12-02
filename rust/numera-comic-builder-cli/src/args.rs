@@ -277,6 +277,13 @@ pub enum Job {
         #[arg(long)]
         original: PathBuf,
     },
+    /// Bind observed panel edges and acting beats to an accepted original.
+    ArtReview {
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        receipt: PathBuf,
+    },
     SubmitLocal {
         #[arg(long)]
         job: String,

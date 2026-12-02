@@ -226,6 +226,13 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
     let full =
         refs.len() <= capacity && !different_states && spec.panels.iter().all(|p| p.crop.is_none());
     ensure!(
+        full || base
+            .geometry
+            .as_ref()
+            .is_none_or(|geometry| !geometry.has_panel_edge()),
+        "Visible panel-edge planning requires a whole-page original"
+    );
+    ensure!(
         full || spec.crop.is_none(),
         "A page-wide crop cannot be applied to a split page"
     );
@@ -363,6 +370,9 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
             let mut info = serde_json::to_value(p)?;
             info["path"] = json!(path);
             info["sha256"] = json!(hash);
+            if let Some(review) = crate::art_review::require(l, &job, hash)? {
+                info["art_review_sha256"] = json!(review);
+            }
             parts.push(info);
         }
         let mut result = json!({"plan_id":plan.plan_id,"page_id":plan.page_id,"width":plan.width,"height":plan.height,"fit":plan.fit,"parts":parts});
