@@ -33,7 +33,7 @@ fn fixture(root: &Path) -> Result<()> {
     let mut f = e.write_header()?;
     f.write_image_data(&data)?;
     f.finish()?;
-    let spec = json!({"title":"A & B","dpi":144,"pages":[{"id":"page-7","title":"Two friends","source_pages":[6,7],"art":"original.png",
+    let spec = json!({"title":"A & B","dpi":144,"publication_mode":"manual","pages":[{"id":"page-7","title":"Two friends","art":"original.png",
      "regions":[{"id":"r1","kind":"speech","text":"On my way.","x":54,"y":42,"w":150,"h":67,"tail_x":190,"tail_y":122}]}]});
     fs::write(root.join("layout.json"), serde_json::to_vec(&spec)?)?;
     Ok(())

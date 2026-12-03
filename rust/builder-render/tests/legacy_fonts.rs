@@ -4,8 +4,11 @@ use serde_json::{Value, json};
 use std::fs;
 
 #[test]
-fn an_unstyled_pre_font_selection_manifest_keeps_its_published_revision() -> Result<()> {
-    // The previous released CLI composed this original 120-by-84 gray test page.
+fn an_unstyled_legacy_manifest_upgrades_text_evidence_without_changing_the_art() -> Result<()> {
+    // The previous released CLI composed this 120-by-84 page with an implicit font face.
+    let old_revision = "d7d1f20b9eb15ce04e6b1276953a0628f930f9c16e06decdb3a4f104599c9523";
+    let clean = "551720028cafcc1f4459ef801582fc6fd3dc570c9146e97a0a90c5eba840cacc";
+    let lettered = "07337c7a78fc0f21ff5556847631577465f6368a184acd282ac03d91abfd2dbe";
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let png = hex::decode(concat!(
@@ -21,16 +24,41 @@ fn an_unstyled_pre_font_selection_manifest_keeps_its_published_revision() -> Res
     let manifest = root.join("plan.json");
     fs::write(&manifest, serde_json::to_vec(&input)?)?;
     let book = root.join("book");
+    let old_path = format!("pages/p/revisions/{old_revision}");
+    fs::create_dir_all(book.join(&old_path))?;
+    let old_index = book.join(&old_path).join("index-entry.json");
+    let original_index = serde_json::to_vec_pretty(&json!({
+        "id":"p", "title":"", "revision":old_revision, "width":120, "height":84,
+        "source_pages":[], "clean":format!("{old_path}/clean.png"),
+        "lettered":format!("{old_path}/lettered.png"), "text_map":format!("{old_path}/text-map.json"),
+        "clean_sha256":clean, "lettered_sha256":lettered,
+    }))?;
+    fs::write(&old_index, &original_index)?;
+    fs::write(
+        book.join("pages/p/current.json"),
+        serde_json::to_vec(&json!({"revision":old_revision}))?,
+    )?;
+
     compose(&manifest, &book)?;
-    let saved: Value = serde_json::from_slice(&fs::read(book.join("book.json"))?)?;
+    let book_index = book.join("book.json");
+    let composed = fs::read(&book_index)?;
+    let saved: Value = serde_json::from_slice(&composed)?;
+    let page: builder_render::ComposedPage = serde_json::from_value(saved["pages"][0].clone())?;
+    assert_ne!(page.revision, old_revision);
+    assert_eq!(page.clean_sha256, clean);
+    assert_eq!(page.lettered_sha256, lettered);
+    let map: Value = serde_json::from_slice(&fs::read(book.join(page.text_map))?)?;
     assert_eq!(
-        saved["pages"][0]["revision"],
-        "d7d1f20b9eb15ce04e6b1276953a0628f930f9c16e06decdb3a4f104599c9523"
+        map["regions"][0]["reader_text_evidence"]["schema_version"],
+        1
     );
     assert!(
         saved["composition"]["pages"][0]["regions"][0]
             .get("font_face")
             .is_none()
     );
+    compose(&manifest, &book)?;
+    assert_eq!(fs::read(&book_index)?, composed);
+    assert_eq!(fs::read(&old_index)?, original_index);
     Ok(())
 }

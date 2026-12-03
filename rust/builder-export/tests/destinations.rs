@@ -20,7 +20,7 @@ fn book(root: &Path, height: u32) -> Result<PathBuf> {
     fs::write(
         &spec,
         serde_json::to_vec(
-            &json!({"title":"Panels","pages":[{"id":"p","art":"master.png","regions":[]}]}),
+            &json!({"title":"Panels","publication_mode":"manual","pages":[{"id":"p","art":"master.png","regions":[]}]}),
         )?,
     )?;
     let book = root.join("book");
@@ -31,23 +31,34 @@ fn book(root: &Path, height: u32) -> Result<PathBuf> {
 #[test]
 fn protected_book_and_project_files_survive_all_export_routes() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let book = book(temp.path(), 96)?;
+    let project = temp.path().join("comic");
+    fs::create_dir(&project)?;
+    let book = book(&project, 96)?;
     let index: Book = serde_json::from_reader(File::open(book.join("book.json"))?)?;
     let master = book.join(&index.pages[0].clean);
     let original = fs::read(&master)?;
-    let source = temp.path().join("sources/originals/file.pdf");
-    fs::create_dir_all(source.parent().unwrap())?;
+    let source_project = temp.path().join("source-project");
+    let originals = source_project.join("sources/originals");
+    fs::create_dir_all(&originals)?;
+    fs::write(source_project.join("project.json"), b"{}")?;
+    let source = originals.join("file.pdf");
     fs::write(&source, b"private original")?;
-    let approval = support::approve(temp.path(), &book)?;
-    for target in [&master, &source] {
-        assert!(builder_export::export(&approval, target, "lettered", "lossless").is_err());
-        assert!(builder_delivery::bundle(&approval, target, "editable").is_err());
+    let approval = support::approve(&project, &book)?;
+    for (target, message) in [
+        (&master, "over a book asset"),
+        (&source, "over project source or evidence"),
+    ] {
+        let pdf = builder_export::export(&approval, target, "lettered", "lossless").unwrap_err();
+        assert!(format!("{pdf:#}").contains(message));
+        let archive = builder_delivery::bundle(&approval, target, "editable").unwrap_err();
+        assert!(format!("{archive:#}").contains(message));
     }
     assert_eq!(fs::read(master)?, original);
     assert_eq!(fs::read(source)?.as_slice(), b"private original");
-    let nested = temp.path().join("sources/new/path/output.pdf");
-    assert!(builder_export::export(&approval, &nested, "clean", "max").is_err());
-    assert!(!temp.path().join("sources/new").exists());
+    let nested = project.join("sources/new/path/output.pdf");
+    let error = builder_export::export(&approval, &nested, "clean", "max").unwrap_err();
+    assert!(format!("{error:#}").contains("over project source or evidence"));
+    assert!(!project.join("sources/new").exists());
     Ok(())
 }
 
