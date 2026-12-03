@@ -1,5 +1,5 @@
 use anyhow::Result;
-use builder_render::compose;
+use builder_render::{compose, raster::Raster};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -45,8 +45,15 @@ fn an_unstyled_legacy_manifest_upgrades_text_evidence_without_changing_the_art()
     let saved: Value = serde_json::from_slice(&composed)?;
     let page: builder_render::ComposedPage = serde_json::from_value(saved["pages"][0].clone())?;
     assert_ne!(page.revision, old_revision);
-    assert_eq!(page.clean_sha256, clean);
-    assert_eq!(page.lettered_sha256, lettered);
+    // PNG encoders can write different bytes for the same decoded samples.
+    assert_eq!(
+        Raster::load(&book.join(page.clean))?.pixel_sha(),
+        "a3562b7d12f9a3e09dc8f8c101b34cd2e331b37cdef1e6df1ece43d31495c42d"
+    );
+    assert_eq!(
+        Raster::load(&book.join(page.lettered))?.pixel_sha(),
+        "3d37a57ed4096f793018d7f2fffa8033df54e1155513f606974ce2ce666d0aa5"
+    );
     let map: Value = serde_json::from_slice(&fs::read(book.join(page.text_map))?)?;
     assert_eq!(
         map["regions"][0]["reader_text_evidence"]["schema_version"],
