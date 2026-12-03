@@ -242,6 +242,7 @@ pub fn provider_request(project: &Path, id: &str) -> Result<Value> {
         let r = &job.request;
         check_request(r, root)?;
         check_transport(r, root)?;
+        crate::authority::require_current(&job, ledger, root)?;
         let (prompt, style) = crate::upstream::effective_prompt(r, ledger, root)?;
         let parameters = match r.provider_id.as_str() {
             "google" => {

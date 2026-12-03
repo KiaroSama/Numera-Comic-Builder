@@ -6,6 +6,7 @@ const DOCUMENT: &str = "word/document.xml";
 const OFFICE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 const OFFICE_VML: &str = "urn:schemas-microsoft-com:office:office";
+const VML: &str = "urn:schemas-microsoft-com:vml";
 
 pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<ArchiveContents> {
     let mut parts = vec![DOCUMENT];
@@ -24,9 +25,19 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
         let d = xml(entries.get(key)?)?;
         let mut page = SourcePage::new(i + 1, key);
         let rels = relationships(entries, key)?;
-        for (j, p) in d.descendants().filter(|n| tag(*n, "p")).enumerate() {
+        let paragraphs: Vec<_> = d.descendants().filter(|n| tag(*n, "p")).collect();
+        let ordinals: HashMap<_, _> = paragraphs
+            .iter()
+            .enumerate()
+            .map(|(index, paragraph)| (paragraph.id(), index + 1))
+            .collect();
+        let mut uncertain_order = Vec::new();
+        for (j, p) in paragraphs.into_iter().enumerate() {
             let mut para = String::new();
-            for n in p.descendants().filter(|n| n.is_element()) {
+            for n in p
+                .descendants()
+                .filter(|n| n.is_element() && containing_paragraph(*n) == Some(p))
+            {
                 match n.tag_name().name() {
                     "t" => para.push_str(n.text().unwrap_or("")),
                     "tab" => para.push('\t'),
@@ -65,26 +76,72 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
                 }
             }
             let kind = if key == DOCUMENT { "paragraph" } else { "note" };
-            span(
-                &mut page,
-                &para,
-                kind,
-                "ooxml",
-                json!({"part":key,"paragraph":j+1}),
-            );
+            let mut locator = json!({"part":key,"paragraph":j+1});
+            if let Some(anchor) = containing_paragraph(p) {
+                locator["anchor_paragraph"] = json!(
+                    ordinals
+                        .get(&anchor.id())
+                        .context("Missing DOCX text box anchor")?
+                );
+                locator["byte_range"] = json!([p.range().start, p.range().end]);
+                if !para.trim().is_empty() && ambiguous_text_box(p, anchor) {
+                    uncertain_order.push(locator.clone());
+                }
+            }
+            span(&mut page, &para, kind, "ooxml", locator);
         }
-        if page.spans.is_empty() && page.illustrations.is_empty() {
+        if !uncertain_order.is_empty() {
             review(
                 &mut page,
-                "Empty or unsupported DOCX part",
-                json!({"part":key}),
+                "Verify the reading order of the anchored DOCX text boxes",
+                json!({"scope":"text_reading_order","part":key,"text_boxes":uncertain_order}),
             );
         }
+        documents::review_without_text(
+            &mut page,
+            "Empty or unsupported DOCX part",
+            json!({"part":key}),
+        );
         pages.push(page)
     }
     let mut inventory = Inventory::default();
     collect_references(entries, out, &mut inventory)?;
     Ok((total, pages, inventory.finish()))
+}
+
+fn containing_paragraph<'a, 'input>(node: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    std::iter::successors(node.parent(), |parent| parent.parent()).find(|node| tag(*node, "p"))
+}
+
+fn ambiguous_text_box<'a, 'input>(paragraph: Node<'a, 'input>, anchor: Node<'a, 'input>) -> bool {
+    let mut has_text_box = false;
+    let mut floating = false;
+    for node in std::iter::successors(paragraph.parent(), |parent| parent.parent())
+        .take_while(|node| *node != anchor)
+    {
+        has_text_box |= tag(node, "txbxContent");
+        floating |= tag(node, "anchor")
+            || node.tag_name().namespace() == Some(VML)
+                && node.attribute("style").is_some_and(|style| {
+                    style
+                        .split(';')
+                        .filter_map(|entry| entry.split_once(':'))
+                        .any(|(name, value)| {
+                            name.trim().eq_ignore_ascii_case("position")
+                                && !value.trim().eq_ignore_ascii_case("static")
+                        })
+                });
+    }
+    // The initial reading places an inline text box after its containing paragraph.
+    // Following text or floating placement needs an explicit reading-order decision.
+    has_text_box
+        && (floating
+            || anchor.descendants().any(|node| {
+                tag(node, "t")
+                    && node.range().start >= paragraph.range().end
+                    && containing_paragraph(node) == Some(anchor)
+                    && node.text().is_some_and(|text| !text.trim().is_empty())
+            }))
 }
 
 fn collect_references(entries: &Entries, out: &Path, inventory: &mut Inventory) -> Result<()> {

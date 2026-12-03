@@ -26,6 +26,17 @@ pub(crate) fn valid_id(s: &str) -> bool {
 pub(crate) fn revision_dir(p: &ComposedPage) -> String {
     format!("pages/{}/revisions/{}", p.id, p.revision)
 }
+pub(crate) const EDITABLE_SUPPLEMENTS: &[&str] = &[
+    "bibles/characters.json",
+    "bibles/locations.json",
+    "bibles/props.json",
+    "bibles/style.json",
+    "plans/story.json",
+    "plans/coverage.json",
+    "plans/storyboard.json",
+    "plans/continuity.json",
+];
+
 pub(crate) struct Snapshot {
     pub root: PathBuf,
     pub book: Book,
@@ -122,6 +133,10 @@ pub(crate) struct Map {
     pub origin: String,
     pub bounds: String,
     pub source_pages: Vec<u32>,
+    #[serde(default)]
+    pub source_span_ids: Vec<String>,
+    #[serde(default)]
+    pub beat_ids: Vec<String>,
     pub art_sha256: String,
     pub clean_sha256: String,
     pub lettered_sha256: String,
@@ -151,6 +166,7 @@ pub(crate) struct MappedRegion {
     pub panel_id: Option<String>,
     pub text: String,
     pub language: String,
+    pub reader_text_evidence: Option<builder_render::ReaderTextEvidence>,
     pub reading_order: usize,
     pub bounds_px: Bounds,
     pub raster_support_px: Option<Bounds>,

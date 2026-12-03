@@ -20,7 +20,9 @@ A book with a job in `unknown_outcome` or `cancel_requested` pauses new image re
 ## Stale changes, exports and installation
 
 - A stale-write diagnostic means another revision became current. Reload the current source or reference history and reapply the intended change. Keep both revisions for comparison.
-- Text edits target the composition manifest. Correct the region, compose again and verify the newly published book. Changed source, art or continuity evidence also needs a fresh editorial dependency check.
+- Text edits target the composition manifest. Correct the region, compose again and verify the new book. Keep the original edition for comparison. Reviewers can inspect an older composition, then recompose its retained input to generate current reader-text evidence.
+- For a source-linked book with legacy, missing or stale coverage, inspect the current extraction. Update the retained story mapping and regenerate `book/plans/coverage.json` from the exact `book/plans/story.json`. Match the edited book to that plan, then request a fresh review. Reimporting changed source bytes can reuse span names, so inspect the new readings before mapping them.
+- Repair assignments follow one book through recomposition. A different reviewer approves the replacement. An unscoped legacy repair can require an independent decision before current approval.
 - If an export fails, retain the verified snapshot, correct the reported storage or layout issue and repeat the export. With a webtoon safe-cut error, revise the layout to provide a clear full-width gutter within the supported height.
 - For portable installation, rerun a modifying installer command against the same destination to trigger journal recovery. The installer checks hashes before overwriting owned files. If someone changed a file after the interruption, preserve both copies and resolve the conflict before retrying. [Portable installation](plugin-compatibility.md)
 

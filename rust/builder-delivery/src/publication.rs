@@ -1,6 +1,8 @@
 //! Bind final publication to a verified book, its dependencies and an editorial decision.
 use crate::{
     model::{self, Snapshot},
+    publication_coverage,
+    publication_history::{active_repairs, book_scope, read_history},
     verify::verify_snapshot,
 };
 use anyhow::{Context, Result, ensure};
@@ -17,18 +19,9 @@ use std::{
 struct PublicationDependencies {
     schema_version: u32,
     book_digest: String,
+    book_scope: String,
     project: BTreeMap<String, String>,
     plans: BTreeMap<String, String>,
-}
-
-fn read_history(project: &Path) -> Result<(Option<String>, Vec<Value>)> {
-    let path = project.join("reviews/history");
-    if path.join("current.json").try_exists()? {
-        let (revision, history) = builder_store::current(&path)?;
-        Ok((Some(revision), history))
-    } else {
-        Ok((None, Vec::new()))
-    }
 }
 
 fn hash_file(base: &Path, path: &str, files: &mut BTreeMap<String, String>) -> Result<String> {
@@ -103,7 +96,6 @@ fn scoped(project: &Path, book: &Path) -> Result<PathBuf> {
 fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDependencies> {
     let mut inputs = BTreeMap::new();
     let mut plans = BTreeMap::new();
-    let mut suppressed = BTreeSet::new();
     for path in [
         "project.json",
         "storyboard.json",
@@ -143,6 +135,17 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
             .iter()
             .flat_map(|page| page.source_pages.iter().copied())
             .collect::<BTreeSet<_>>();
+        if let Some(pages) = source["pages"].as_array() {
+            for region in pages
+                .iter()
+                .filter_map(|page| page["review_regions"].as_array())
+                .flatten()
+            {
+                if let Some(hash) = region["resolution"]["receipt_digest"].as_str() {
+                    checked_asset(project, &format!("assets/sha256/{hash}"), hash, &mut inputs)?;
+                }
+            }
+        }
         let expected = source["pages"]
             .as_array()
             .context("Publication source has no page list")?
@@ -153,18 +156,6 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
             expected == declared,
             "Publication pages do not cover the current selected source"
         );
-        if let Some(pages) = source["pages"].as_array() {
-            for page in pages {
-                if let Some(spans) = page["spans"].as_array() {
-                    suppressed.extend(
-                        spans
-                            .iter()
-                            .filter(|span| span["reading_text"] == "")
-                            .filter_map(|span| span["id"].as_str().map(str::to_owned)),
-                    );
-                }
-            }
-        }
     }
     let refs = project.join("references/history");
     if refs.join("current.json").try_exists()? {
@@ -186,12 +177,13 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
     }
     for path in [
         "composition.json",
-        "plans/story.json",
-        "plans/coverage.json",
         "plans/story-bible.json",
         "plans/glossary.json",
         "plans/adaptation.json",
     ] {
+        optional_file(&snapshot.root, path, &mut plans)?;
+    }
+    for &path in model::EDITABLE_SUPPLEMENTS {
         optional_file(&snapshot.root, path, &mut plans)?;
     }
     for page in &snapshot.book.pages {
@@ -206,28 +198,10 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
             hash_file(&snapshot.root, &path, &mut plans)?;
         }
     }
-    if snapshot.root.join("plans/coverage.json").try_exists()? {
-        let coverage =
-            model::read_json::<Value>(&safe_asset(&snapshot.root, "plans/coverage.json")?)?;
-        let native = coverage.get("native_audit").unwrap_or(&coverage);
-        for field in ["pending_regions", "unmapped_pages"] {
-            ensure!(
-                native[field].as_array().is_none_or(Vec::is_empty),
-                "Publication coverage still has {field}"
-            );
-        }
-        ensure!(
-            native["unmapped_span_ids"]
-                .as_array()
-                .is_none_or(|spans| spans
-                    .iter()
-                    .all(|id| id.as_str().is_some_and(|id| suppressed.contains(id)))),
-            "Publication coverage still has unmapped source text"
-        );
-    }
     Ok(PublicationDependencies {
-        schema_version: 1,
+        schema_version: 2,
         book_digest: builder_store::digest(&snapshot.book_bytes),
+        book_scope: book_scope(project, &snapshot.root)?,
         project: inputs,
         plans,
     })
@@ -242,10 +216,17 @@ fn status(project: &Path, deps: &PublicationDependencies) -> Result<Value> {
     let (_, events) = read_history(project)?;
     let history = events
         .iter()
-        .filter(|event| event["book_digest"] == deps.book_digest)
+        .filter(|event| {
+            event["book_scope"] == deps.book_scope
+                || (event.get("book_scope").is_none() && event["book_digest"] == deps.book_digest)
+        })
         .collect::<Vec<_>>();
     let state = match history.last() {
-        Some(event) if event["decision"] == "approved" && event["dependency_sha256"] == key => {
+        Some(event)
+            if event["decision"] == "approved"
+                && event["dependency_sha256"] == key
+                && event["book_digest"] == deps.book_digest =>
+        {
             builder_store::read_asset(project, &key)?;
             let evidence = event["evidence_sha256"]
                 .as_str()
@@ -271,7 +252,8 @@ pub fn publication_status(project: &Path, book: &Path) -> Result<Value> {
     let project = scoped(project, &snapshot.root)?;
     let current = status(&project, &dependencies(&project, &snapshot)?)?;
     if current["status"] == "approved" {
-        verify_complete(&snapshot)?;
+        let proof = verify_complete(&snapshot)?;
+        check_publication(&project, &snapshot, &proof)?;
     }
     Ok(current)
 }
@@ -285,6 +267,50 @@ fn verify_complete(snapshot: &Snapshot) -> Result<Value> {
         "A page repair differs from the published book revision"
     );
     Ok(proof)
+}
+
+fn check_publication(project: &Path, snapshot: &Snapshot, proof: &Value) -> Result<()> {
+    publication_coverage::require_current(project, snapshot)?;
+    ensure!(
+        proof["reader_language"]["status"] == "screened",
+        "Final publication requires current English reader-text validation"
+    );
+    Ok(())
+}
+
+pub fn record_repair(project: &Path, book: &Path, finding: &str, worker: &str) -> Result<Value> {
+    ensure!(
+        !finding.trim().is_empty() && !worker.trim().is_empty(),
+        "Finding and worker identifiers are required"
+    );
+    let snapshot = Snapshot::open(book)?;
+    let project = scoped(project, &snapshot.root)?;
+    let deps = dependencies(&project, &snapshot)?;
+    let (parent, mut events) = read_history(&project)?;
+    let rounds = events
+        .iter()
+        .filter(|event| {
+            event["book_scope"] == deps.book_scope
+                && event["decision"] == "repair"
+                && event["finding"] == finding
+        })
+        .count();
+    ensure!(
+        rounds < 3,
+        "Repair budget exhausted; external review required"
+    );
+    let event = json!({
+        "book_scope":deps.book_scope, "book_digest":deps.book_digest,
+        "dependency_sha256":digest(&deps)?, "decision":"repair",
+        "finding":finding, "worker":worker.trim(), "round":rounds+1
+    });
+    events.push(event.clone());
+    builder_store::publish(
+        &project.join("reviews/history"),
+        &events,
+        Some(parent.as_deref().unwrap_or("")),
+    )?;
+    Ok(event)
 }
 
 pub fn record_review(
@@ -318,21 +344,20 @@ pub fn record_review(
         "Expected specific review observations"
     );
     let (parent, mut events) = read_history(&project)?;
+    let repairs = active_repairs(&events, &deps.book_scope);
     if decision == "approved" {
+        check_publication(&project, &snapshot, &structural)?;
         ensure!(
-            !events
-                .iter()
-                .rev()
-                .filter(|item| item["book_digest"] == deps.book_digest)
-                .take_while(|item| item["decision"] != "approved")
-                .any(|item| item["decision"] == "repair" && item["worker"] == reviewer),
+            !repairs.iter().any(|item| item["worker"]
+                .as_str()
+                .is_some_and(|worker| worker.trim().eq_ignore_ascii_case(reviewer.trim()))),
             "A repair requires a distinct reviewer"
         );
     }
     builder_store::asset(&project, &serde_json::to_vec(&deps)?)?;
-    let receipt = json!({"book_digest":deps.book_digest,"dependency_sha256":dependency_sha256,
+    let receipt = json!({"book_scope":deps.book_scope,"book_digest":deps.book_digest,"dependency_sha256":dependency_sha256,
         "reviewer":reviewer,"decision":decision,"evidence_sha256":builder_store::asset(&project,evidence)?,
-        "structural":structural});
+        "structural":structural,"repair_lineage":repairs});
     ensure!(
         digest(&dependencies(&project, &snapshot)?)? == dependency_sha256,
         "Publication dependencies changed during review"
@@ -351,10 +376,15 @@ pub struct PublicationApproval {
     project: PathBuf,
     snapshot: Snapshot,
     dependency_sha256: String,
+    plans: BTreeMap<String, String>,
 }
 impl PublicationApproval {
     pub fn book(&self) -> &Path {
         &self.snapshot.root
+    }
+
+    pub(crate) fn supplement_digest(&self, name: &str) -> Option<&str> {
+        self.plans.get(name).map(String::as_str)
     }
 
     pub fn check_current(&self) -> Result<()> {
@@ -379,10 +409,13 @@ pub fn require_publication_approval(project: &Path, book: &Path) -> Result<Publi
         "Final publication requires current editorial approval ({})",
         state["status"]
     );
-    verify_complete(&snapshot)?;
+    let proof = verify_complete(&snapshot)?;
+    check_publication(&project, &snapshot, &proof)?;
+    let dependency_sha256 = digest(&deps)?;
     Ok(PublicationApproval {
         project,
         snapshot,
-        dependency_sha256: digest(&deps)?,
+        dependency_sha256,
+        plans: deps.plans,
     })
 }

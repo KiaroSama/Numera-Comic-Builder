@@ -1,6 +1,6 @@
 use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
 use anyhow::{Context, Result, ensure};
-use builder_render::{ComposedPage, FontFace, paint_shell, raster::Raster};
+use builder_render::{ComposedPage, FontFace, ReaderTextEvidence, paint_shell, raster::Raster};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
 use std::{
@@ -182,10 +182,50 @@ fn replay_region(
         height: b - y,
     });
     ensure!(
+        r.text.trim().is_empty() || extent.is_some(),
+        "Text region {} has no visible glyph ink",
+        r.region_id
+    );
+    ensure!(
         extent == r.raster_support_px,
         "Recorded support bounds differ from actual glyphs"
     );
     Ok(())
+}
+
+fn reader_language(map: &Map) -> Result<Value> {
+    let mut conflicts = Vec::new();
+    let mut missing_evidence = Vec::new();
+    for region in &map.regions {
+        let expected = ReaderTextEvidence::assess(&region.text);
+        if let Some(recorded) = &region.reader_text_evidence {
+            ensure!(
+                expected.as_ref() == Some(recorded) && region.language == recorded.language(),
+                "Reader-text evidence differs from the current text in region {}",
+                region.region_id
+            );
+        } else {
+            ensure!(
+                matches!(region.language.as_str(), "en" | "und"),
+                "Invalid reader language label in region {}",
+                region.region_id
+            );
+            if expected.is_some() {
+                missing_evidence.push(&region.region_id);
+            }
+        }
+        if expected.is_some_and(|e| e.has_script_conflict()) {
+            conflicts.push(&region.region_id);
+        }
+    }
+    let status = if !conflicts.is_empty() {
+        "script_conflict"
+    } else if !missing_evidence.is_empty() {
+        "needs_review"
+    } else {
+        "screened"
+    };
+    Ok(json!({"status":status,"script_conflicts":conflicts,"missing_evidence":missing_evidence}))
 }
 
 fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value> {
@@ -257,14 +297,16 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Original artwork dimensions differ"
     );
     let mut ids = HashSet::new();
+    let mut ink_at_canvas_edge = Vec::new();
+    let language = reader_language(&map)?;
     for (i, r) in map.regions.iter().enumerate() {
         ensure!(
             model::valid_id(&r.region_id) && ids.insert(&r.region_id),
             "Invalid or duplicate region ID"
         );
         ensure!(
-            r.reading_order == i + 1 && r.language == "en" && r.bounds_px.fits(p.width, p.height),
-            "Invalid region order, language or geometry"
+            r.reading_order == i + 1 && r.bounds_px.fits(p.width, p.height),
+            "Invalid region order or geometry"
         );
         ensure!(
             r.tail.is_none_or(|[x, y]| x < p.width && y < p.height),
@@ -305,6 +347,11 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         };
         replay_region(r, font, &mut canvas, &mut support, occlusion.as_ref())
             .with_context(|| format!("Region {}", r.region_id))?;
+        if r.raster_support_px.is_some_and(|b| {
+            b.x == 0 || b.y == 0 || b.x + b.width == p.width || b.y + b.height == p.height
+        }) {
+            ink_at_canvas_edge.push(&r.region_id);
+        }
     }
     ensure!(
         support == mask.pixels,
@@ -349,7 +396,8 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         }
     };
     Ok(
-        json!({"page_id":p.id,"revision":p.revision,"changed_pixels":changed,"unmasked_changed_pixels":0,"regions":map.regions.len(),"page_pointer":pointer_state}),
+        json!({"page_id":p.id,"revision":p.revision,"changed_pixels":changed,"unmasked_changed_pixels":0,
+            "regions":map.regions.len(),"page_pointer":pointer_state,"reader_language":language,"ink_at_canvas_edge":ink_at_canvas_edge}),
     )
 }
 
@@ -362,8 +410,23 @@ pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
         .map(|p| check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)))
         .collect::<Result<Vec<_>>>()?;
     s.finish()?;
+    let language = if pages
+        .iter()
+        .any(|page| page["reader_language"]["status"] == "script_conflict")
+    {
+        "script_conflict"
+    } else if pages
+        .iter()
+        .any(|page| page["reader_language"]["status"] == "needs_review")
+    {
+        "needs_review"
+    } else {
+        "screened"
+    };
     Ok(
-        json!({"schema_version":1,"status":"verified","book_sha256":builder_render::raster::sha(&s.book_bytes),"page_count":pages.len(),"pages":pages}),
+        json!({"schema_version":1,"status":"verified","book_sha256":builder_render::raster::sha(&s.book_bytes),
+        "page_count":pages.len(),"pages":pages,
+        "reader_language":{"status":language,"target_language":ReaderTextEvidence::TARGET_LANGUAGE}}),
     )
 }
 pub fn verify(book_dir: &Path) -> Result<Value> {

@@ -101,7 +101,7 @@ fn write_plan(root: &Path, names: &[&str]) -> Result<PathBuf> {
     let pages: Vec<_> = names
         .iter()
         .map(|&name| {
-            json!({"id":name,"art":"art.png","source_pages":[1],"regions":[{
+            json!({"id":name,"art":"art.png","source_pages":[],"regions":[{
                 "id":"question","kind":"on_art_text","text":"Why did you stay?",
                 "x":10,"y":10,"w":380,"h":100,"font_size":26,"min_font_size":26,"font_face":name
             }]})

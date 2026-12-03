@@ -73,6 +73,9 @@ pub fn reference(
         ["identity", "costume", "location", "prop", "pose", "style"].contains(&role.as_str()),
         "Unknown reference role"
     );
+    if locked && role == "identity" {
+        builder_host::validate_identity_window(from.as_deref(), until.as_deref())?;
+    }
     ensure!(
         fs::metadata(input)?.len() <= 128 * 1024 * 1024,
         "Reference exceeds the size limit"
@@ -142,23 +145,5 @@ pub fn review(
     builder_delivery::record_review(root, book, reviewer, decision, &fs::read(evidence)?)
 }
 pub fn repair(root: &Path, book: &Path, finding: &str, worker: &str) -> Result<Value> {
-    ensure!(
-        !finding.trim().is_empty() && !worker.trim().is_empty(),
-        "Finding and worker identifiers are required"
-    );
-    let dir = root.join("reviews/history");
-    let (old, mut all) = state(&dir)?;
-    let entries = all.as_array_mut().context("Invalid review history")?;
-    let rounds = entries
-        .iter()
-        .filter(|x| x["decision"] == "repair" && x["finding"] == finding)
-        .count();
-    ensure!(
-        rounds < 3,
-        "Repair budget exhausted; external review required"
-    );
-    let event = json!({"book_digest":fingerprint(book)?,"decision":"repair","finding":finding,"worker":worker,"round":rounds+1});
-    entries.push(event.clone());
-    builder_store::publish(&dir, &all, Some(old.as_deref().unwrap_or("")))?;
-    Ok(event)
+    builder_delivery::record_repair(root, book, finding, worker)
 }

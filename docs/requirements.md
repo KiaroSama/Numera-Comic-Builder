@@ -46,13 +46,32 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | A13 | Lossy PDF presets resize and encode delivery copies. The export receipt records the chosen preset and output; verify individual page dimensions and JPEG parameters when auditing a particular edition. |
 | A14 | PDF uses a file writer, checked PDF offsets and a temporary output. Peak memory still depends on a decoded page. Large-volume benchmarks, cancellation timing and disk-full injection require dedicated runs. |
 | A15 | Native export tests own CBZ/EPUB order and entries. Delivery verifies webtoon image/JSON pairs and adjusts coordinates and effect origins for each slice. Independent reading-app coverage remains open. |
-| A16 | Review evidence binds to a book digest and named reviewer. Repair self-approval is rejected by the review workflow. Independent identity and broader proposal provenance require external evidence. |
-| A17 | The store compares expected revisions and composition publishes a final book index. Interrupted pointer diagnostics have a regression case. Automatic invalidation of every source/bible dependent is incomplete. |
+| A16 | Review evidence binds to an exact book and dependency digest. Unresolved repair ownership follows the book into a replacement revision. Reviewer identity is declared locally. |
+| A17 | The store compares expected revisions and composition publishes a final book index. Interrupted pointer diagnostics have a regression case. Final approval rechecks the current coverage and the supported editable supplements. |
 | A18 | The device checker reports backend, compares paired sample changes and handles forced-GPU failure. Hardware equivalence needs a run on a named device. |
 | A19 | A package allowlist and five format manifests are checked. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
-| A20 | CLI logging records operational events. A comprehensive redaction test across credentials, signed URLs, private source and transitive host errors remains open. |
+| A20 | CLI logging records operational events. Regression cases exercise signed-URL, credential and input redaction on the CLI and MCP boundaries. Keep operational logs private. |
 | A21 | Installer tests cover portable ownership and transaction recovery. Real Windows Unicode paths, a locked executable and relocation need platform-specific evidence. |
 | A22 | Artifact acceptance records original bytes, provenance class, route and hashes. A named model claim requires its real service evidence. A fixture or manual import cannot establish that claim. |
+
+## Re-audit regression map
+
+| Finding | Expected behavior and regression |
+| --- | --- |
+| RA-01 | Final source-linked publication needs typed current source, reading and plan coverage, checked against the composed page links. See `builder-delivery/tests/publication.rs` and the CLI workflow fixture. |
+| RA-02 | A changed supported editable supplement invalidates approval. Export checks the bytes it actually writes. See the publication and MCP protocol fixtures. |
+| RA-03 | Changing the book cannot remove an active repair worker from the independent review check. See the publication lineage test. |
+| RA-04 | Image-only Word and RTF input exposes an image-bound OCR review region. See `builder-io/tests/document_review.rs`. |
+| RA-05 | Prepared requests and payloads honor the current locked identity, applicable story position and operator exception. See `builder-host/tests/identity_authority.rs`. |
+| RA-06 | Nested text boxes retain their own paragraphs and expose uncertain placement for review. See the document review fixtures. |
+| RA-07 | EPUB ruby base and annotations retain distinct evidence and a reviewable reading. See the document review fixtures. |
+| RA-08 | Whole-page and panel candidates are checked against typed route limits before selection. See `builder-host/tests/story_geometry.rs`. |
+| RA-09 | Active SFX has visible glyph ink after transform and masking. See `builder-delivery/tests/reader_text_contract.rs`. |
+| RA-10 | Final delivery requires current exact-text script evidence and editorial approval. See the reader-text fixture. |
+| RA-11 | A false device comparison preserves its JSON and returns exit 5. Explicit unavailable hardware returns exit 3. See `numera-comic-builder-cli/tests/runtime_contracts.rs`. |
+| RA-12 | CLI, MCP, and provider error paths sanitize diagnostics. Project events keep a 1 MiB active log and up to three rotated archives. See the runtime, protocol and diagnostics fixtures. |
+
+These tests use synthetic source and art. See the final commit's workflow for the exact build and test results. Actual provider accounts, hardware execution, whole novel faithfulness and reader judgment require separate evidence.
 
 ## Character sheet acceptance
 

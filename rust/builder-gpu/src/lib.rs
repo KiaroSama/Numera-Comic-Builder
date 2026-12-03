@@ -4,9 +4,27 @@ mod read;
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-use std::{path::Path, time::Instant};
+use std::{fmt, path::Path, time::Instant};
 
 const TILE_PIXELS: usize = 16_384;
+
+/// Hardware failures that require a distinct outcome from a page comparison.
+#[derive(Debug)]
+pub enum DeviceFailure {
+    Unavailable,
+    Comparison,
+}
+
+impl fmt::Display for DeviceFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Unavailable => "No usable hardware compute adapter is available",
+            Self::Comparison => "The hardware page comparison failed",
+        })
+    }
+}
+
+impl std::error::Error for DeviceFailure {}
 
 struct Pixel([u32; 5]);
 impl Pixel {
@@ -70,11 +88,11 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
     } else {
         match backend::Hardware::open() {
             Ok(gpu) => Some(gpu),
-            Err(e) if device == "auto" => {
-                fallback = Some(format!("{e:#}"));
+            Err(_) if device == "auto" => {
+                fallback = Some(DeviceFailure::Unavailable.to_string());
                 None
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.context(DeviceFailure::Unavailable)),
         }
     };
     let adapter = hardware.as_ref().map(|g| g.info.clone());
@@ -88,15 +106,15 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
                     gpu_tiles += 1;
                     counts
                 }
-                Err(e) if device == "auto" => {
+                Err(_) if device == "auto" => {
                     fallback = Some(format!(
-                        "Hardware comparison failed at pixel {offset}: {e:#}"
+                        "Hardware comparison failed at pixel {offset}. The comparison continued on the CPU."
                     ));
                     hardware = None;
                     cpu_tiles += 1;
                     cpu_count(tile)
                 }
-                Err(e) => return Err(e),
+                Err(e) => return Err(e.context(DeviceFailure::Comparison)),
             }
         } else {
             cpu_tiles += 1;

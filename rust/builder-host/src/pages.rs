@@ -223,36 +223,63 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
             "Declared page cast differs from the union of visible panel casts"
         );
     }
-    let full =
+    let whole_eligible =
         refs.len() <= capacity && !different_states && spec.panels.iter().all(|p| p.crop.is_none());
-    ensure!(
-        full || base
-            .geometry
-            .as_ref()
-            .is_none_or(|geometry| !geometry.has_panel_edge()),
-        "Visible panel-edge planning requires a whole-page original"
-    );
-    ensure!(
-        full || spec.crop.is_none(),
-        "A page-wide crop cannot be applied to a split page"
-    );
-    if full {
+    let mut full = false;
+    let mut whole_error = None;
+    if whole_eligible {
         let mut r = base.clone();
         r.references = refs;
         r.prompt = scene_prompt;
         set_cast(&mut r, cast.into_values().collect());
         check_request(&r, root)?;
         cast_gate::instructions(&r, l, root)?;
-        parts = vec![part(
-            &r,
-            [0, 0, r.canvas.width, r.canvas.height],
-            spec.crop,
-            spec.panels.iter().map(|p| p.id.clone()).collect(),
-        )?];
-        jobs = vec![r];
+        match crate::provider::check_transport(&r, root) {
+            Ok(()) => {
+                parts = vec![part(
+                    &r,
+                    [0, 0, r.canvas.width, r.canvas.height],
+                    spec.crop,
+                    spec.panels.iter().map(|p| p.id.clone()).collect(),
+                )?];
+                jobs = vec![r];
+                full = true;
+            }
+            Err(error)
+                if error
+                    .downcast_ref::<crate::ProviderPreflightError>()
+                    .is_some_and(|e| {
+                        matches!(
+                            e.code(),
+                            "unsupported_provider_canvas"
+                                | "unsupported_provider_references"
+                                | "provider_reference_payload_too_large"
+                        )
+                    }) =>
+            {
+                whole_error = Some(error)
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !full {
+        let split_error = if base.geometry.as_ref().is_some_and(|g| g.has_panel_edge()) {
+            Some("Visible panel-edge planning requires a whole-page original")
+        } else if spec.crop.is_some() {
+            Some("A page-wide crop cannot be applied to a split page")
+        } else {
+            None
+        };
+        if let Some(message) = split_error {
+            return Err(whole_error
+                .map_or_else(|| anyhow::anyhow!(message), |error| error.context(message)));
+        }
+        for request in &jobs {
+            crate::provider::check_transport(request, root)?;
+        }
     }
     for request in &jobs {
-        crate::provider::check_transport(request, root)?;
+        crate::authority::resolve(request, l, root)?;
     }
     for p in &parts {
         ensure!(
@@ -354,6 +381,7 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
             );
             check_request(&job.request, root)?;
             cast_gate::instructions(&job.request, l, root)?;
+            crate::authority::require_current(&job, l, root)?;
             let result = job.result.as_ref().context("Missing accepted job result")?;
             let path = result["original"]
                 .as_str()

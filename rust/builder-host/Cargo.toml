@@ -8,6 +8,7 @@ description = "Durable image job exchange for Numera Comic Builder"
 [dependencies]
 builder-io = { path = "../builder-io" }
 builder-render = { path = "../builder-render" }
+builder-store = { path = "../builder-store" }
 hex = "0.4"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

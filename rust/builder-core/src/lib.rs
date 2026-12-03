@@ -1,15 +1,11 @@
 //! Source evidence and editorial coverage contracts, independent of rendering and transport.
+mod coverage;
 mod storyboard;
+pub use coverage::{CoverageReport, PageLink, audit, audit_current, page_links, review_coverage};
 pub use storyboard::storyboard;
 
-use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
-    fs,
-    path::Path,
-};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceIndex {
@@ -124,85 +120,4 @@ impl SourceIndex {
             }
         }
     }
-}
-
-/// A page link is weaker evidence than an explicit mapping to an individual span.
-pub fn audit(index: &SourceIndex, plan: &Path) -> Result<Value> {
-    let plan: Value = serde_json::from_slice(&fs::read(plan)?)?;
-    let pages = plan
-        .get("pages")
-        .and_then(Value::as_array)
-        .context("Plan requires an ordered pages array")?;
-    ensure!(!pages.is_empty(), "Plan contains no pages");
-    let valid_pages: BTreeSet<_> = index.pages.iter().map(|p| p.number).collect();
-    let valid_spans: BTreeSet<_> = index
-        .pages
-        .iter()
-        .flat_map(|p| p.spans.iter().map(|s| s.id.as_str()))
-        .collect();
-    let span_pages: BTreeMap<_, _> = index
-        .pages
-        .iter()
-        .flat_map(|p| p.spans.iter().map(move |span| (span.id.as_str(), p.number)))
-        .collect();
-    let mut linked_pages = BTreeSet::new();
-    let mut linked_spans = BTreeSet::new();
-    let mut ids = HashSet::new();
-    for page in pages {
-        let id = page
-            .get("id")
-            .and_then(Value::as_str)
-            .context("Missing manga page ID")?;
-        ensure!(
-            !id.trim().is_empty() && ids.insert(id),
-            "Empty or duplicate manga page ID: {id}"
-        );
-        let nums = page
-            .get("source_pages")
-            .and_then(Value::as_array)
-            .context("Each manga page requires source_pages")?;
-        ensure!(!nums.is_empty(), "Manga page {id} has no source pages");
-        let mut scope = BTreeSet::new();
-        for n in nums {
-            let n = n
-                .as_u64()
-                .and_then(|v| usize::try_from(v).ok())
-                .context("Invalid source page number")?;
-            ensure!(
-                valid_pages.contains(&n),
-                "Page {id} references source page {n} outside the selected range"
-            );
-            linked_pages.insert(n);
-            scope.insert(n);
-        }
-        if let Some(spans) = page.get("source_span_ids") {
-            for span in spans
-                .as_array()
-                .context("source_span_ids must be an array")?
-            {
-                let span = span.as_str().context("Invalid source span identifier")?;
-                ensure!(valid_spans.contains(span), "Unknown source span {span}");
-                ensure!(
-                    scope.contains(span_pages.get(span).context("Missing span source page")?),
-                    "Manga page {id} links span {span} outside its declared source pages"
-                );
-                linked_spans.insert(span);
-            }
-        }
-    }
-    let unresolved: Vec<_> = index
-        .pages
-        .iter()
-        .flat_map(|p| {
-            p.review_regions
-                .iter()
-                .filter(|r| r.resolution.is_none())
-                .map(|r| &r.id)
-        })
-        .collect();
-    let missing_pages: Vec<_> = valid_pages.difference(&linked_pages).copied().collect();
-    let missing_spans: Vec<_> = valid_spans.difference(&linked_spans).copied().collect();
-    Ok(
-        json!({"source_digest":index.source_digest,"source_page_count":valid_pages.len(),"mapped_source_pages":linked_pages.len(),"unmapped_pages":missing_pages,"source_span_count":valid_spans.len(),"mapped_source_spans":linked_spans.len(),"unmapped_span_ids":missing_spans,"pending_regions":unresolved,"editorial_status":"needs_independent_review"}),
-    )
 }

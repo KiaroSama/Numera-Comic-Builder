@@ -9,6 +9,7 @@ anyhow = "1"
 builder-delivery = { path = "../builder-delivery" }
 builder-export = { path = "../builder-export" }
 builder-render = { path = "../builder-render" }
+builder-store = { path = "../builder-store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

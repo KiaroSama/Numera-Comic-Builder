@@ -1,6 +1,7 @@
 //! File-backed exchange between a book project and its image-generation host.
 mod art_review;
 mod artifact;
+mod authority;
 mod cast;
 mod cast_gate;
 mod cast_types;
@@ -25,9 +26,10 @@ use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
 pub use art_review::art_review;
 pub use artifact::accept;
+pub use authority::{approve_identity_override, validate_identity_window};
 pub use cast::{cast_list, cast_register, cast_review};
 pub use human_review::{approval_packet, human_approve};
-pub use local::submit_local;
+pub use local::{UnresolvedSubmission, submit_local};
 pub use pages::{page_assets, page_preflight, page_prepare};
 pub use provider::{ProviderPreflightError, provider_request};
 pub use quota::{budget_status, configure_budget};
@@ -71,6 +73,10 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     if let Some(s) = &req.panel {
         ensure!(valid_id(s), "Invalid panel identifier");
     }
+    ensure!(
+        req.story_position.is_none_or(|position| position > 0),
+        "Story position must be positive"
+    );
     ensure!(
         req.revision > 0 && !req.prompt.trim().is_empty() && req.prompt.len() <= 64_000,
         "Missing revision or invalid prompt length"
@@ -178,17 +184,20 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
             check_request(&req, root)?;
             cast_gate::instructions(&req, l, root)?;
         }
+        authority::require_current(job, l, root)?;
         return current(l, &req.job_id);
     }
     check_request(&req, root)?;
     quota::check_identity(l, &req)?;
     provider::check_transport(&req, root)?;
     cast_gate::instructions(&req, l, root)?;
+    let identity_authority = authority::resolve(&req, l, root)?;
     quota::bind(l, root, &req)?;
     let job = Job {
         prompt_sha256: sha(req.prompt.as_bytes()),
         request: req,
         request_sha256: hash,
+        identity_authority,
         state: State::Prepared,
         attempt: 0,
         updated_unix_s: timestamp()?,
@@ -247,6 +256,7 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                     check_request(&job.request, root)?;
                     provider::check_submission(&job.request, root)?;
                     cast_gate::instructions(&job.request, l, root)?;
+                    authority::require_current(&job, l, root)?;
                     quota::reserve(l, &job, root)?;
                     job.attempt += 1;
                     job.handle = None;

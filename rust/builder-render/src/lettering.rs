@@ -387,14 +387,27 @@ pub fn letter(
             painted = true;
         }
     }
+    ensure!(
+        r.text.trim().is_empty() || painted,
+        "Text region {} has no visible glyph ink",
+        r.id
+    );
     let support = painted.then(
         || json!({"x":bounds.0,"y":bounds.1,"width":bounds.2-bounds.0,"height":bounds.3-bounds.1}),
     );
-    let mut record = json!({"region_id":r.id,"panel_id":r.panel_id,"kind":r.kind,"speaker":r.speaker,"text":r.text,"language":"en","reading_order":order+1,
+    let evidence = crate::ReaderTextEvidence::assess(&r.text);
+    let language = evidence.as_ref().map_or(
+        crate::ReaderTextEvidence::TARGET_LANGUAGE,
+        crate::ReaderTextEvidence::language,
+    );
+    let mut record = json!({"region_id":r.id,"panel_id":r.panel_id,"kind":r.kind,"speaker":r.speaker,"text":r.text,"language":language,"reading_order":order+1,
        "bounds_px":{"x":r.x,"y":r.y,"width":r.w,"height":r.h},"raster_support_px":support,"font_sha256":font.hash,"font_size_px":layout.size,
        "line_height_px":layout.leading,"lines":layout.lines,"alignment":r.align.as_deref().unwrap_or("center"),"transform":r.effect.as_ref().map_or_else(||json!([1,0,0,1,0,0]),|e|json!({"homography":e.matrix,"local_origin":[r.x,r.y],"bend_px":e.bend_px,"outline_px":e.outline_px,"outline_ink":e.outline_ink})),"ink":r.ink.unwrap_or(19),
        "tail":r.tail_x.zip(r.tail_y),"shell":shell_name(r),"corner_radius":if r.balloon_shape.is_some(){0.0}else{radius(r)},"z_index":order+1,
        "source_pages":r.source_pages,"source_span_ids":r.source_span_ids,"beat_ids":r.beat_ids});
+    if let Some(evidence) = evidence {
+        record["reader_text_evidence"] = json!(evidence);
+    }
     if let Some(shape) = r.balloon_shape {
         record["balloon_shape"] = json!(shape);
     }

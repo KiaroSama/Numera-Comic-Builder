@@ -5,11 +5,22 @@ use crate::{accept, current, observed};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
+use std::{fmt, io::Write};
 use tempfile::NamedTempFile;
 use url::{Host, Url};
+
+#[derive(Debug)]
+pub struct UnresolvedSubmission;
+
+impl fmt::Display for UnresolvedSubmission {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Existing attempt needs reconciliation before retrying")
+    }
+}
+
+impl std::error::Error for UnresolvedSubmission {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,9 +91,7 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
         Ok(v) => v,
         Err(e) => {
             observed(project, id, make_obs(State::UnknownOutcome, None), false)?;
-            return Err(e.context(
-                "Existing attempt needs reconciliation; a new submission was not issued",
-            ));
+            return Err(e.context(UnresolvedSubmission));
         }
     };
     let saved = observed(

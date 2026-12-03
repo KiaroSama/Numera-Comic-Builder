@@ -205,6 +205,15 @@ pub enum RefAction {
         #[arg(long)]
         locked: bool,
     },
+    /// Record a human-approved identity exception for the exact drawing request.
+    Override {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        human_id: String,
+        #[arg(long)]
+        reason: String,
+    },
     List,
 }
 #[derive(Subcommand)]

@@ -89,6 +89,45 @@ fn framing_recovers_after_a_malformed_or_oversized_line() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn tool_diagnostics_hide_sensitive_values_and_keep_the_failed_check() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    fs::write(root.join("project.json"), b"{}")?;
+    fs::create_dir(root.join("book"))?;
+    let invalid_book = json!({
+        "schema_version":1,
+        "title":"Diagnostics fixture",
+        "dpi":300.0,
+        "pages":[{
+            "id":"Authorization: Bearer fixture-value",
+            "title":"",
+            "revision":"",
+            "width":1,
+            "height":1,
+            "source_pages":[],
+            "clean":"",
+            "lettered":"",
+            "text_map":"",
+            "clean_sha256":"",
+            "lettered_sha256":""
+        }]
+    });
+    fs::write(
+        root.join("book/book.json"),
+        serde_json::to_vec(&invalid_book)?,
+    )?;
+    let mut messages = hello();
+    messages.push(tool(2, "verify", json!({})));
+    let replies = run(root, None, &messages)?;
+    let result = &replies[1]["result"];
+    assert_eq!(result["isError"], true);
+    let diagnostic = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(diagnostic.contains("Invalid or duplicate page ID"));
+    assert!(!diagnostic.contains("fixture-value"));
+    Ok(())
+}
+
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn export_requires_bound_subdirectory_and_safe_new_filename() -> Result<()> {
@@ -162,8 +201,10 @@ fn authorized_export_uses_shared_writer_and_preserves_original_asset_bytes() -> 
     let spec = root.join("compose.json");
     fs::write(
         &spec,
-        serde_json::to_vec(&json!({"title":"Protocol fixture","dpi":144,
-        "pages":[{"id":"p1","art":"one.png","source_pages":[1]}]}))?,
+        serde_json::to_vec(
+            &json!({"title":"Protocol fixture","publication_mode":"manual","dpi":144,
+        "pages":[{"id":"p1","art":"one.png","source_pages":[1]}]}),
+        )?,
     )?;
     builder_render::compose(&spec, &book)?;
     let mut messages = hello();
@@ -180,5 +221,14 @@ fn authorized_export_uses_shared_writer_and_preserves_original_asset_bytes() -> 
         fs::read(book.join(&index.pages[0].lettered))?
     );
     assert_eq!(fs::read(asset)?, original);
+    fs::create_dir(book.join("plans"))?;
+    fs::write(book.join("plans/continuity.json"), b"{}")?;
+    let mut stale = hello();
+    stale.push(tool(2, "export", json!({"filename":"unreviewed.png"})));
+    assert_eq!(
+        run(root, Some(Path::new("exports")), &stale)?[1]["result"]["isError"],
+        true
+    );
+    assert!(!root.join("exports/unreviewed.png").exists());
     Ok(())
 }

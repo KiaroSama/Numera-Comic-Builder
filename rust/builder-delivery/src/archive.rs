@@ -71,7 +71,12 @@ fn copy_hash(mut from: impl Read, mut to: impl Write) -> Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
+fn editable(
+    s: &Snapshot,
+    z: &mut Packet<'_>,
+    kind: &str,
+    approval: &crate::PublicationApproval,
+) -> Result<()> {
     z.bytes("book.json", &s.book_bytes)?;
     let mut fonts = BTreeSet::new();
     let mut notices = BTreeSet::new();
@@ -129,20 +134,15 @@ fn editable(s: &Snapshot, z: &mut Packet<'_>, kind: &str) -> Result<()> {
         s.book.composition.as_ref().unwrap_or(&fallback),
     )?;
     let mut supplementary = Vec::new();
-    for n in [
-        "bibles/characters.json",
-        "bibles/locations.json",
-        "bibles/props.json",
-        "bibles/style.json",
-        "plans/story.json",
-        "plans/coverage.json",
-        "plans/storyboard.json",
-        "plans/continuity.json",
-    ] {
-        if s.root.join(n).exists() {
-            let file = s.path(n)?;
-            let _: Value = model::read_json(&file)?;
-            z.file(n, &file)?;
+    for &n in model::EDITABLE_SUPPLEMENTS {
+        if let Some(expected) = approval.supplement_digest(n) {
+            let bytes = fs::read(s.path(n)?)?;
+            ensure!(
+                raster::sha(&bytes) == expected,
+                "Publication supplement changed: {n}"
+            );
+            let _: Value = serde_json::from_slice(&bytes)?;
+            z.bytes(n, &bytes)?;
             supplementary.push(n);
         }
     }
@@ -168,7 +168,7 @@ pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) 
     if kind == "webtoon" {
         webtoon::write(&s, &mut z, parent)?
     } else {
-        editable(&s, &mut z, kind)?
+        editable(&s, &mut z, kind, approval)?
     }
     let expected = z.finish()?;
     tmp.as_file().sync_all()?;

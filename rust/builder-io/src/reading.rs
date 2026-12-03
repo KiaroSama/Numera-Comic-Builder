@@ -1,4 +1,4 @@
-//! Alternate PDF readings for explicit comparison against the source page.
+//! Alternate readings for explicit comparison against the source page.
 use super::*;
 use builder_core::ReadingCandidate;
 use pdf_oxide::{PdfDocument, layout::TextChar};
@@ -24,7 +24,7 @@ pub(super) fn collect(doc: &PdfDocument, index: usize, page: &mut SourcePage, ro
     }
 }
 
-fn add(page: &mut SourcePage, text: String, method: &str) {
+pub(super) fn add(page: &mut SourcePage, text: String, method: &str) {
     if text.trim().is_empty() || page.reading_candidates.iter().any(|c| c.text == text) {
         return;
     }

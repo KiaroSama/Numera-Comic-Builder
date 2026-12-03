@@ -1,4 +1,6 @@
 //! Content-addressed project files and crash-safe revision publication.
+mod diagnostics;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -8,6 +10,8 @@ use std::{
     path::Path,
 };
 use tempfile::NamedTempFile;
+
+pub use diagnostics::sanitize_diagnostic;
 
 pub fn digest(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))

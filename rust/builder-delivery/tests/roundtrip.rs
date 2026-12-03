@@ -31,7 +31,7 @@ fn fixture(root: &Path) -> Result<std::path::PathBuf> {
     fs::write(
         &plan,
         serde_json::to_vec(&json!({
-        "title":"Proof","pages":[{"id":"p1","art":"original.png","source_pages":[4],"regions":[
+        "title":"Proof","publication_mode":"manual","pages":[{"id":"p1","art":"original.png","source_pages":[4],"regions":[
           {"id":"r1","panel_id":"panel1","kind":"dialogue","text":"Look.","x":10,"y":12,"w":160,"h":72,
           "tail_x":70,"tail_y":115,"font_size":18,"min_font_size":14},
           {"id":"s1","kind":"sfx","text":"CLACK","x":25,"y":84,"w":155,"h":42,"font_size":22,

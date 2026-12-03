@@ -8,6 +8,8 @@ pub use grayscale::grayscale_reference_png;
 mod layout;
 mod lettering;
 mod output;
+mod reader_text;
+pub use reader_text::ReaderTextEvidence;
 mod revision;
 mod text_sheets;
 pub use effects::{TextEffect, render as paint_text_effect};
@@ -87,6 +89,13 @@ fn default_dpi() -> f64 {
 fn default_direction() -> String {
     "rtl".to_owned()
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationMode {
+    Manual,
+    SourceLinked,
+}
+
 #[derive(Deserialize)]
 pub struct CompositionInput {
     pub title: String,
@@ -95,6 +104,7 @@ pub struct CompositionInput {
     #[serde(default = "default_dpi")]
     pub dpi: f64,
     pub pages: Vec<PageInput>,
+    pub publication_mode: Option<PublicationMode>,
 }
 #[derive(Serialize, Deserialize)]
 struct PageEvidence {
@@ -127,6 +137,8 @@ pub struct Book {
     pub pages: Vec<ComposedPage>,
     #[serde(default)]
     pub composition: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_mode: Option<PublicationMode>,
 }
 pub fn safe_asset(root: &Path, reference: &str) -> Result<std::path::PathBuf> {
     let p = Path::new(reference);
@@ -233,7 +245,10 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         }
         editable.push(page_data);
     }
-    let composition = json!({"title":input.title,"reading_direction":input.reading_direction,"dpi":input.dpi,"pages":editable});
+    let mut composition = json!({"title":input.title,"reading_direction":input.reading_direction,"dpi":input.dpi,"pages":editable});
+    if let Some(mode) = input.publication_mode {
+        composition["publication_mode"] = serde_json::to_value(mode)?;
+    }
     font_dir.ensure_attached()?;
     pages.ensure_attached()?;
     atomic_json(
@@ -246,6 +261,7 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
             dpi: input.dpi,
             pages: entries,
             composition: Some(composition),
+            publication_mode: input.publication_mode,
         },
     )
 }

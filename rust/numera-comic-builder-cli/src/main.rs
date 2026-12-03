@@ -1,32 +1,14 @@
 mod args;
 mod project;
+mod runtime;
 use anyhow::{Context, Result};
 use args::{Cli, Command, Job, RefAction, TextAction};
 use clap::Parser;
+use runtime::{RunLog, Status, error_payload};
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::Path, process::ExitCode};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-fn log(root: &Path, level: &str, message: &str) {
-    let ts = OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_default();
-    let line = json!({"ts":ts,"level":level,"message":message}).to_string();
-    if root.join("project.json").is_file() {
-        let dir = root.join("logs");
-        if fs::create_dir_all(&dir).is_ok()
-            && let Ok(mut file) = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("builder.jsonl"))
-        {
-            let _ = writeln!(file, "{line}");
-        }
-    }
-    if level == "ERROR" || level == "WARNING" {
-        eprintln!("{line}")
-    }
-}
-fn execute(cli: Cli) -> Result<(Value, u8)> {
+use std::{fs, process::ExitCode};
+
+fn execute(cli: Cli) -> Result<(Value, Status)> {
     let root = cli.project;
     let default_book = root.join("book");
     let value = match cli.cmd {
@@ -86,13 +68,18 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 until,
                 locked,
             } => project::reference(&root, character, &input, role, from, until, locked)?,
+            RefAction::Override {
+                manifest,
+                human_id,
+                reason,
+            } => builder_host::approve_identity_override(&root, &manifest, &human_id, &reason)?,
         },
         Command::Plan {
             manifest,
             storyboard,
             beat_brief,
         } => match (manifest, storyboard, beat_brief) {
-            (Some(path), _, _) => builder_core::audit(&builder_io::inspect(&root)?, &path)?,
+            (Some(path), _, _) => builder_core::audit_current(&root, &path)?,
             (_, Some(path), _) => {
                 builder_core::storyboard(&builder_io::inspect(&root)?, &root, &path)?
             }
@@ -145,7 +132,11 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             builder_render::compose(&manifest, &dir)?;
             builder_delivery::verify(&dir)?;
             let review = project::review_state(&root, &dir)?;
-            let state = if review["status"] == "approved" { 0 } else { 4 };
+            let state = if review["status"] == "approved" {
+                Status::Complete
+            } else {
+                Status::Pending
+            };
             return Ok((review, state));
         }
         Command::Text { action } => match action {
@@ -226,7 +217,13 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
         } => {
             #[cfg(feature = "gpu")]
             {
-                builder_gpu::check_page(&clean, &lettered, &mask, &device)?
+                let report = builder_gpu::check_page(&clean, &lettered, &mask, &device)?;
+                let status = if report["valid"] == true {
+                    Status::Complete
+                } else {
+                    Status::Validation
+                };
+                return Ok((report, status));
             }
             #[cfg(not(feature = "gpu"))]
             {
@@ -237,15 +234,26 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
                 );
                 return Ok((
                     json!({"status":"blocked_capability","reason":"Device comparison requires a build with the gpu feature. The verify command includes the CPU reference check."}),
-                    3,
+                    Status::Capability,
                 ));
             }
         }
     };
-    Ok((value, 0))
+    Ok((value, Status::Complete))
 }
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if error.use_stderr() => {
+            eprint!("{}", builder_store::sanitize_diagnostic(&error.to_string()));
+            return Status::InvalidInput.exit();
+        }
+        Err(error) => {
+            print!("{error}");
+            return Status::Complete.exit();
+        }
+    };
+    let log = RunLog::start(&cli.project, &cli.cmd);
     if let Command::Mcp {
         action: args::McpAction::Serve { export_root },
     } = &cli.cmd
@@ -254,48 +262,36 @@ fn main() -> ExitCode {
             Some(path) => builder_mcp::serve_with_exports(&cli.project, path),
             None => builder_mcp::serve(&cli.project),
         };
-        return result.map(|()| ExitCode::SUCCESS).unwrap_or_else(|error| {
-            eprintln!("{error:#}");
-            ExitCode::from(6)
-        });
+        return match result {
+            Ok(()) => {
+                log.finish(Status::Complete, None);
+                Status::Complete.exit()
+            }
+            Err(error) => {
+                let payload = error_payload(&error, Status::Resource);
+                log.finish(Status::Resource, Some(&payload));
+                eprintln!("{payload}");
+                Status::Resource.exit()
+            }
+        };
     }
-    let root = cli.project.clone();
     let compact = cli.json;
-    log(&root, "DEBUG", "Dispatching command");
     match execute(cli) {
-        Ok((v, code)) => {
-            log(
-                &root,
-                if code == 0 { "INFO" } else { "WARNING" },
-                if code == 0 {
-                    "Command completed"
-                } else {
-                    "External review or capability required"
-                },
-            );
+        Ok((v, status)) => {
+            log.finish(status, None);
             if compact {
                 println!("{v}")
             } else {
                 println!("{v:#}")
             }
-            ExitCode::from(code)
+            status.exit()
         }
         Err(e) => {
-            log(&root, "ERROR", "Command failed");
-            let mut payload = json!({"error":format!("{e:#}")});
-            if let Some(reason) = e.downcast_ref::<builder_host::ProviderPreflightError>() {
-                payload["code"] = json!(reason.code());
-                if reason.code() == "provider_capability_unverified" {
-                    payload["status"] = json!("blocked_external");
-                }
-            }
+            let status = Status::from_error(&e);
+            let payload = error_payload(&e, status);
+            log.finish(status, Some(&payload));
             eprintln!("{payload}");
-            let code = if e.downcast_ref::<std::io::Error>().is_some() {
-                6
-            } else {
-                2
-            };
-            ExitCode::from(code)
+            status.exit()
         }
     }
 }

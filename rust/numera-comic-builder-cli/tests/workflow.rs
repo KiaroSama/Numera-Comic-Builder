@@ -203,6 +203,16 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
         .context("Text map path")?;
     let text_map: Value = serde_json::from_slice(&fs::read(book_dir.join(map))?)?;
     assert_eq!(text_map["regions"][0]["source_span_ids"], *spans);
+    fs::create_dir(book_dir.join("plans"))?;
+    write_json(
+        root,
+        "book/plans/story.json",
+        &json!({"source_digest": audit["source_digest"], "pages":[{
+            "id":"p1","source_pages":[1],"source_span_ids":spans
+        }]}),
+    )?;
+    let coverage = run(&["plan", "--manifest", "book/plans/story.json"])?;
+    write_json(root, "book/plans/coverage.json", &coverage)?;
     let review = cli(root, &["resume", "--manifest", manifest], 4)?;
     assert_eq!(review["status"], "needs_review");
     for extension in ["pdf", "cbz", "epub", "zip"] {

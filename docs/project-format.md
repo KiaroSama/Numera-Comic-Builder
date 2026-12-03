@@ -13,8 +13,8 @@ A project directory holds private source material, working decisions and generat
 | `references/history/` | Revisioned references with character ID, role, digest, optional validity interval and lock flag. |
 | `planning/source-work.json` | Worklist for external story planning. Span IDs connect the source to an editorial plan. |
 | `jobs/host/ledger.json` | Cast revisions and reviews, prepared page plans, individual image requests, attempt numbers, provider handles, evidence class and result history. This private file may contain prompts or reference paths. |
-| `reviews/history/` | Review receipts and repair events. Book digest and reviewer identify the applicable decision. |
-| `logs/builder.jsonl` | Timestamped operational events emitted by the CLI in an initialized project. |
+| `reviews/history/` | Review decisions and repair assignments bind the book path, revision, dependencies and reviewer. An approved replacement records the active repair lineage. |
+| `logs/builder.jsonl` | Timestamped, sanitized CLI events for an initialized project. Older entries are kept in a bounded rotation. |
 
 Stage a book from a row-and-panel layout with `layout --plan FILE`. Its returned composition can then be edited directly. [Complete layout and job examples](getting-started.md)
 
@@ -59,6 +59,14 @@ Select a manga face per region with `font_face`. Available choices include `comi
 | `manifest.json`, `index-entry.json` | Edition and map fingerprints, dimensions, pixel characteristics and the index record for the revision. |
 
 Map coordinates start at the upper-left pixel and increase rightward and downward. The declared region `bounds_px` describes the layout rectangle. The ink's `raster_support_px` records `x`, `y`, `width` and `height` after effects. Its right and bottom edges are exclusive. It can extend beyond the layout rectangle. Font assets and their license are under `assets/fonts/` in the composed book.
+
+### Final publication evidence
+
+Source-free files can declare `"publication_mode": "manual"` in the composition. Use it for a manual book that carries page-number labels but has no imported source. Without an explicit mode, source-free editions with no source links remain eligible. A project with an imported source always follows source-linked publication.
+
+The exact story mapping for an imported source is `plans/story.json` in the composed book. It names the source digest and maps each ordered page to retained source pages and spans. The matching `plans/coverage.json` comes from `plan --manifest`. A report includes its schema, extraction revision, selected range, normalized reading digest and the exact plan digest. Final approval recomputes the report and checks that the composed book has the same mapping. Reviewed transcriptions can replace earlier extraction spans while retaining their evidence.
+
+Approval binds any recognized bibles and story, coverage or continuity plans copied into editable delivery. Adding, changing or removing one needs a fresh review. Screened reader-text evidence binds the exact text of each active region. Incompatible script and missing earlier evidence are visible in verification. The editor still checks English meaning and clarity. An active effect needs ink on the canvas after clipping and masking.
 
 The editable ZIP includes the current snapshot, a standalone `composition.json`, maps, masks, fonts and recognized supplementary plans if supplied. It excludes the private source novel, old revisions and provider credentials. A full project backup must also preserve the source, job ledger and editorial histories. [Recovery](recovery.md)
 

@@ -38,7 +38,7 @@ numera-comic-builder --project book inspect
 numera-comic-builder --project book plan
 ```
 
-The inclusive range counts physical PDF pages, including covers. Adjust the format, range, reading direction and eventual number of manga pages for the material at hand. The worklist in `book/planning/source-work.json` contains source page locators and span IDs. Use the host’s source-reading and language tools to resolve uncertain reading order or scans, then write the English beats, cast, scene changes, unresolved facts, panel actions and dialogue. To audit coverage, run `plan --manifest book/story-plan.json` with an ordered `pages` array. Each page has an `id`, its `source_pages` and the actual `source_span_ids` from intake. Review unmapped spans and compare the adaptation to the source. [Source and project formats](project-format.md)
+The inclusive range counts physical PDF pages, including covers. Adjust the format, range, reading direction and eventual number of manga pages for the material at hand. The worklist in `book/planning/source-work.json` contains source page locators and span IDs. Use the host’s source-reading and language tools to resolve uncertain reading order or scans, then write the English beats, cast, scene changes, unresolved facts, panel actions and dialogue. To audit coverage, run `plan --manifest book/story-plan.json` with an ordered `pages` array. Each page has an `id`, its `source_pages` and the actual `source_span_ids` from intake. Review unmapped spans and compare the adaptation to the source. DOCX and RTF image-only pages expose review regions tied to their image bytes. EPUB ruby places the base text in a reading candidate and retains the attached reading separately for review. [Source and project formats](project-format.md)
 
 For a commercial manga, plan the color cover and one or two color introductions before the monochrome story. Set a chapter opening once, group panels by the beat and plan the ending around the last event in the chosen source. Credits and other extras follow the story. [Opening, layout and ending](../skills/numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
 
@@ -109,6 +109,8 @@ Add each original to the private project. Use the resulting SHA-256 to locate it
 numera-comic-builder --project book reference add --character traveller --input traveller-front.jpg --locked
 numera-comic-builder --project book --json cast reference-plan --manifest book/traveller-photos.json > book/traveller-coverage.json
 ```
+
+Locked identities apply before a job is prepared or submitted. A timed lock uses inclusive positive integer `--from` and `--until` values. Set `story_position` in the job specification (or page base) for the corresponding position in your plan. Supply the locked image with an identity role or use a registered rendition whose accepted ancestry leads to it. An operator can record a scoped exception with `reference override --manifest REQUEST --human-id ID --reason TEXT`. It applies to that request and current registry revision.
 
 The reference manifest needs `project_id`, `cast_id`, `revision` and an `images` array. Each image supplies its project-relative `path`, `sha256`, a source `locator`, its `role` and any observed `views`. Each observed view has a native top-left `rect_px: [x, y, width, height]`. A full-body front photograph may also support a face-front crop if the face is legible. Leave `views` empty on a photo that supplies supporting details without a confirmed view.
 
@@ -197,7 +199,7 @@ Use the bundled Humanizer guide to turn translated dialogue into spoken English.
 {
   "title": "The Water Clock", "reading_direction": "rtl", "dpi": 300,
   "trim": [1024, 1120], "pages": [{
-    "id": "p01", "source_pages": [1],
+    "id": "p01", "source_pages": [1], "source_span_ids": ["<retained span ID>"],
     "rows": [{"caption_height": 96, "panels": [{
       "id": "wholepage", "art": "assets/assembled/<actual digest>.png",
       "sha256": "<actual digest>",
@@ -213,6 +215,19 @@ Use the bundled Humanizer guide to turn translated dialogue into spoken English.
 numera-comic-builder --project book layout --plan book/layout-plan.json --out book/layout
 numera-comic-builder --project book compose --manifest book/layout/composition.json --out book/book
 numera-comic-builder --project book verify
+```
+
+For an imported source, place the ordered adaptation mapping at `book/book/plans/story.json`. Include the current `source_digest` and the same page IDs, source page numbers and retained span IDs as the composed book. Create the plans directory before writing these files. Generate the coverage report from that exact plan.
+
+```sh
+numera-comic-builder --project book --json plan --manifest book/book/plans/story.json > book/book/plans/coverage.json
+```
+
+Run `review` again after writing coverage or changing any approved supplement. A source-free composition follows the same editorial approval process without a source coverage file. Record `repair --finding ID --worker ID` before changing an edition. Another person must review its replacement.
+
+Copy the current `book_digest` and `dependency_sha256` from `review` into the review file. Submit a receipt with the same `reviewer` and an `observations` array containing specific findings. Verify the paired editions and visually check each page before recording approval.
+
+```sh
 numera-comic-builder --project book review
 numera-comic-builder --project book review --reviewer EDITOR --decision approved --evidence book/review.json
 numera-comic-builder --project book export --edition lettered --quality lossless --output delivery/reader.pdf
@@ -220,4 +235,4 @@ numera-comic-builder --project book export --edition clean --quality lossless --
 numera-comic-builder --project book export --kind editable --output delivery/editable.zip
 ```
 
-Copy the current `book_digest` and `dependency_sha256` from `review` into the review file. Use the same `reviewer` and an `observations` array containing specific findings. Verify the paired editions and visually check each page before recording approval. For uncompressed PDF image samples, choose `--quality max`. A `.webtoon.zip` filename selects the safe-cut webtoon exporter and retains translated text maps. [Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)
+For uncompressed PDF image samples, choose `--quality max`. A `.webtoon.zip` filename selects the safe-cut webtoon exporter and retains translated text maps. [Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)

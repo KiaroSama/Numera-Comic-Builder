@@ -530,6 +530,62 @@ fn native_preflight_checks_plan_and_diffsensei_enforces_its_own_slot_limits() ->
 }
 
 #[test]
+fn google_preflight_keeps_valid_panels_when_whole_page_exceeds_identity_limit() -> Result<()> {
+    let project = tempdir()?;
+    let root = project.path();
+    let mut base = request(root)?;
+    base["provider_id"] = json!("google");
+    base["canonical_model_id"] = json!("gemini-3.1-flash-image");
+    base["route_model_id"] = json!("gemini-3.1-flash-image");
+    base["canvas"] = json!({"width":848,"height":1264});
+    base["geometry"] = Value::Null;
+    base["capabilities"] = json!({"max_references":4,"reference_inputs":"supported",
+        "evidence":"Fixture route has separate total and identity limits"});
+    let ids = ["a", "b", "c", "d", "e"];
+    let mut bindings = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        bindings.push(cast(root, id, 20 + 23 * i as u8)?.0);
+    }
+    base["cast_ids"] = json!(ids);
+    human::confirm(root, &base)?;
+    let panels: Vec<_> = [
+        (0, 0, &bindings[0..2]),
+        (424, 0, &bindings[2..3]),
+        (0, 632, &bindings[3..4]),
+        (424, 632, &bindings[4..5]),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (x, y, local))| {
+        json!({"id":format!("panel-{i}"),"rect":[x,y,424,632],
+            "prompt":"Keep these identities distinct.","cast_bindings":local})
+    })
+    .collect();
+    let mut spec = json!({"base":base,"panels":panels});
+    let path = put(root, "page.json", &spec)?;
+    let baseline = page_preflight(root, &path)?;
+    assert_eq!(baseline["mode"], "panels");
+    spec["base"]["capabilities"]["max_references"] = json!(14);
+    let prepared = page_prepare(root, &put(root, "page.json", &spec)?)?;
+    assert_eq!(prepared["mode"], "panels");
+    let jobs = prepared["jobs"].as_array().context("Missing panel jobs")?;
+    assert_eq!(jobs.len(), 4);
+    assert_eq!(jobs[0]["references"].as_array().map(Vec::len), Some(2));
+    let id = jobs[0]["job_id"].as_str().context("Missing panel job ID")?;
+    assert_eq!(
+        provider_request(root, id)?["transport"]["body"]["generationConfig"]["imageConfig"],
+        json!({"aspectRatio":"2:3","imageSize":"512"})
+    );
+
+    spec["panels"][0]["cast_bindings"] = json!(&bindings);
+    let error = page_preflight(root, &put(root, "page.json", &spec)?)
+        .err()
+        .context("Five identities in one panel cannot fit this route")?;
+    assert!(format!("{error:#}").contains("unsupported_provider_references"));
+    Ok(())
+}
+
+#[test]
 fn only_a_current_hash_bound_accepted_original_can_anchor_a_new_scope() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();

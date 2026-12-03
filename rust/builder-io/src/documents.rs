@@ -29,6 +29,31 @@ pub(super) fn inline_image(
     }
     Ok(())
 }
+
+pub(super) fn review_without_text(page: &mut SourcePage, empty_reason: &str, empty_locator: Value) {
+    if !page.spans.is_empty() {
+        return;
+    }
+    if page.illustrations.is_empty() {
+        review(page, empty_reason, empty_locator);
+        return;
+    }
+    for index in 0..page.illustrations.len() {
+        let illustration = &page.illustrations[index];
+        let locator = json!({
+            "scope": "image_only_narrative",
+            "illustration_id": illustration.id,
+            "asset": illustration.asset,
+            "source": illustration.locator,
+        });
+        review(
+            page,
+            "Review the image for narrative text or mark it as illustration only",
+            locator,
+        );
+    }
+}
+
 pub(super) fn html_file(
     path: &Path,
     bytes: &[u8],
@@ -62,17 +87,23 @@ where
     let d = Html::parse_document(&content);
     let mut p = SourcePage::new(number, label);
     let mut pending = String::new();
+    let mut pending_ruby = Vec::new();
+    let mut unanchored_ruby = Vec::new();
+    let mut has_ruby = false;
     let mut block = None;
     for (i, node) in d.root_element().descendants().enumerate() {
-        if node.ancestors().filter_map(ElementRef::wrap).any(|n| {
-            matches!(
-                n.value().name(),
-                "script" | "style" | "head" | "template" | "noscript"
-            )
-        }) {
+        if node
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|ancestor| outside_narrative(ancestor.value().name()))
+        {
             continue;
         }
-        if let Some(t) = node.value().as_text() {
+        let text = node.value().as_text();
+        let ruby = ElementRef::wrap(node)
+            .filter(|element| element.value().name() == "ruby")
+            .and_then(|element| ruby_evidence(element, i));
+        if text.is_some() || ruby.is_some() {
             let parent = node.ancestors().filter_map(ElementRef::wrap).find(|n| {
                 matches!(
                     n.value().name(),
@@ -95,18 +126,23 @@ where
                 )
             });
             let this = parent.map(|n| n.id());
-            if this != block && !pending.trim().is_empty() {
-                span(
+            if this != block && (!pending.trim().is_empty() || !pending_ruby.is_empty()) {
+                html_span(
                     &mut p,
-                    &pending,
-                    "block",
-                    "html",
+                    &mut pending,
+                    &mut pending_ruby,
+                    &mut unanchored_ruby,
                     json!({"member":label,"element":format!("{block:?}"),"order":i}),
                 );
-                pending.clear()
             }
             block = this;
-            pending.push_str(t);
+            if let Some(text) = text {
+                pending.push_str(text);
+            }
+            if let Some(ruby) = ruby {
+                pending_ruby.push(ruby);
+                has_ruby = true;
+            }
         } else if let Some(el) = ElementRef::wrap(node) {
             let tag = el.value().name();
             if tag == "br" {
@@ -143,14 +179,31 @@ where
             }
         }
     }
-    span(
+    html_span(
         &mut p,
-        &pending,
-        "block",
-        "html",
+        &mut pending,
+        &mut pending_ruby,
+        &mut unanchored_ruby,
         json!({"member":label,"element":format!("{block:?}")}),
     );
-    if p.spans.is_empty() {
+    if has_ruby {
+        let candidate = p
+            .spans
+            .iter()
+            .map(|span| span.transcription.trim())
+            .collect::<Vec<_>>()
+            .join("\n");
+        reading::add(&mut p, candidate, "markup_ruby_base");
+        let mut locator = json!({"scope":"text_reading_order","member":label,"markup":"ruby"});
+        if !unanchored_ruby.is_empty() {
+            locator["ruby_without_base_text"] = json!(unanchored_ruby);
+        }
+        review(
+            &mut p,
+            "Verify the base reading and any alternate meaning in the ruby annotations",
+            locator,
+        );
+    } else if p.spans.is_empty() {
         review(
             &mut p,
             "No textual narrative in markup",
@@ -159,6 +212,75 @@ where
     }
     Ok(p)
 }
+
+fn html_span(
+    page: &mut SourcePage,
+    pending: &mut String,
+    ruby: &mut Vec<Value>,
+    unanchored_ruby: &mut Vec<Value>,
+    mut locator: Value,
+) {
+    if pending.trim().is_empty() {
+        unanchored_ruby.append(ruby);
+    } else {
+        if !ruby.is_empty() {
+            locator["ruby"] = json!(std::mem::take(ruby));
+        }
+        span(page, pending, "block", "html", locator);
+    }
+    pending.clear();
+}
+
+fn outside_narrative(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script" | "style" | "head" | "template" | "noscript" | "rt" | "rp" | "rtc"
+    )
+}
+
+fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Value> {
+    let mut annotations = Vec::new();
+    let mut fallback = Vec::new();
+    for part in ruby.descendants().filter_map(ElementRef::wrap) {
+        if part
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .find(|ancestor| ancestor.value().name() == "ruby")
+            .is_none_or(|owner| owner.id() != ruby.id())
+        {
+            continue;
+        }
+        match part.value().name() {
+            "rt" => annotations.push(part.text().collect::<String>()),
+            "rp" => fallback.push(part.text().collect::<String>()),
+            "rtc"
+                if !part
+                    .descendants()
+                    .filter_map(ElementRef::wrap)
+                    .any(|nested| nested.value().name() == "rt") =>
+            {
+                annotations.push(part.text().collect::<String>());
+            }
+            _ => {}
+        }
+    }
+    if annotations.is_empty() && fallback.is_empty() {
+        return None;
+    }
+    let base = ruby
+        .descendants()
+        .filter_map(|node| {
+            let text: &str = node.value().as_text()?;
+            (!node
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|part| outside_narrative(part.value().name())))
+            .then_some(text)
+        })
+        .collect::<String>();
+    Some(json!({"element":element,"base":base,"annotations":annotations,"fallback":fallback}))
+}
+
 pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Vec<SourcePage>)> {
     let s = text::unicode(bytes)?.0;
     let doc = roxmltree::Document::parse(&s)?;

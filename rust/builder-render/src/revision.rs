@@ -59,9 +59,18 @@ pub(crate) fn render_one(
         .map(|asset| asset.as_ref().map(|(_, digest)| digest))
         .collect::<Vec<_>>();
     let face_record = fonts.page_record(p);
+    let has_reader_text = p
+        .regions
+        .iter()
+        .any(|region| !region.text.trim().is_empty());
     let id = if p.regions.iter().any(|r| r.font_face.is_some()) {
+        let renderer = if has_reader_text {
+            "renderer-6-styled-reader-text"
+        } else {
+            "renderer-5-font-faces"
+        };
         sha(&serde_json::to_vec(&(
-            "renderer-5-font-faces",
+            renderer,
             evidence,
             &occlusion_hashes,
             p,
@@ -69,8 +78,13 @@ pub(crate) fn render_one(
             &face_record,
         ))?)
     } else {
+        let renderer = if has_reader_text {
+            "renderer-6-reader-text"
+        } else {
+            "renderer-4"
+        };
         sha(&serde_json::to_vec(&(
-            "renderer-4",
+            renderer,
             evidence,
             &occlusion_hashes,
             p,

@@ -213,7 +213,7 @@ pub fn accept(
                 if !path.exists() {
                     write_atomic(&path, &bytes)?;
                 }
-                let report = json!({"job_id":job_id,"request_sha256":receipt.request_sha256,"artifact_sha256":h,"reason":format!("{error:#}")});
+                let report = json!({"job_id":job_id,"request_sha256":receipt.request_sha256,"artifact_sha256":h,"reason":builder_store::sanitize_diagnostic(&format!("{error:#}"))});
                 let report_data = serde_json::to_vec_pretty(&report)?;
                 write_atomic(
                     &quarantine.join(format!("{}.json", sha(&report_data))),

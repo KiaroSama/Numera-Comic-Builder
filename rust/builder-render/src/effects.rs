@@ -169,6 +169,7 @@ pub fn render(
     ensure!(x1 > x0 && y1 > y0, "Text transform lies outside the canvas");
     let mut coverage = [u32::MAX, u32::MAX, 0, 0];
     let mut any = false;
+    let mut has_fill = false;
     for y in y0..y1 {
         for x in x0..x1 {
             let Some((sx, mut sy)) = project(
@@ -187,6 +188,7 @@ pub fn render(
                 attenuate(sample(m, width, height, sx + outside, sy + outside))
             });
             let fill = attenuate(sample(&padded, width, height, sx + outside, sy + outside));
+            has_fill |= fill > 0;
             let cov = fill.max(outline_alpha);
             if cov == 0 {
                 continue;
@@ -203,5 +205,10 @@ pub fn render(
             ];
         }
     }
+    ensure!(
+        r.text.trim().is_empty() || has_fill,
+        "Text region {} has no visible glyph ink",
+        r.id
+    );
     Ok(any.then_some(coverage))
 }

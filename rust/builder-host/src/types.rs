@@ -92,6 +92,8 @@ pub struct RenderJobRequest {
     pub panel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<crate::story_geometry::StoryGeometry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_position: Option<u64>,
     pub revision: u64,
     pub source_sha256: String,
     pub bible_sha256: String,
@@ -182,6 +184,8 @@ pub struct ResultReceipt {
 pub struct Job {
     pub request: RenderJobRequest,
     pub request_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) identity_authority: Option<crate::authority::Binding>,
     pub prompt_sha256: String,
     pub state: State,
     pub attempt: u32,
@@ -197,6 +201,8 @@ pub(crate) struct Ledger {
     pub jobs: BTreeMap<String, Job>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub art_reviews: BTreeMap<String, crate::art_review::Receipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub identity_overrides: BTreeMap<String, crate::authority::Override>,
     #[serde(default)]
     pub cast: crate::cast_types::CastLedger,
     #[serde(default)]

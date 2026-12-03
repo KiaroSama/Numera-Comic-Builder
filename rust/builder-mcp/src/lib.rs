@@ -129,7 +129,13 @@ impl Session {
                 }
                 let (body, is_error) = match self.tools.call(name, args.clone()) {
                     Ok(data) => (data.to_string(), false),
-                    Err(reason) => (reason.to_string().chars().take(1024).collect(), true),
+                    Err(reason) => (
+                        builder_store::sanitize_diagnostic(&format!("{reason:#}"))
+                            .chars()
+                            .take(1024)
+                            .collect(),
+                        true,
+                    ),
                 };
                 let result = if body.len() > MAX_RESULT {
                     json!({"isError":true,"content":[{"type":"text","text":"Result exceeds the MCP output limit; inspect the project locally."}]})

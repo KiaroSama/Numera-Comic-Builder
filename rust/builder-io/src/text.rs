@@ -367,13 +367,12 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
         pages.push(page);
     }
     for p in &mut pages {
-        if p.spans.is_empty() && p.illustrations.is_empty() {
-            review(
-                p,
-                "RTF page has no supported text or illustration",
-                json!({"page":p.number}),
-            );
-        }
+        let number = p.number;
+        documents::review_without_text(
+            p,
+            "RTF page has no supported text or illustration",
+            json!({"page":number}),
+        );
     }
     Ok((total, pages))
 }

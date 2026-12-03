@@ -29,6 +29,10 @@ Keep the exact generation original in its encoded format. The page assembler sup
 
 Live compatibility is specific to the provider account or local bridge that produced the result. The optional smoke workflow records the service response digest, requested and returned dimensions, cost evidence and visual review. [Authorized live smoke run](../skills/numera-comic-builder/references/image-jobs.md#authorized-live-smoke-run)
 
+## Earlier project records
+
+Open older editions with the existing inspection workflow. To publish again, recompose retained art and text when the verifier reports missing reader-text evidence. For an imported source, regenerate coverage against the current extraction and save both the report and exact plan in the composed book. Ask for a new editorial approval. Existing history remains available for comparison. [Recovery](recovery.md)
+
 ## Output and platform
 
 | Surface | Behavior | Evidence |

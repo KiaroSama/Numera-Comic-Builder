@@ -236,6 +236,7 @@ name = "builder-delivery"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "builder-core",
  "builder-render",
  "builder-store",
  "fontdue",
@@ -288,6 +289,7 @@ dependencies = [
  "base64",
  "builder-io",
  "builder-render",
+ "builder-store",
  "hex",
  "image",
  "serde",
@@ -339,6 +341,7 @@ dependencies = [
  "builder-delivery",
  "builder-export",
  "builder-render",
+ "builder-store",
  "serde",
  "serde_json",
  "tempfile",

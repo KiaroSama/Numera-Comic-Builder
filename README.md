@@ -87,7 +87,7 @@ numera-comic-builder --project my-book plan
 1. Resolve missing text, mixed reading order and source uncertainties. Link the English story beats to the span IDs in `planning/source-work.json`. Add panels and pages as the story requires.
 2. Research the era and verify the character's six views. Reuse supplied angles and complete any missing ones from the references. Keep matching color, monochrome and drawn-sketch sheets. Show them to the human and wait for an explicit decision before generating story images.
 3. After the human approves the current cast packet, preflight each page against the host's reference capacity. The built-in host accepts up to five distinct images per request. Builder can prepare individual panel jobs when the whole page would exceed that limit. Keep the returned original and its receipt.
-4. Assemble at native scale and place conversational English lettering. Use DejaVu Sans Regular, Bold, Oblique or Bold Oblique and adjust size to match delivery. Verify both editions and review the exact revision before exporting. [Follow the walkthrough](docs/getting-started.md)
+4. Assemble at native scale and place conversational English lettering. Use DejaVu Sans Regular, Bold, Oblique or Bold Oblique and adjust size to match delivery. Verify both editions and review the exact revision before exporting. For an imported source, generate the current coverage report and keep the audited plan alongside the composed book. [Follow the walkthrough](docs/getting-started.md)
 
 For a commercial manga, plan the color cover and introductions, the monochrome story, and the final story beat before any back matter. Set the palette per page, then letter the reviewed unlettered originals. [Opening, panel flow and ending](skills/numera-comic-builder/references/story-and-style.md#plan-the-opening-story-and-ending)
 
@@ -95,7 +95,7 @@ For a commercial manga, plan the color cover and introductions, the monochrome s
 | --- | --- |
 | `init`, `doctor`, `inspect` | Create the project, inspect local capabilities, and read current source or book status. |
 | `import`, `ocr`, `plan` | Index the source, record reviewed OCR, prepare a worklist, prepare an Inkstone source-span beat brief or validate a scene storyboard against source facts and editorial approvals. |
-| `reference add/list`, `cast reference-plan/register/review/list` | Store original photos, check six-view coverage and record the matching sheet variants, appearance states and visual checks. |
+| `reference add/list/override`, `cast reference-plan/register/review/list` | Store original photos, check six-view coverage and record the matching sheet variants, appearance states and visual checks. |
 | `cast approval-packet/human-approve` | Show the selected cast and current source to the human and record their decision before any story render. |
 | `jobs layout-template` | Resolve a named TT_AutoManga panel layout into pixel rectangles for the current canvas and reading direction. |
 | `jobs preflight-page/prepare-page` | Check reference capacity and retain a whole-page or panel job plan. |
