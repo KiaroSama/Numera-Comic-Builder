@@ -129,9 +129,6 @@ pub fn prepare_plan(root: &Path) -> Result<Value> {
     write(&root.join("planning/source-work.json"), &plan)?;
     Ok(plan)
 }
-pub fn fingerprint(book: &Path) -> Result<String> {
-    Ok(builder_store::digest(&fs::read(book.join("book.json"))?))
-}
 pub fn review_state(root: &Path, book: &Path) -> Result<Value> {
     builder_delivery::publication_status(root, book)
 }

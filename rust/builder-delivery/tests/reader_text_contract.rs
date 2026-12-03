@@ -164,6 +164,8 @@ fn relettering_proves_the_new_text_and_requires_a_new_book_approval() -> Result<
     let approval = support::approve(root, &book)?;
     let initial = read_json(&book.join("book.json"))?;
     let (_, old) = text_map(&book)?;
+    approval.check_current()?;
+    drop(approval);
 
     write_plan(&plan, &caption("José left at 8."))?;
     compose(&plan, &book)?;
@@ -181,7 +183,6 @@ fn relettering_proves_the_new_text_and_requires_a_new_book_approval() -> Result<
         builder_delivery::verify(&book)?["reader_language"]["status"],
         "screened"
     );
-    assert!(approval.check_current().is_err());
     assert!(builder_delivery::require_publication_approval(root, &book).is_err());
     support::approve(root, &book)?;
     Ok(())

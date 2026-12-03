@@ -169,7 +169,7 @@ fn accepted_original_preserves_the_exact_identity_parent() -> Result<()> {
     )?;
     let mut variant = reference("identity", &atlas);
     variant["path"] = accepted["original"].clone();
-    let child = request("from-atlas", vec![variant]);
+    let child = request("from-atlas", vec![variant])?;
     prepare(root, &write(root, "derived.json", &child)?)?;
     assert!(provider_request(root, "from-atlas").is_ok());
     Ok(())
