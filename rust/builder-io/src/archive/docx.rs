@@ -97,7 +97,7 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
                 json!({"scope":"text_reading_order","part":key,"text_boxes":uncertain_order}),
             );
         }
-        documents::review_without_text(
+        documents::review_document_images(
             &mut page,
             "Empty or unsupported DOCX part",
             json!({"part":key}),

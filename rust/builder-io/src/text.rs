@@ -368,7 +368,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
     }
     for p in &mut pages {
         let number = p.number;
-        documents::review_without_text(
+        documents::review_document_images(
             p,
             "RTF page has no supported text or illustration",
             json!({"page":number}),

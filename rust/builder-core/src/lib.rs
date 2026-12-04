@@ -21,6 +21,9 @@ pub struct SourceIndex {
     pub pages: Vec<SourcePage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_inventory: Vec<SourceReference>,
+    /// Content-addressed review snapshots for pages outside the active range.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub saved_page_reviews: std::collections::BTreeMap<usize, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourcePage {

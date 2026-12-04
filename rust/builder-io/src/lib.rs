@@ -4,6 +4,7 @@ mod documents;
 mod media;
 mod pdf_visual;
 mod reading;
+mod reimport;
 mod text;
 use anyhow::{Context, Result, bail, ensure};
 use builder_core::{Illustration, ReviewRegion, SourceReference, SourceSpan};
@@ -188,50 +189,14 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
         selected_range: range,
         pages,
         reference_inventory,
+        saved_page_reviews: Default::default(),
     };
     let expected = prior.as_ref().map(|(rev, _)| rev.as_str()).unwrap_or("");
     if let Some((_, old)) = &prior
         && old.source_digest == index.source_digest
         && old.format == index.format
     {
-        for page in &mut index.pages {
-            if let Some(previous) = old.pages.iter().find(|p| p.number == page.number) {
-                let base: Vec<_> = previous
-                    .spans
-                    .iter()
-                    .filter(|s| s.kind != "reviewed_transcription")
-                    .map(|s| (&s.digest, &s.locator))
-                    .collect();
-                let fresh: Vec<_> = page.spans.iter().map(|s| (&s.digest, &s.locator)).collect();
-                let old_assets: Vec<_> = previous.illustrations.iter().map(|i| &i.asset).collect();
-                let new_assets: Vec<_> = page.illustrations.iter().map(|i| &i.asset).collect();
-                let previous_region_count = previous.review_regions.len();
-                // Local HTML images can change while the source HTML bytes stay identical.
-                if base == fresh
-                    && old_assets == new_assets
-                    && previous
-                        .review_regions
-                        .iter()
-                        .map(|r| (&r.reason, &r.locator))
-                        .eq(page
-                            .review_regions
-                            .iter()
-                            .take(previous_region_count)
-                            .map(|r| (&r.reason, &r.locator)))
-                {
-                    let candidates = std::mem::take(&mut page.reading_candidates);
-                    let new_regions = page.review_regions.split_off(previous_region_count);
-                    *page = previous.clone();
-                    page.review_regions.extend(new_regions);
-                    // Keep accepted historical evidence while discovering fresh candidates.
-                    for candidate in candidates {
-                        if !page.reading_candidates.contains(&candidate) {
-                            page.reading_candidates.push(candidate);
-                        }
-                    }
-                }
-            }
-        }
+        reimport::restore(out, old, &mut index)?;
     }
     index.refresh_status();
     publish(&dir, &index, Some(expected))?;
@@ -314,7 +279,13 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
     let bytes = serde_json::to_vec(&r)?;
     let receipt_digest = digest(&bytes);
     for page in &mut index.pages {
-        let Some(i) = page.review_regions.iter().position(|x| x.id == r.region_id) else {
+        let Some(i) = page.review_regions.iter().position(|region| {
+            region.id == r.region_id
+                || region
+                    .resolution
+                    .as_ref()
+                    .is_some_and(|old| old["receipt_digest"] == receipt_digest)
+        }) else {
             continue;
         };
         let reg = &page.review_regions[i];
@@ -373,6 +344,13 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                 page.spans.is_empty() || !ids.is_empty() || r.additional_text,
                 "Identify replaced spans or explicitly attest that the OCR adds independent text"
             );
+            // Reimport can retain a later review after an earlier image changed.
+            let mut ordinal = page.spans.len() + 1;
+            let mut span_id = format!("p{:06}-s{ordinal:05}", page.number);
+            while valid.contains(span_id.as_str()) {
+                ordinal += 1;
+                span_id = format!("p{:06}-s{ordinal:05}", page.number);
+            }
             let insertion = page
                 .spans
                 .iter()
@@ -394,7 +372,8 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                 &r.method,
                 json!({"region":r.region_id,"evidence":loc,"replaces":replace_ids,"candidate_sha256":r.candidate_sha256}),
             );
-            let new_span = page.spans.pop().context("No reviewed text was produced")?;
+            let mut new_span = page.spans.pop().context("No reviewed text was produced")?;
+            new_span.id = span_id;
             page.spans.insert(insertion, new_span);
         }
         asset(project, &bytes)?;

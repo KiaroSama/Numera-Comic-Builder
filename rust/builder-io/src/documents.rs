@@ -30,14 +30,18 @@ pub(super) fn inline_image(
     Ok(())
 }
 
-pub(super) fn review_without_text(page: &mut SourcePage, empty_reason: &str, empty_locator: Value) {
-    if !page.spans.is_empty() {
-        return;
-    }
-    if page.illustrations.is_empty() {
+pub(super) fn review_document_images(
+    page: &mut SourcePage,
+    empty_reason: &str,
+    empty_locator: Value,
+) {
+    if page.illustrations.is_empty() && page.spans.is_empty() {
         review(page, empty_reason, empty_locator);
-        return;
     }
+    review_illustrations(page);
+}
+
+fn review_illustrations(page: &mut SourcePage) {
     for index in 0..page.illustrations.len() {
         let illustration = &page.illustrations[index];
         let locator = json!({
@@ -66,12 +70,30 @@ pub(super) fn html_file(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    Ok((
-        1,
-        vec![html(bytes, &label, 1, out, |local| {
-            read_member_path(root, local)
-        })?],
-    ))
+    let mut page = html(bytes, &label, 1, out, |local| read_member_path(root, local))?;
+    // A standalone HTML file can keep its digest while a local image changes.
+    let linked_regions: Vec<_> = page
+        .review_regions
+        .iter()
+        .filter(|region| {
+            region.locator["asset"].is_string() || region.reason == "Image resource unavailable"
+        })
+        .map(|region| (&region.reason, &region.locator))
+        .collect();
+    if !page.illustrations.is_empty() || !linked_regions.is_empty() {
+        let page_images = digest(&serde_json::to_vec(&(&page.illustrations, linked_regions))?);
+        for region in &mut page.review_regions {
+            let whole_page = (!region.locator["asset"].is_string()).then_some(&page_images);
+            let evidence = digest(&serde_json::to_vec(&(
+                &region.reason,
+                &region.locator,
+                whole_page,
+            ))?);
+            region.id.push('-');
+            region.id.push_str(&evidence);
+        }
+    }
+    Ok((1, vec![page]))
 }
 pub(super) fn html<F>(
     bytes: &[u8],
@@ -210,6 +232,9 @@ where
             json!({"member":label}),
         );
     }
+    if has_ruby || !p.spans.is_empty() {
+        review_illustrations(&mut p);
+    }
     Ok(p)
 }
 
@@ -295,28 +320,36 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "body")
     {
-        let sections = body
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "section")
-            .collect::<Vec<_>>();
-        if sections.is_empty() {
-            chapters.push(body)
-        } else {
-            chapters.extend(sections)
+        let mut roots = Vec::new();
+        let mut seen_section = false;
+        for child in body.children().filter(|node| node.is_element()) {
+            if child.tag_name().name() == "section" {
+                if seen_section {
+                    chapters.push(std::mem::take(&mut roots));
+                }
+                seen_section = true;
+            }
+            roots.push(child);
         }
+        // Body titles, epigraphs and opening art belong with the body's first section.
+        chapters.push(roots);
     }
     let total = chapters.len();
     sel.check(total)?;
     let mut pages = vec![];
-    for (i, sec) in chapters.into_iter().enumerate() {
+    for (i, roots) in chapters.into_iter().enumerate() {
         if !sel.contains(i + 1) {
             continue;
         }
         let mut page = SourcePage::new(i + 1, format!("fb2:section:{}", i + 1));
-        for n in sec.descendants().filter(|n| n.is_element()) {
+        for n in roots
+            .iter()
+            .flat_map(|root| root.descendants())
+            .filter(|n| n.is_element())
+        {
             let loc = json!({"section":i+1,"element":n.tag_name().name(),"byte_range":[n.range().start,n.range().end],"id":n.attribute("id")});
             match n.tag_name().name() {
-                "p" | "v" | "subtitle" | "text-author" => {
+                "p" | "v" | "subtitle" | "text-author" | "th" | "td" => {
                     let t = n
                         .descendants()
                         .filter(|c| c.is_text())
@@ -351,6 +384,8 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                 "No narrative text in section",
                 json!({"section":i+1}),
             );
+        } else {
+            review_illustrations(&mut page);
         }
         pages.push(page);
     }

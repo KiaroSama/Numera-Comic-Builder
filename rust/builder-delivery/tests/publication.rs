@@ -68,6 +68,7 @@ fn source(root: &Path) -> Result<SourceIndex> {
         selected_range: [1, 1],
         pages: vec![page],
         reference_inventory: vec![],
+        saved_page_reviews: Default::default(),
     };
     index.refresh_status();
     builder_store::publish(&root.join("sources/extraction"), &index, None)?;

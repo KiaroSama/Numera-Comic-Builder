@@ -33,6 +33,7 @@ fn fixture(root: &Path) -> Result<(SourceIndex, Value)> {
         selected_range: [1, 1],
         pages: vec![page],
         reference_inventory: vec![],
+        saved_page_reviews: Default::default(),
     };
     for f in ["hall", "keeper", "key", "art-one", "art-two"] {
         fs::write(root.join(f), f.as_bytes())?;
