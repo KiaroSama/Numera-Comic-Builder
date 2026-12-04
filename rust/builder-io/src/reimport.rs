@@ -36,6 +36,7 @@ pub(super) fn restore(
             continue;
         };
         restore_page(prior, page);
+        document_order::arrange(page);
     }
     Ok(())
 }
@@ -48,9 +49,6 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         .filter(|s| raw(s))
         .map(|s| (&s.id, &s.digest, &s.locator))
         .eq(fresh.spans.iter().map(|s| (&s.id, &s.digest, &s.locator)));
-    if !unchanged_text {
-        return;
-    }
     let unchanged_images = previous
         .illustrations
         .iter()
@@ -59,22 +57,12 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         && previous
             .review_regions
             .iter()
-            .filter(|r| {
-                matches!(
-                    r.reason.as_str(),
-                    "Inspect undecoded embedded asset" | "Image resource unavailable"
-                )
-            })
+            .filter(|r| documents::unavailable_image(r))
             .map(|r| &r.locator)
             .eq(fresh
                 .review_regions
                 .iter()
-                .filter(|r| {
-                    matches!(
-                        r.reason.as_str(),
-                        "Inspect undecoded embedded asset" | "Image resource unavailable"
-                    )
-                })
+                .filter(|r| documents::unavailable_image(r))
                 .map(|r| &r.locator));
     let old_regions: HashMap<_, _> = previous
         .review_regions
@@ -88,8 +76,30 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         .filter(|s| !raw(s))
         .filter_map(|s| Some((s.locator["region"].as_str()?, s)))
         .collect();
-    let base_ids: HashSet<_> = fresh.spans.iter().map(|s| s.id.as_str()).collect();
+    let fresh_raw: HashMap<_, _> = fresh.spans.iter().map(|s| (s.id.as_str(), s)).collect();
+    let base_ids: HashSet<_> = previous
+        .spans
+        .iter()
+        .filter(|s| raw(s))
+        .filter(|old| {
+            fresh_raw
+                .get(old.id.as_str())
+                .is_some_and(|new| old.digest == new.digest && old.locator == new.locator)
+        })
+        .map(|s| s.id.as_str())
+        .collect();
     let mut retained = HashMap::new();
+    let aggregate = previous.review_regions.iter().find(|region| {
+        unchanged_images
+            && unchanged_text
+            && fresh.spans.is_empty()
+            && !fresh.image_positions.is_empty()
+            && matches!(
+                region.reason.as_str(),
+                "No textual narrative in markup" | "No narrative text in section"
+            )
+            && region.resolution.is_some()
+    });
     for region in &mut fresh.review_regions {
         let found = old_regions.get(region.id.as_str()).or_else(|| {
             // Legacy HTML receipts used the ordinal alone. Carry an accepted decision
@@ -99,13 +109,17 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
                 .then(|| old_regions.get(ordinal))
                 .flatten()
         });
-        let Some(old) = found else { continue };
-        if old.reason != region.reason || old.locator != region.locator {
+        let same_region = found
+            .copied()
+            .filter(|old| old.reason == region.reason && old.locator == region.locator);
+        let single_image =
+            fresh.image_positions.len() == 1 && region.locator["illustration_id"].is_string();
+        let Some(old) = same_region.or_else(|| aggregate.filter(|_| single_image)) else {
             continue;
-        }
+        };
         // On a mixed HTML page, keep only decisions about this unchanged asset.
         // A replacement of another reviewed reading needs the full page evidence.
-        if !unchanged_images
+        if !(unchanged_images && unchanged_text)
             && (!region.locator["asset"].is_string()
                 || !independent_image_review(
                     old,
@@ -118,7 +132,17 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         retained.insert(old.id.as_str(), region.id.clone());
         region.resolution.clone_from(&old.resolution);
     }
-    if unchanged_images {
+    if let Some(old) = aggregate
+        && !retained.contains_key(old.id.as_str())
+    {
+        // A decision covering several images is still evidence for the whole page.
+        // Each occurrence keeps its own pending decision.
+        let mut historical = old.clone();
+        historical.id = format!("p{:06}-previous-image-review", fresh.number);
+        retained.insert(old.id.as_str(), historical.id.clone());
+        fresh.review_regions.push(historical);
+    }
+    if unchanged_images && unchanged_text {
         for candidate in &previous.reading_candidates {
             if !fresh.reading_candidates.contains(candidate) {
                 fresh.reading_candidates.push(candidate.clone());
@@ -137,21 +161,49 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             suppressed.extend(ids.iter().filter_map(Value::as_str));
         }
     }
-    fresh.spans = previous
-        .spans
-        .iter()
-        .filter_map(|old| {
-            let mut span = old.clone();
-            if !raw(old) {
-                let old_region = old.locator["region"].as_str()?;
-                span.locator["region"] = json!(retained.get(old_region)?);
+    if !unchanged_text {
+        // An image newly splits a legacy paragraph. Preserve its independent review,
+        // while fresh native fragments retain their own text and source locators.
+        for span in &mut fresh.spans {
+            if suppressed.contains(span.id.as_str()) {
+                span.reading_text = Some(String::new());
             }
-            if span.reading_text.as_deref() == Some("") && !suppressed.contains(span.id.as_str()) {
-                span.reading_text = None;
+        }
+    }
+    let mut occupied: HashSet<String> = if unchanged_text {
+        HashSet::new()
+    } else {
+        fresh.spans.iter().map(|s| s.id.clone()).collect()
+    };
+    let mut restored = Vec::new();
+    for old in &previous.spans {
+        if raw(old) && !unchanged_text {
+            continue;
+        }
+        let mut span = old.clone();
+        if !raw(old) {
+            let Some(region) = old.locator["region"]
+                .as_str()
+                .and_then(|id| retained.get(id))
+            else {
+                continue;
+            };
+            span.locator["region"] = json!(region);
+            if occupied.contains(&span.id) {
+                span.id = format!("{region}-text");
             }
-            Some(span)
-        })
-        .collect();
+        }
+        occupied.insert(span.id.clone());
+        if span.reading_text.as_deref() == Some("") && !suppressed.contains(span.id.as_str()) {
+            span.reading_text = None;
+        }
+        restored.push(span);
+    }
+    if unchanged_text {
+        fresh.spans = restored;
+    } else {
+        fresh.spans.extend(restored);
+    }
 }
 
 fn independent_image_review(

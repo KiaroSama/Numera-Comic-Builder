@@ -1,5 +1,6 @@
 //! Native book ingestion with durable per-page source evidence.
 mod archive;
+mod document_order;
 mod documents;
 mod media;
 mod pdf_visual;
@@ -239,14 +240,20 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     ensure!(!batch.is_empty(), "OCR receipt batch is empty");
     let dir = project.join("sources/extraction");
     let (revision, mut index) = builder_store::current::<SourceIndex>(&dir)?;
+    let mut changed_pages = HashSet::new();
     for r in batch {
-        apply_receipt(project, &mut index, r)?;
+        if let Some(page) = apply_receipt(project, &mut index, r)? {
+            changed_pages.insert(page);
+        }
+    }
+    for page in changed_pages {
+        document_order::arrange(&mut index.pages[page]);
     }
     index.refresh_status();
     publish(&dir, &index, Some(&revision))?;
     Ok(())
 }
-fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Result<()> {
+fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Result<Option<usize>> {
     ensure!(
         index.source_digest == r.source_digest,
         "OCR receipt belongs to a different source"
@@ -278,24 +285,29 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
     );
     let bytes = serde_json::to_vec(&r)?;
     let receipt_digest = digest(&bytes);
-    for page in &mut index.pages {
-        let Some(i) = page.review_regions.iter().position(|region| {
-            region.id == r.region_id
-                || region
-                    .resolution
-                    .as_ref()
-                    .is_some_and(|old| old["receipt_digest"] == receipt_digest)
-        }) else {
+    // An older receipt can name an ordinal superseded by a different kind of region.
+    if index
+        .pages
+        .iter()
+        .flat_map(|page| &page.review_regions)
+        .filter_map(|region| region.resolution.as_ref())
+        .any(|old| old["receipt_digest"] == receipt_digest)
+    {
+        return Ok(None);
+    }
+    for (page_index, page) in index.pages.iter_mut().enumerate() {
+        let Some(i) = page
+            .review_regions
+            .iter()
+            .position(|region| region.id == r.region_id)
+        else {
             continue;
         };
         let reg = &page.review_regions[i];
-        if let Some(old) = &reg.resolution {
-            ensure!(
-                old["receipt_digest"] == receipt_digest,
-                "Conflicting receipt for an already reviewed region"
-            );
-            return Ok(());
-        }
+        ensure!(
+            reg.resolution.is_none(),
+            "Conflicting receipt for an already reviewed region"
+        );
         let loc = reg.locator.clone();
         let candidate = if let Some(hash) = &r.candidate_sha256 {
             ensure!(
@@ -380,7 +392,7 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
         page.review_regions[i].resolution = Some(
             json!({"receipt_digest":receipt_digest,"reviewer":r.reviewer,"method":r.method,"disposition":r.disposition}),
         );
-        return Ok(());
+        return Ok(Some(page_index));
     }
     bail!("Unknown OCR region: {}", r.region_id)
 }

@@ -36,6 +36,9 @@ pub struct SourcePage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reading_candidates: Vec<ReadingCandidate>,
     pub illustrations: Vec<Illustration>,
+    /// Document images in source order, including adjacent images between the same text spans.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_positions: Vec<ImagePosition>,
     pub review_regions: Vec<ReviewRegion>,
     pub warnings: Vec<String>,
 }
@@ -49,6 +52,7 @@ impl SourcePage {
             spans: vec![],
             reading_candidates: vec![],
             illustrations: vec![],
+            image_positions: vec![],
             review_regions: vec![],
             warnings: vec![],
         }
@@ -73,6 +77,12 @@ pub struct ReadingCandidate {
     pub method: String,
     pub source_span_ids: Vec<String>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImagePosition {
+    pub evidence_id: String,
+    pub preceding_spans: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Illustration {
     pub id: String,

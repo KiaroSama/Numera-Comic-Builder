@@ -32,8 +32,21 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
             .map(|(index, paragraph)| (paragraph.id(), index + 1))
             .collect();
         let mut uncertain_order = Vec::new();
+        let mut paragraphs_in_order = document_order::Paragraphs::default();
         for (j, p) in paragraphs.into_iter().enumerate() {
             let mut para = String::new();
+            let kind = if key == DOCUMENT { "paragraph" } else { "note" };
+            let mut locator = json!({"part":key,"paragraph":j+1});
+            let anchor = containing_paragraph(p);
+            if let Some(anchor) = anchor {
+                locator["anchor_paragraph"] = json!(
+                    ordinals
+                        .get(&anchor.id())
+                        .context("Missing DOCX text box anchor")?
+                );
+                locator["byte_range"] = json!([p.range().start, p.range().end]);
+            }
+            let first_span = page.spans.len();
             for n in p
                 .descendants()
                 .filter(|n| n.is_element() && containing_paragraph(*n) == Some(p))
@@ -51,6 +64,8 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
                         para.push_str(&format!(" [{id}]"));
                     }
                     "blip" | "svgBlip" | "imagedata" => {
+                        paragraphs_in_order.text(&mut page, &para, kind, "ooxml", locator.clone());
+                        para.clear();
                         if let Some(id) = image_relation(n) {
                             let mut loc = json!({"part":key,"paragraph":j+1,"relationship":id,"markup":n.tag_name().name()});
                             match resolve_image(entries, key, &rels, id) {
@@ -58,14 +73,14 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
                                     loc["member"] = json!(member);
                                     documents::inline_image(&mut page, out, bytes, loc)?;
                                 }
-                                Err(_) => review(
+                                Err(_) => document_order::review_image(
                                     &mut page,
                                     "Inspect the unavailable DOCX illustration",
                                     loc,
                                 ),
                             }
                         } else {
-                            review(
+                            document_order::review_image(
                                 &mut page,
                                 "Inspect the unsupported DOCX picture markup",
                                 json!({"part":key,"paragraph":j+1,"markup":n.tag_name().name()}),
@@ -75,20 +90,13 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
                     _ => {}
                 }
             }
-            let kind = if key == DOCUMENT { "paragraph" } else { "note" };
-            let mut locator = json!({"part":key,"paragraph":j+1});
-            if let Some(anchor) = containing_paragraph(p) {
-                locator["anchor_paragraph"] = json!(
-                    ordinals
-                        .get(&anchor.id())
-                        .context("Missing DOCX text box anchor")?
-                );
-                locator["byte_range"] = json!([p.range().start, p.range().end]);
-                if !para.trim().is_empty() && ambiguous_text_box(p, anchor) {
-                    uncertain_order.push(locator.clone());
-                }
+            paragraphs_in_order.text(&mut page, &para, kind, "ooxml", locator.clone());
+            paragraphs_in_order.finish();
+            if page.spans.len() > first_span
+                && anchor.is_some_and(|anchor| ambiguous_text_box(p, anchor))
+            {
+                uncertain_order.push(locator);
             }
-            span(&mut page, &para, kind, "ooxml", locator);
         }
         if !uncertain_order.is_empty() {
             review(
