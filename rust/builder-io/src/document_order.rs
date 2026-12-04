@@ -60,6 +60,58 @@ pub(super) fn review_image(page: &mut SourcePage, reason: &str, locator: Value) 
     }
 }
 
+pub(super) fn floating_word_order(region: &ReviewRegion) -> bool {
+    region.locator["scope"] == "text_reading_order" && region.locator["text_boxes"].is_array()
+}
+
+pub(super) fn restore_deferred_order(page: &mut SourcePage) {
+    if let Some(deferred) = page.deferred_text_box_order.take() {
+        page.review_regions.insert(
+            deferred.position.min(page.review_regions.len()),
+            deferred.region,
+        );
+    }
+}
+
+pub(super) fn defer_wordless_order(page: &mut SourcePage) {
+    if page.image_positions.is_empty() || page.spans.iter().any(active_text) {
+        return;
+    }
+    if let Some(position) = page
+        .review_regions
+        .iter()
+        .position(|region| region.resolution.is_none() && floating_word_order(region))
+    {
+        // Retain the original ordinal so old receipts and subsequent OCR can use it.
+        let region = page.review_regions.remove(position);
+        page.deferred_text_box_order = Some(builder_core::DeferredReview { position, region });
+    }
+}
+
+/// Confirm a wordless Word part only after each drawing has its own disposition.
+pub(super) fn confirm_wordless_order(page: &SourcePage, order: usize) -> Option<bool> {
+    if page.image_positions.is_empty()
+        || !floating_word_order(&page.review_regions[order])
+        || page
+            .spans
+            .iter()
+            .any(|s| s.kind != "reviewed_transcription" && active_text(s))
+    {
+        return None;
+    }
+    let has_reading = page.spans.iter().any(active_text);
+    Some(page.review_regions.iter().enumerate().all(|(i, region)| {
+        i == order
+            || region.resolution.as_ref().is_some_and(|r| {
+                has_reading
+                    || matches!(
+                        r["disposition"].as_str(),
+                        Some("illustration_only" | "blank")
+                    )
+            })
+    }))
+}
+
 pub(super) fn arrange(page: &mut SourcePage) {
     if page.image_positions.is_empty()
         || !page

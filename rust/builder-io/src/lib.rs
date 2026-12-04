@@ -199,10 +199,20 @@ pub fn import(input: &Path, out: &Path, first: usize, last: Option<usize>) -> Re
     {
         reimport::restore(out, old, &mut index)?;
     }
+    publish_index(&dir, &mut index, expected)
+}
+
+fn publish_index(dir: &Path, index: &mut SourceIndex, expected: &str) -> Result<()> {
+    if index.format == "docx" {
+        for page in &mut index.pages {
+            document_order::defer_wordless_order(page);
+        }
+    }
     index.refresh_status();
-    publish(&dir, &index, Some(expected))?;
+    publish(dir, index, Some(expected))?;
     Ok(())
 }
+
 pub fn inspect(project: &Path) -> Result<SourceIndex> {
     Ok(builder_store::current(&project.join("sources/extraction"))?.1)
 }
@@ -233,7 +243,7 @@ enum ReceiptFile {
 /// Validate a whole review batch before advancing the source revision.
 pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     let bytes = bounded(fs::File::open(receipt)?, MAX_ENTRY)?;
-    let batch = match serde_json::from_slice(&bytes)? {
+    let mut batch = match serde_json::from_slice(&bytes)? {
         ReceiptFile::Single(r) => vec![r],
         ReceiptFile::Batch(batch) => batch,
     };
@@ -242,6 +252,23 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     let (revision, mut index) = builder_store::current::<SourceIndex>(&dir)?;
     for page in &mut index.pages {
         reimport::retire_superseded_page_reading(page);
+    }
+    if index.format == "docx" {
+        let mut floating_orders = HashSet::new();
+        for page in &mut index.pages {
+            document_order::restore_deferred_order(page);
+            floating_orders.extend(
+                page.review_regions
+                    .iter()
+                    .filter(|region| document_order::floating_word_order(region))
+                    .map(|region| region.id.as_str()),
+            );
+        }
+        // Confirm floating order after the image decisions in this same batch.
+        batch.sort_by_key(|receipt| {
+            receipt.disposition == "verified_text_order"
+                && floating_orders.contains(receipt.region_id.as_str())
+        });
     }
     let mut changed_pages = HashSet::new();
     for r in batch {
@@ -252,9 +279,7 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     for page in changed_pages {
         document_order::arrange(&mut index.pages[page]);
     }
-    index.refresh_status();
-    publish(&dir, &index, Some(&revision))?;
-    Ok(())
+    publish_index(&dir, &mut index, &revision)
 }
 
 fn active_text(span: &SourceSpan) -> bool {
@@ -361,10 +386,19 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
         let legacy = reimport::legacy_page_reading(page);
         let legacy_span = |span: &SourceSpan| legacy.is_some_and(|id| span.locator["region"] == id);
         if r.disposition == "covered_by_text_layer" || r.disposition == "verified_text_order" {
-            ensure!(
-                page.spans.iter().any(active_text),
-                "Cannot verify an empty text layer"
-            );
+            if r.disposition == "verified_text_order"
+                && let Some(complete) = document_order::confirm_wordless_order(page, i)
+            {
+                ensure!(
+                    complete,
+                    "Classify every drawing before confirming its reading order"
+                );
+            } else {
+                ensure!(
+                    page.spans.iter().any(active_text),
+                    "Cannot verify an empty text layer"
+                );
+            }
             if legacy.is_some() && r.disposition == "covered_by_text_layer" {
                 ensure!(
                     page.spans.iter().any(|span| active_text(span)
