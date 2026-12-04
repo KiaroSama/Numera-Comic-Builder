@@ -2,7 +2,10 @@
 use crate::{
     model::{self, Snapshot},
     publication_coverage,
-    publication_history::{active_repairs, book_scope, read_history},
+    publication_history::{
+        active_repairs, book_scope, has_observations, read_history, reviewed_evidence,
+        store_review_evidence,
+    },
     verify::verify_snapshot,
 };
 use anyhow::{Context, Result, ensure};
@@ -228,11 +231,11 @@ fn status(project: &Path, deps: &PublicationDependencies) -> Result<Value> {
                 && event["book_digest"] == deps.book_digest =>
         {
             builder_store::read_asset(project, &key)?;
-            let evidence = event["evidence_sha256"]
-                .as_str()
-                .context("Approved review lacks evidence")?;
-            builder_store::read_asset(project, evidence)?;
-            "approved"
+            if reviewed_evidence(project, event)? {
+                "approved"
+            } else {
+                "needs_review"
+            }
         }
         Some(event) if event["decision"] == "approved" => "stale",
         Some(event)
@@ -338,13 +341,11 @@ pub fn record_review(
         "Review evidence does not match the current book, dependencies and reviewer"
     );
     ensure!(
-        document["observations"]
-            .as_array()
-            .is_some_and(|notes| !notes.is_empty()),
+        has_observations(&document),
         "Expected specific review observations"
     );
     let (parent, mut events) = read_history(&project)?;
-    let repairs = active_repairs(&events, &deps.book_scope);
+    let repairs = active_repairs(&project, &events, &deps.book_scope)?;
     if decision == "approved" {
         check_publication(&project, &snapshot, &structural)?;
         ensure!(
@@ -355,8 +356,10 @@ pub fn record_review(
         );
     }
     builder_store::asset(&project, &serde_json::to_vec(&deps)?)?;
+    let evidence_sha256 =
+        store_review_evidence(&project, &events, &deps.book_scope, &document, evidence)?;
     let receipt = json!({"book_scope":deps.book_scope,"book_digest":deps.book_digest,"dependency_sha256":dependency_sha256,
-        "reviewer":reviewer,"decision":decision,"evidence_sha256":builder_store::asset(&project,evidence)?,
+        "reviewer":reviewer,"decision":decision,"evidence_sha256":evidence_sha256,
         "structural":structural,"repair_lineage":repairs});
     ensure!(
         digest(&dependencies(&project, &snapshot)?)? == dependency_sha256,

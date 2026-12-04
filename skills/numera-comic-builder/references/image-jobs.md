@@ -1,6 +1,6 @@
 # Image tools and original artifacts
 
-Prepare a request from the accepted plan. The fixture in `config/adapters/request.example.json` shows the supported fields. Replace example digests with hashes of the book's real evidence. The job digest covers normalized request fields, including the exact prompt, ordered reference roles and canvas. Use the request digest returned by `jobs prepare` in every observation and result.
+Prepare a request from the accepted plan. The fixture in `config/adapters/request.example.json` shows the supported fields. Replace example digests with hashes of the book's real evidence. The job digest covers normalized request fields, including the exact prompt, ordered reference roles and canvas. Use the request digest returned by `jobs prepare` in every observation and result. Include the attempt number in observations. Start at 1 and increment it only when a confirmed failed attempt is retried. A late observation must keep its original attempt number.
 
 For the built-in host tool, use `provider_id=host` and the observed tool name as `route_model_id`. Leave an undisclosed model ID null. The `jobs payload` command prepares tool arguments. Use `jobs reconcile` with `submission_intent` **before** invoking the image tool. Record the provider handle when one exists. A connection loss leaves the attempt reserved. Record `unknown_outcome` and query the original handle. Avoid an automatic second generation.
 

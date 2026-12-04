@@ -90,6 +90,16 @@ pub(crate) fn with_ledger<T>(
     modify: bool,
     op: impl FnOnce(&mut Ledger, &Path, &Path) -> Result<T>,
 ) -> Result<T> {
+    update_ledger(project, |ledger, root, dir| {
+        Ok((op(ledger, root, dir)?, modify))
+    })
+}
+
+/// The callback flags a change. A replay keeps the exact ledger bytes bound to editorial approval.
+pub(crate) fn update_ledger<T>(
+    project: &Path,
+    op: impl FnOnce(&mut Ledger, &Path, &Path) -> Result<(T, bool)>,
+) -> Result<T> {
     let (root, dir) = project_dir(project)?;
     let lock_path = dir.join("ledger.lock");
     ensure!(!lock_path.is_symlink(), "Invalid lock path");
@@ -107,7 +117,7 @@ pub(crate) fn with_ledger<T>(
     } else {
         Ledger::default()
     };
-    let value = op(&mut ledger, &root, &dir)?;
+    let (value, modify) = op(&mut ledger, &root, &dir)?;
     if modify {
         write_atomic(&path, &json_bytes(&ledger)?)?;
     }

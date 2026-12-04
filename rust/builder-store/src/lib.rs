@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{self, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
@@ -57,9 +57,44 @@ pub fn asset(project: &Path, bytes: &[u8]) -> Result<String> {
 
 pub fn read_asset(project: &Path, key: &str) -> Result<Vec<u8>> {
     ensure!(valid_digest(key), "Invalid asset digest");
+    matching_asset_bytes(project, key)?.with_context(|| format!("Damaged asset {key}"))
+}
+
+/// A missing asset, invalid digest or checksum mismatch yields no verified bytes.
+pub fn read_asset_if_valid(project: &Path, key: &str) -> io::Result<Option<Vec<u8>>> {
+    if !valid_digest(key) {
+        return Ok(None);
+    }
+    match matching_asset_bytes(project, key) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result,
+    }
+}
+
+/// Atomically restores damaged bytes when the replacement matches the recorded digest.
+pub fn restore_asset(project: &Path, key: &str, bytes: &[u8]) -> Result<()> {
+    ensure!(
+        digest(bytes) == key,
+        "Replacement bytes differ from asset {key}"
+    );
+    let directory = project.join("assets/sha256");
+    let path = directory.join(key);
+    match matching_asset_bytes(project, key) {
+        Ok(Some(stored)) => ensure!(stored == bytes, "Conflicting content for asset {key}"),
+        Ok(None) => {
+            stage(&path, bytes)?.persist(&path).map_err(|e| e.error)?;
+            #[cfg(unix)]
+            fs::File::open(directory)?.sync_all()?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => immutable(&path, bytes)?,
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+fn matching_asset_bytes(project: &Path, key: &str) -> io::Result<Option<Vec<u8>>> {
     let bytes = fs::read(project.join("assets/sha256").join(key))?;
-    ensure!(digest(&bytes) == key, "Damaged asset {key}");
-    Ok(bytes)
+    Ok((digest(&bytes) == key).then_some(bytes))
 }
 
 #[derive(serde::Deserialize, Serialize)]
