@@ -47,8 +47,40 @@ pub(super) fn reviewed_evidence(project: &Path, event: &Value) -> Result<bool> {
     let Some(key) = event["evidence_sha256"].as_str() else {
         return Ok(false);
     };
-    let evidence = serde_json::from_slice(&builder_store::read_asset(project, key)?)?;
-    Ok(has_observations(&evidence))
+    let Some(bytes) = builder_store::read_asset_if_valid(project, key)? else {
+        return Ok(false);
+    };
+    Ok(serde_json::from_slice::<Value>(&bytes)
+        .is_ok_and(|receipt| has_observations(&receipt) && matches_review(&receipt, event)))
+}
+
+fn matches_review(receipt: &Value, event: &Value) -> bool {
+    ["book_digest", "dependency_sha256", "reviewer"]
+        .into_iter()
+        .all(|field| event[field].is_string() && receipt[field] == event[field])
+}
+
+pub(super) fn store_review_evidence(
+    project: &Path,
+    events: &[Value],
+    scope: &str,
+    receipt: &Value,
+    bytes: &[u8],
+) -> Result<String> {
+    let key = builder_store::digest(bytes);
+    if events.iter().any(|event| {
+        event["decision"] == "approved"
+            && event
+                .get("book_scope")
+                .is_none_or(|book| book.as_str() == Some(scope))
+            && event["evidence_sha256"] == key
+            && matches_review(receipt, event)
+    }) {
+        builder_store::restore_asset(project, &key, bytes)?;
+        Ok(key)
+    } else {
+        builder_store::asset(project, bytes)
+    }
 }
 
 pub(super) fn active_repairs<'a>(
@@ -69,4 +101,35 @@ pub(super) fn active_repairs<'a>(
         }
     }
     Ok(repairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stored_receipts_must_describe_the_approval_they_close() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let receipt = json!({
+            "book_digest":builder_store::digest(b"book"),
+            "dependency_sha256":builder_store::digest(b"dependencies"),
+            "reviewer":"editor", "observations":["Read the final caption."]
+        });
+        let mut event = receipt.clone();
+        event["evidence_sha256"] =
+            json!(builder_store::asset(root, &serde_json::to_vec(&receipt)?)?);
+        assert!(reviewed_evidence(root, &event)?);
+        for field in ["book_digest", "dependency_sha256", "reviewer"] {
+            let mut other = event.clone();
+            other[field] = json!("different");
+            assert!(!reviewed_evidence(root, &other)?);
+        }
+        event["evidence_sha256"] = json!(builder_store::asset(root, b"{")?);
+        assert!(!reviewed_evidence(root, &event)?);
+        event["evidence_sha256"] = json!("incomplete key");
+        assert!(!reviewed_evidence(root, &event)?);
+        Ok(())
+    }
 }
