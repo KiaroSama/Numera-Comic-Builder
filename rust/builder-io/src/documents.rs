@@ -1,7 +1,11 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use document_order::{Paragraphs, review_image};
 use scraper::{ElementRef, Html};
 use std::collections::HashMap;
+
+const UNDECODED_IMAGE: &str = "Inspect undecoded embedded asset";
+const MISSING_IMAGE: &str = "Image resource unavailable";
 
 pub(super) fn inline_image(
     page: &mut SourcePage,
@@ -14,20 +18,23 @@ pub(super) fn inline_image(
             let mut locator = loc;
             locator["orientation"] = json!(orientation);
             picture(page, out, data, &m, (w, h), locator)?;
+            if let Some(id) = page.illustrations.last().map(|image| image.id.clone()) {
+                document_order::record(page, id);
+            }
         }
         Err(e) => {
             let hash = asset(out, data)?;
             page.warnings.push(format!(
                 "Embedded asset retained without a supported image decoder: {e}"
             ));
-            review(
-                page,
-                "Inspect undecoded embedded asset",
-                json!({"asset":hash,"source":loc}),
-            );
+            review_image(page, UNDECODED_IMAGE, json!({"asset":hash,"source":loc}));
         }
     }
     Ok(())
+}
+
+pub(super) fn unavailable_image(region: &ReviewRegion) -> bool {
+    matches!(region.reason.as_str(), UNDECODED_IMAGE | MISSING_IMAGE)
 }
 
 pub(super) fn review_document_images(
@@ -35,13 +42,13 @@ pub(super) fn review_document_images(
     empty_reason: &str,
     empty_locator: Value,
 ) {
-    if page.illustrations.is_empty() && page.spans.is_empty() {
+    if page.image_positions.is_empty() && page.spans.is_empty() {
         review(page, empty_reason, empty_locator);
     }
-    review_illustrations(page);
+    review_illustrations(page, false);
 }
 
-fn review_illustrations(page: &mut SourcePage) {
+fn review_illustrations(page: &mut SourcePage, formerly_page_review: bool) {
     for index in 0..page.illustrations.len() {
         let illustration = &page.illustrations[index];
         let locator = json!({
@@ -50,11 +57,16 @@ fn review_illustrations(page: &mut SourcePage) {
             "asset": illustration.asset,
             "source": illustration.locator,
         });
+        let occurrence = illustration.id.clone();
         review(
             page,
             "Review the image for narrative text or mark it as illustration only",
             locator,
         );
+        if formerly_page_review && let Some(region) = page.review_regions.last_mut() {
+            // The previous page-wide decision used a plain region ordinal.
+            region.id = format!("{occurrence}-ocr");
+        }
     }
 }
 
@@ -75,14 +87,14 @@ pub(super) fn html_file(
     let linked_regions: Vec<_> = page
         .review_regions
         .iter()
-        .filter(|region| {
-            region.locator["asset"].is_string() || region.reason == "Image resource unavailable"
-        })
+        .filter(|region| region.locator["illustration_id"].is_string() || unavailable_image(region))
         .map(|region| (&region.reason, &region.locator))
         .collect();
     if !page.illustrations.is_empty() || !linked_regions.is_empty() {
         let page_images = digest(&serde_json::to_vec(&(&page.illustrations, linked_regions))?);
+        let mut renamed = HashMap::new();
         for region in &mut page.review_regions {
+            let old_id = region.id.clone();
             let whole_page = (!region.locator["asset"].is_string()).then_some(&page_images);
             let evidence = digest(&serde_json::to_vec(&(
                 &region.reason,
@@ -91,6 +103,12 @@ pub(super) fn html_file(
             ))?);
             region.id.push('-');
             region.id.push_str(&evidence);
+            renamed.insert(old_id, region.id.clone());
+        }
+        for position in &mut page.image_positions {
+            if let Some(bound) = renamed.get(&position.evidence_id) {
+                position.evidence_id.clone_from(bound);
+            }
         }
     }
     Ok((1, vec![page]))
@@ -108,6 +126,7 @@ where
     let content = text::unicode(bytes)?.0;
     let d = Html::parse_document(&content);
     let mut p = SourcePage::new(number, label);
+    let mut paragraphs = Paragraphs::default();
     let mut pending = String::new();
     let mut pending_ruby = Vec::new();
     let mut unanchored_ruby = Vec::new();
@@ -151,11 +170,15 @@ where
             if this != block && (!pending.trim().is_empty() || !pending_ruby.is_empty()) {
                 html_span(
                     &mut p,
+                    &mut paragraphs,
                     &mut pending,
                     &mut pending_ruby,
                     &mut unanchored_ruby,
                     json!({"member":label,"element":format!("{block:?}"),"order":i}),
                 );
+            }
+            if this != block {
+                paragraphs.finish();
             }
             block = this;
             if let Some(text) = text {
@@ -178,6 +201,14 @@ where
                     .or_else(|| el.value().attr("href"))
                     .or_else(|| el.value().attr("xlink:href"));
                 if let Some(href) = href {
+                    html_span(
+                        &mut p,
+                        &mut paragraphs,
+                        &mut pending,
+                        &mut pending_ruby,
+                        &mut unanchored_ruby,
+                        json!({"member":label,"element":format!("{block:?}"),"order":i}),
+                    );
                     match relative_target(label, href)
                         .and_then(|target| Ok((lookup(&target)?, target)))
                     {
@@ -190,9 +221,9 @@ where
                         Err(e) => {
                             p.warnings
                                 .push(format!("Image at element {i} was not loaded: {e}"));
-                            review(
+                            review_image(
                                 &mut p,
-                                "Image resource unavailable",
+                                MISSING_IMAGE,
                                 json!({"member":label,"element":i}),
                             );
                         }
@@ -203,6 +234,7 @@ where
     }
     html_span(
         &mut p,
+        &mut paragraphs,
         &mut pending,
         &mut pending_ruby,
         &mut unanchored_ruby,
@@ -225,21 +257,21 @@ where
             "Verify the base reading and any alternate meaning in the ruby annotations",
             locator,
         );
-    } else if p.spans.is_empty() {
+    } else if p.spans.is_empty() && p.image_positions.is_empty() {
         review(
             &mut p,
             "No textual narrative in markup",
             json!({"member":label}),
         );
     }
-    if has_ruby || !p.spans.is_empty() {
-        review_illustrations(&mut p);
-    }
+    let formerly_page_review = !has_ruby && p.spans.is_empty();
+    review_illustrations(&mut p, formerly_page_review);
     Ok(p)
 }
 
 fn html_span(
     page: &mut SourcePage,
+    paragraphs: &mut Paragraphs,
     pending: &mut String,
     ruby: &mut Vec<Value>,
     unanchored_ruby: &mut Vec<Value>,
@@ -251,7 +283,7 @@ fn html_span(
         if !ruby.is_empty() {
             locator["ruby"] = json!(std::mem::take(ruby));
         }
-        span(page, pending, "block", "html", locator);
+        paragraphs.text(page, pending, "block", "html", locator);
     }
     pending.clear();
 }
@@ -342,52 +374,75 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
             continue;
         }
         let mut page = SourcePage::new(i + 1, format!("fb2:section:{}", i + 1));
-        for n in roots
-            .iter()
-            .flat_map(|root| root.descendants())
-            .filter(|n| n.is_element())
-        {
-            let loc = json!({"section":i+1,"element":n.tag_name().name(),"byte_range":[n.range().start,n.range().end],"id":n.attribute("id")});
-            match n.tag_name().name() {
-                "p" | "v" | "subtitle" | "text-author" | "th" | "td" => {
-                    let t = n
-                        .descendants()
-                        .filter(|c| c.is_text())
-                        .filter_map(|c| c.text())
-                        .collect::<String>();
-                    span(&mut page, &t, "paragraph", "fb2", loc);
+        let mut paragraphs = Paragraphs::default();
+        let mut current = None;
+        let mut pending = String::new();
+        for node in roots.iter().flat_map(|root| root.descendants()) {
+            if node.is_text() {
+                let block = node.ancestors().find(|n| {
+                    n.is_element()
+                        && matches!(
+                            n.tag_name().name(),
+                            "p" | "v" | "subtitle" | "text-author" | "th" | "td"
+                        )
+                });
+                if block != current {
+                    fb2_span(&mut page, &mut paragraphs, current, &mut pending);
+                    paragraphs.finish();
+                    current = block;
                 }
-                "image" => {
-                    let id = n
-                        .attributes()
-                        .find(|a| a.name() == "href")
-                        .map(|a| a.value().trim_start_matches('#'))
-                        .context("FB2 image lacks a local binding")?;
-                    let b = images
-                        .get(id)
-                        .context("Missing FB2 illustration")?
-                        .text()
-                        .unwrap_or("");
-                    let data = STANDARD.decode(b.split_whitespace().collect::<String>())?;
-                    ensure!(
-                        data.len() as u64 <= MAX_ENTRY,
-                        "FB2 illustration exceeds size limit"
-                    );
-                    inline_image(&mut page, out, &data, loc)?;
+                if block.is_some() {
+                    pending.push_str(node.text().unwrap_or(""));
                 }
-                _ => {}
+            } else if node.is_element() && node.tag_name().name() == "image" {
+                fb2_span(&mut page, &mut paragraphs, current, &mut pending);
+                let id = node
+                    .attributes()
+                    .find(|a| a.name() == "href")
+                    .map(|a| a.value().trim_start_matches('#'))
+                    .context("FB2 image lacks a local binding")?;
+                let encoded = images
+                    .get(id)
+                    .context("Missing FB2 illustration")?
+                    .text()
+                    .unwrap_or("");
+                let data = STANDARD.decode(encoded.split_whitespace().collect::<String>())?;
+                ensure!(
+                    data.len() as u64 <= MAX_ENTRY,
+                    "FB2 illustration exceeds size limit"
+                );
+                let locator = fb2_locator(i + 1, node);
+                inline_image(&mut page, out, &data, locator)?;
             }
         }
-        if page.spans.is_empty() {
+        fb2_span(&mut page, &mut paragraphs, current, &mut pending);
+        let formerly_page_review = page.spans.is_empty();
+        if formerly_page_review && page.image_positions.is_empty() {
             review(
                 &mut page,
                 "No narrative text in section",
                 json!({"section":i+1}),
             );
-        } else {
-            review_illustrations(&mut page);
         }
+        review_illustrations(&mut page, formerly_page_review);
         pages.push(page);
     }
     Ok((total, pages))
+}
+
+fn fb2_locator(section: usize, node: roxmltree::Node<'_, '_>) -> Value {
+    json!({"section":section,"element":node.tag_name().name(),"byte_range":[node.range().start,node.range().end],"id":node.attribute("id")})
+}
+
+fn fb2_span(
+    page: &mut SourcePage,
+    paragraphs: &mut Paragraphs,
+    node: Option<roxmltree::Node<'_, '_>>,
+    pending: &mut String,
+) {
+    if let Some(node) = node {
+        let locator = fb2_locator(page.number, node);
+        paragraphs.text(page, pending, "paragraph", "fb2", locator);
+    }
+    pending.clear();
 }

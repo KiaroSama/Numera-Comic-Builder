@@ -371,6 +371,9 @@ fn html_receipts_reject_changed_linked_bytes_and_retry_unchanged_reviews() -> Re
     let (revision, mut legacy) = builder_store::current::<builder_io::SourceIndex>(&dir)?;
     // Before image evidence was bound to the ID, an image-only HTML page used this ordinal.
     legacy.pages[0].review_regions[0].id = "p000001-r0001".into();
+    legacy.pages[0].review_regions[0].reason = "No textual narrative in markup".into();
+    legacy.pages[0].review_regions[0].locator = json!({"member":"chapter.html"});
+    legacy.pages[0].image_positions.clear();
     builder_store::publish(&dir, &legacy, Some(&revision))?;
     fs::write(
         &receipt,
@@ -547,5 +550,134 @@ fn changing_one_linked_html_image_preserves_the_other_transcription() -> Result<
         final_index.pages[0].spans[1].id,
         final_index.pages[0].spans[2].id
     );
+    assert_eq!(
+        final_index.pages[0].spans[1].transcription,
+        "Revised first image"
+    );
+    assert_eq!(final_index.pages[0].spans[2].id, *second_id);
+    import(&source, &book, 1, None)?;
+    assert_eq!(
+        serde_json::to_value(inspect(&book)?)?,
+        serde_json::to_value(final_index)?
+    );
+    Ok(())
+}
+
+#[test]
+fn adjacent_inline_scans_read_between_their_native_words() -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let temp = tempdir()?;
+    fs::write(temp.path().join("scan.png"), SCAN)?;
+    let html = b"<html><body><p>Open <img src='scan.png'/><img src='scan.png'/> close.</p><p>Next.</p></body></html>";
+    for format in ["html", "epub", "docx", "rtf", "fb2"] {
+        let source = temp.path().join(format!("chapter.{format}"));
+        let project = temp.path().join(format!("book-{format}"));
+        match format {
+            "html" => fs::write(&source, html)?,
+            "epub" => archive(&source, &[
+                ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+                ("book.opf", b"<package><manifest><item id='c' href='chapter.xhtml'/></manifest><spine><itemref idref='c'/></spine></package>"),
+                ("chapter.xhtml", html), ("scan.png", SCAN),
+            ])?,
+            "docx" => {
+                let image = r#"<w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="scan"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+                docx(&source, &format!(r#"<w:p><w:r><w:t xml:space="preserve">Open </w:t></w:r>{image}{image}<w:r><w:t xml:space="preserve"> close.</w:t></w:r></w:p><w:p><w:r><w:t>Next.</w:t></w:r></w:p>"#), Some(SCAN))?;
+            }
+            "rtf" => {
+                let mut pict = String::from(r"{\pict\pngblip ");
+                for byte in SCAN { write!(pict, "{byte:02x}")?; }
+                pict.push('}');
+                fs::write(&source, format!(r"{{\rtf1\ansi Open {pict}{pict} close.\par Next.}}"))?;
+            }
+            "fb2" => fs::write(&source, format!(r##"<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><body><section><p>Open <image l:href="#scan"/><image l:href="#scan"/> close.</p><p>Next.</p></section></body><binary id="scan" content-type="image/png">{}</binary></FictionBook>"##, STANDARD.encode(SCAN)))?,
+            _ => unreachable!(),
+        }
+        import(&source, &project, 1, None)?;
+        let index = inspect(&project)?;
+        let page = &index.pages[0];
+        let receipts: Vec<_> = page.review_regions.iter().zip(["Sign A.", "Sign B."]).map(|(r,t)| json!({
+            "source_digest":index.source_digest,"region_id":r.id,"reviewer":"Reader","method":"Visual reading",
+            "disposition":"transcribed","transcription":t,"additional_text":true
+        })).rev().collect();
+        assert_eq!(receipts.len(), 2, "{format}");
+        let path = temp.path().join("reverse-receipts.json");
+        fs::write(&path, serde_json::to_vec(&receipts)?)?;
+        apply_ocr(&project, &path)?;
+        let read = inspect(&project)?;
+        let ordered = |page: &builder_io::SourcePage| {
+            page.spans
+                .iter()
+                .map(|s| s.transcription.trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ordered(&read.pages[0]),
+            ["Open", "Sign A.", "Sign B.", "close.", "Next."],
+            "{format}"
+        );
+        assert_eq!(read.pages[0].spans[4].id, "p000001-s00002", "{format}");
+        import(&source, &project, 1, None)?;
+        assert_eq!(
+            serde_json::to_value(inspect(&project)?)?,
+            serde_json::to_value(&read)?,
+            "{format}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn image_only_markup_requires_a_decision_for_each_occurrence() -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let temp = tempdir()?;
+    fs::write(temp.path().join("scan.png"), SCAN)?;
+    let html = b"<html><body><img src='scan.png'/><img src='scan.png'/></body></html>";
+    for format in ["html", "epub", "fb2"] {
+        let source = temp.path().join(format!("chapter.{format}"));
+        let project = temp.path().join(format!("book-{format}"));
+        match format {
+            "html" => fs::write(&source, html)?,
+            "epub" => archive(&source, &[
+                ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+                ("book.opf", b"<package><manifest><item id='c' href='chapter.xhtml'/></manifest><spine><itemref idref='c'/></spine></package>"),
+                ("chapter.xhtml", html), ("scan.png", SCAN),
+            ])?,
+            "fb2" => fs::write(&source, format!(r##"<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><body><section><image l:href="#scan"/><image l:href="#scan"/></section></body><binary id="scan" content-type="image/png">{}</binary></FictionBook>"##, STANDARD.encode(SCAN)))?,
+            _ => unreachable!(),
+        }
+        import(&source, &project, 1, None)?;
+        let index = inspect(&project)?;
+        let regions = &index.pages[0].review_regions;
+        assert_eq!(regions.len(), 2, "{format}");
+        assert_ne!(regions[0].id, regions[1].id);
+        let obsolete = temp.path().join("aggregate.json");
+        fs::write(
+            &obsolete,
+            serde_json::to_vec(&json!({"source_digest":index.source_digest,
+            "region_id":"p000001-r0001","reviewer":"Reader","method":"Visual inspection","disposition":"illustration_only"}))?,
+        )?;
+        assert!(apply_ocr(&project, &obsolete).is_err(), "{format}");
+        for (i, region) in regions.iter().enumerate() {
+            let path = temp.path().join("classify.json");
+            fs::write(
+                &path,
+                serde_json::to_vec(&json!({"source_digest":index.source_digest,
+                "region_id":region.id,"reviewer":"Reader","method":"Visual inspection","disposition":"illustration_only"}))?,
+            )?;
+            apply_ocr(&project, &path)?;
+            import(&source, &project, 1, None)?;
+            let checked = inspect(&project)?;
+            assert_eq!(
+                checked.pages[0]
+                    .review_regions
+                    .iter()
+                    .filter(|r| r.resolution.is_none())
+                    .count(),
+                1 - i,
+                "{format}"
+            );
+            assert_eq!(checked.extraction_status == "extracted", i == 1, "{format}");
+        }
+    }
     Ok(())
 }

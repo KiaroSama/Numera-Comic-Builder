@@ -230,4 +230,4 @@ jobs:
           printf '%s\n' '<html><body><p>Chapter seven</p><img src="scan.png"></body></html>' > "$work/illustrated.html"
           "$cli" --project "$work" --json import --input "$work/illustrated.html"
           "$cli" --project "$work" --json inspect |
-            jq -e '.source.pages[0] | any(.spans[]; .text == "Chapter seven") and (.review_regions | length == 1)'
+            jq -e '.source.pages[0] | any(.spans[]; .transcription == "Chapter seven") and (.review_regions | length == 1)'

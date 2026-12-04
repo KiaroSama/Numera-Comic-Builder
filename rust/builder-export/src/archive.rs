@@ -1,5 +1,5 @@
 use super::{Edition, Input};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{
     fs::File,
     io::{self, Write},
