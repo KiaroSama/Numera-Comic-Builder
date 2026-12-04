@@ -57,12 +57,22 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
         let (prompt, style) = crate::upstream::effective_prompt(&job.request, l, root)?;
         Ok((job, root.to_path_buf(), prompt, style))
     })?;
-    let make_obs = |state, handle| Observation {
+    let make_obs = |attempt, state, handle| Observation {
         request_sha256: request.request_sha256.clone(),
+        attempt: Some(attempt),
         state,
         handle,
     };
-    let job = observed(project, id, make_obs(State::SubmissionIntent, None), true)?;
+    let next = request
+        .attempt
+        .checked_add(1)
+        .context("Attempt count exhausted")?;
+    let job = observed(
+        project,
+        id,
+        make_obs(next, State::SubmissionIntent, None),
+        true,
+    )?;
     let payload = json!({"version":1,"request_sha256":job.request_sha256,"attempt":job.attempt,"project_directory":root,"request":job.request,"effective_prompt":effective_prompt,"style_guidance":style});
     let agent = ureq::Agent::config_builder()
         .proxy(None)
@@ -90,14 +100,19 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
     let reply = match result {
         Ok(v) => v,
         Err(e) => {
-            observed(project, id, make_obs(State::UnknownOutcome, None), false)?;
+            observed(
+                project,
+                id,
+                make_obs(job.attempt, State::UnknownOutcome, None),
+                false,
+            )?;
             return Err(e.context(UnresolvedSubmission));
         }
     };
     let saved = observed(
         project,
         id,
-        make_obs(State::Submitted, Some(reply.handle)),
+        make_obs(job.attempt, State::Submitted, Some(reply.handle)),
         false,
     )?;
     match (reply.original, reply.receipt) {

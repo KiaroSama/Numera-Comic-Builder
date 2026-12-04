@@ -18,10 +18,10 @@ pub mod story_geometry;
 pub mod types;
 mod upstream;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
-use storage::{bounded, content, document, sha, timestamp, with_ledger};
+use storage::{bounded, content, document, sha, timestamp, update_ledger, with_ledger};
 use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
 pub use art_review::art_review;
@@ -148,12 +148,7 @@ fn same_book_scope(r: &RenderJobRequest, q: &RenderJobRequest) -> bool {
         && (q.panel == r.panel || q.panel.is_none() || r.panel.is_none())
 }
 
-pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
-    let j = l
-        .jobs
-        .get(id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown job {id}"))?;
-    let r = &j.request;
+fn superseded(l: &Ledger, r: &RenderJobRequest) -> bool {
     let stale = l.jobs.values().any(|other| {
         let q = &other.request;
         q.revision > r.revision && same_scope(r, q)
@@ -166,8 +161,16 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
                 && p.page_id == r.page
                 && p.revision > r.revision
         });
+    stale || planned_stale
+}
+
+pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
+    let j = l
+        .jobs
+        .get(id)
+        .with_context(|| format!("Unknown job {id}"))?;
     ensure!(
-        !stale && !planned_stale,
+        !superseded(l, &j.request),
         "A newer page revision superseded this request"
     );
     Ok(j.clone())
@@ -222,7 +225,8 @@ pub fn list(project: &Path) -> Result<Value> {
 }
 
 pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool) -> Result<Job> {
-    with_ledger(project, true, |l, root, _| {
+    update_ledger(project, |l, root, _| {
+        use State::*;
         let mut job = if obs.state == State::SubmissionIntent {
             current(l, id)?
         } else {
@@ -235,6 +239,18 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
             job.request_sha256 == obs.request_sha256,
             "Observation targets a different request"
         );
+        let reserving = matches!(job.state, Prepared | Failed) && obs.state == SubmissionIntent;
+        let attempt = if reserving {
+            job.attempt
+                .checked_add(1)
+                .context("Attempt count exhausted")?
+        } else {
+            job.attempt
+        };
+        ensure!(
+            obs.attempt.map_or(attempt <= 1, |number| number == attempt),
+            "Observation must identify attempt {attempt}"
+        );
         if let Some(handle) = &obs.handle {
             ensure!(
                 !handle.is_empty()
@@ -243,13 +259,15 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                     && !handle.chars().any(char::is_control),
                 "Invalid opaque handle"
             );
-            if let Some(old) = &job.handle {
+            if !reserving && let Some(old) = &job.handle {
                 ensure!(old == handle, "Observation changed an existing handle");
             }
         }
-        use State::*;
         if job.state == obs.state {
             ensure!(!strict, "This attempt has already been reserved");
+            if obs.handle.is_none() || obs.handle == job.handle {
+                return Ok((job, false));
+            }
         } else {
             match (job.state, obs.state) {
                 (Prepared | Failed, SubmissionIntent) => {
@@ -258,8 +276,6 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                     cast_gate::instructions(&job.request, l, root)?;
                     authority::require_current(&job, l, root)?;
                     quota::reserve(l, &job, root)?;
-                    job.attempt += 1;
-                    job.handle = None;
                 }
                 (
                     SubmissionIntent,
@@ -273,16 +289,15 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                 _ => bail!("Invalid job transition {:?} -> {:?}", job.state, obs.state),
             }
         }
-        if obs.state != job.state || obs.handle != job.handle {
-            job.history.push(json!({"previous":job.state,"observed":obs.state,"attempt":job.attempt,"previous_handle":job.handle,"handle":obs.handle,"unix_s":timestamp()?}));
-        }
-        if obs.handle.is_some() {
+        job.updated_unix_s = timestamp()?;
+        job.history.push(json!({"previous":job.state,"observed":obs.state,"attempt":attempt,"previous_handle":job.handle,"handle":obs.handle,"unix_s":job.updated_unix_s}));
+        job.attempt = attempt;
+        if reserving || obs.handle.is_some() {
             job.handle = obs.handle;
         }
         job.state = obs.state;
-        job.updated_unix_s = timestamp()?;
         l.jobs.insert(id.to_owned(), job.clone());
-        Ok(job)
+        Ok((job, true))
     })
 }
 

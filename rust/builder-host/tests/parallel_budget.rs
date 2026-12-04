@@ -151,7 +151,17 @@ fn quota_owner_policy_bounds_price_chapters_deadline_and_retries() -> Result<()>
     assert_eq!(pending["usage"]["unresolved_attempts"], 1);
     observe(root, &first, "failed")?;
     assert!(observe(root, &second, "submission_intent").is_err());
-    assert!(observe(root, &first, "submission_intent").is_err());
+    let retry = root.join("retry.json");
+    fs::write(
+        &retry,
+        serde_json::to_vec(&json!({
+            "request_sha256": first.hash, "state": "submission_intent", "attempt": 2
+        }))?,
+    )?;
+    let error = reconcile(root, &first.id, &retry)
+        .err()
+        .context("Owner attempt limit did not block a retry")?;
+    assert!(error.to_string().contains("Attempt budget exhausted"));
     assert!(observe(root, &same_chapter, "submission_intent").is_err());
 
     let mut revised = owner;

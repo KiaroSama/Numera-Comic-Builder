@@ -2,7 +2,9 @@
 use crate::{
     model::{self, Snapshot},
     publication_coverage,
-    publication_history::{active_repairs, book_scope, read_history},
+    publication_history::{
+        active_repairs, book_scope, has_observations, read_history, reviewed_evidence,
+    },
     verify::verify_snapshot,
 };
 use anyhow::{Context, Result, ensure};
@@ -228,11 +230,11 @@ fn status(project: &Path, deps: &PublicationDependencies) -> Result<Value> {
                 && event["book_digest"] == deps.book_digest =>
         {
             builder_store::read_asset(project, &key)?;
-            let evidence = event["evidence_sha256"]
-                .as_str()
-                .context("Approved review lacks evidence")?;
-            builder_store::read_asset(project, evidence)?;
-            "approved"
+            if reviewed_evidence(project, event)? {
+                "approved"
+            } else {
+                "needs_review"
+            }
         }
         Some(event) if event["decision"] == "approved" => "stale",
         Some(event)
@@ -338,13 +340,11 @@ pub fn record_review(
         "Review evidence does not match the current book, dependencies and reviewer"
     );
     ensure!(
-        document["observations"]
-            .as_array()
-            .is_some_and(|notes| !notes.is_empty()),
+        has_observations(&document),
         "Expected specific review observations"
     );
     let (parent, mut events) = read_history(&project)?;
-    let repairs = active_repairs(&events, &deps.book_scope);
+    let repairs = active_repairs(&project, &events, &deps.book_scope)?;
     if decision == "approved" {
         check_publication(&project, &snapshot, &structural)?;
         ensure!(

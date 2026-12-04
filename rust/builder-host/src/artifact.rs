@@ -1,6 +1,6 @@
-use super::{current, valid_hash};
+use super::{superseded, valid_hash};
 use crate::storage::{
-    bounded, content, document, sha, subdir, timestamp, with_ledger, write_atomic,
+    bounded, content, document, sha, subdir, timestamp, update_ledger, write_atomic,
 };
 use crate::types::{Evidence, Job, ResultReceipt, State};
 use anyhow::{Context, Result, ensure};
@@ -182,12 +182,24 @@ pub fn accept(
 ) -> Result<Value> {
     let receipt: ResultReceipt = document(result_json)?;
     let bytes = bounded(original_image, MAX_ART_BYTES)?;
-    with_ledger(project, true, |ledger, root, dir| {
-        let checked = (|| -> Result<(_, _, _, _)> {
-            let j = current(ledger, job_id)?;
-            crate::check_request(&j.request, root)?;
-            if j.state != State::Succeeded {
-                crate::cast_gate::instructions(&j.request, ledger, root)?;
+    update_ledger(project, |ledger, root, dir| {
+        let checked = (|| -> Result<(_, _, _, _, _)> {
+            let j = ledger
+                .jobs
+                .get(job_id)
+                .with_context(|| format!("Unknown job {job_id}"))?;
+            let stale = superseded(ledger, &j.request);
+            let completed = matches!(j.state, State::Succeeded | State::Superseded);
+            if stale {
+                ensure!(
+                    completed || (j.attempt > 0 && receipt.evidence != Evidence::ManualImport),
+                    "A newer page revision superseded this request"
+                );
+            } else {
+                crate::check_request(&j.request, root)?;
+                if !completed {
+                    crate::cast_gate::instructions(&j.request, ledger, root)?;
+                }
             }
             let allowed = matches!(
                 j.state,
@@ -196,15 +208,14 @@ pub fn accept(
                     | State::Running
                     | State::UnknownOutcome
                     | State::CancelRequested
-                    | State::Succeeded
-            ) || (j.state == State::Prepared
-                && receipt.evidence == Evidence::ManualImport);
+            ) || completed
+                || (j.state == State::Prepared && receipt.evidence == Evidence::ManualImport);
             ensure!(allowed, "Current job state cannot accept this evidence");
-            let (ext, info) = inspect_original(&j, &receipt, &bytes)?;
-            let evidence = transport_evidence(root, &j, &receipt, ext)?;
-            Ok((j, ext, info, evidence))
+            let (ext, info) = inspect_original(j, &receipt, &bytes)?;
+            let evidence = transport_evidence(root, j, &receipt, ext)?;
+            Ok((j.clone(), ext, info, evidence, stale))
         })();
-        let (mut job, ext, info, evidence) = match checked {
+        let (mut job, ext, info, evidence, stale) = match checked {
             Ok(v) => v,
             Err(error) => {
                 let quarantine = subdir(dir, "quarantine")?;
@@ -234,7 +245,14 @@ pub fn accept(
         } else {
             write_atomic(&path, &bytes)?;
         }
-        let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":"pending_visual_review"});
+        // A late original settles its provider attempt without becoming eligible artwork.
+        let retired = stale && job.state != State::Succeeded;
+        let status = if retired {
+            "superseded"
+        } else {
+            "pending_visual_review"
+        };
+        let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":status});
         if let Some(geometry) = &job.request.geometry {
             let planned = geometry.planned_observations();
             if !planned.is_empty() {
@@ -259,16 +277,21 @@ pub fn accept(
         if let Some(evidence) = evidence {
             proposal["transport_evidence"] = evidence;
         }
-        if job.state == State::Succeeded {
+        if matches!(job.state, State::Succeeded | State::Superseded) {
             ensure!(
                 job.result.as_ref() == Some(&proposal),
                 "Job already accepted a different result"
             );
+            return Ok((proposal, false));
         }
         job.result = Some(proposal.clone());
-        job.state = State::Succeeded;
+        job.state = if retired {
+            State::Superseded
+        } else {
+            State::Succeeded
+        };
         job.updated_unix_s = timestamp()?;
         ledger.jobs.insert(job_id.to_owned(), job);
-        Ok(proposal)
+        Ok((proposal, true))
     })
 }

@@ -23,15 +23,50 @@ pub(super) fn book_scope(project: &Path, book: &Path) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-pub(super) fn active_repairs<'a>(events: &'a [Value], scope: &str) -> Vec<&'a Value> {
-    events
-        .iter()
-        .rev()
-        .filter(|event| {
-            event["book_scope"].as_str() == Some(scope)
-                || (event.get("book_scope").is_none() && event["decision"] == "repair")
-        })
-        .take_while(|event| event["decision"] != "approved")
-        .filter(|event| event["decision"] == "repair")
-        .collect()
+pub(super) fn has_observations(evidence: &Value) -> bool {
+    fn has_content(value: &Value) -> bool {
+        match value {
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(key, value)| !key.trim().is_empty() && has_content(value)),
+            Value::Array(items) => items.iter().any(has_content),
+            Value::Bool(_) | Value::Number(_) => true,
+            Value::Null => false,
+        }
+    }
+    evidence["observations"].as_array().is_some_and(|notes| {
+        !notes.is_empty()
+            && notes.iter().all(|note| {
+                matches!(note, Value::String(_) | Value::Object(_)) && has_content(note)
+            })
+    })
+}
+
+pub(super) fn reviewed_evidence(project: &Path, event: &Value) -> Result<bool> {
+    let Some(key) = event["evidence_sha256"].as_str() else {
+        return Ok(false);
+    };
+    let evidence = serde_json::from_slice(&builder_store::read_asset(project, key)?)?;
+    Ok(has_observations(&evidence))
+}
+
+pub(super) fn active_repairs<'a>(
+    project: &Path,
+    events: &'a [Value],
+    scope: &str,
+) -> Result<Vec<&'a Value>> {
+    let mut repairs = Vec::new();
+    for event in events.iter().rev().filter(|event| {
+        event["book_scope"].as_str() == Some(scope)
+            || (event.get("book_scope").is_none() && event["decision"] == "repair")
+    }) {
+        if event["decision"] == "approved" && reviewed_evidence(project, event)? {
+            break;
+        }
+        if event["decision"] == "repair" {
+            repairs.push(event);
+        }
+    }
+    Ok(repairs)
 }

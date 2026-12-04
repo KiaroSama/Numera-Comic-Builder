@@ -1,5 +1,5 @@
 //! Publication decisions follow current inputs and the repair's book.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use builder_core::{SourceIndex, SourcePage, SourceSpan};
 use builder_delivery::{
     publication_status, record_repair, record_review, require_publication_approval,
@@ -21,6 +21,65 @@ fn decision(root: &Path, book: &Path, reviewer: &str, state: &str) -> Result<Val
 
 fn write(path: &Path, value: &Value) -> Result<()> {
     fs::write(path, serde_json::to_vec(value)?)?;
+    Ok(())
+}
+
+#[test]
+fn an_empty_finding_never_approves_a_publication() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let book = root.join("book");
+    compose(root, &book, false, 255)?;
+    record_repair(root, &book, "caption", "letterer")?;
+    let status = publication_status(root, &book)?;
+    let mut evidence = json!({
+        "reviewer":"editor", "book_digest":status["book_digest"],
+        "dependency_sha256":status["dependency_sha256"]
+    });
+    for empty in [
+        json!([]),
+        json!(["  "]),
+        json!([null]),
+        json!([{}]),
+        json!(["Checked both editions.", ""]),
+    ] {
+        evidence["observations"] = empty;
+        assert!(
+            record_review(
+                root,
+                &book,
+                "editor",
+                "approved",
+                &serde_json::to_vec(&evidence)?
+            )
+            .is_err()
+        );
+    }
+    assert!(require_publication_approval(root, &book).is_err());
+    evidence["observations"] =
+        json!([{"page":"p1","note":"Matched the clean art with the lettered page."}]);
+    record_review(
+        root,
+        &book,
+        "editor",
+        "approved",
+        &serde_json::to_vec(&evidence)?,
+    )?;
+    require_publication_approval(root, &book)?;
+
+    // An older release could approve a receipt with a blank entry.
+    let history_dir = root.join("reviews/history");
+    let (revision, mut history) = builder_store::current::<Vec<Value>>(&history_dir)?;
+    evidence["observations"] = json!([" "]);
+    history.last_mut().context("Expected a previous decision")?["evidence_sha256"] =
+        json!(builder_store::asset(root, &serde_json::to_vec(&evidence)?)?);
+    builder_store::publish(&history_dir, &history, Some(&revision))?;
+    assert_eq!(publication_status(root, &book)?["status"], "needs_review");
+    assert!(require_publication_approval(root, &book).is_err());
+    assert!(decision(root, &book, "letterer", "approved").is_err());
+    let replacement = decision(root, &book, "editor", "approved")?;
+    assert_eq!(replacement["repair_lineage"][0]["worker"], "letterer");
+    require_publication_approval(root, &book)?;
     Ok(())
 }
 

@@ -139,12 +139,16 @@ pub enum State {
     Cancelled,
     Failed,
     Succeeded,
+    Superseded,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
     pub request_sha256: String,
+    /// A submission intent names the attempt to reserve. Other states name the current attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
     pub state: State,
     #[serde(default)]
     pub handle: Option<String>,
