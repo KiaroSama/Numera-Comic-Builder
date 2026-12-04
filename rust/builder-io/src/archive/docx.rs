@@ -25,86 +25,7 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
         let d = xml(entries.get(key)?)?;
         let mut page = SourcePage::new(i + 1, key);
         let rels = relationships(entries, key)?;
-        let paragraphs: Vec<_> = d.descendants().filter(|n| tag(*n, "p")).collect();
-        let ordinals: HashMap<_, _> = paragraphs
-            .iter()
-            .enumerate()
-            .map(|(index, paragraph)| (paragraph.id(), index + 1))
-            .collect();
-        let mut uncertain_order = Vec::new();
-        let mut paragraphs_in_order = document_order::Paragraphs::default();
-        for (j, p) in paragraphs.into_iter().enumerate() {
-            let mut para = String::new();
-            let kind = if key == DOCUMENT { "paragraph" } else { "note" };
-            let mut locator = json!({"part":key,"paragraph":j+1});
-            let anchor = containing_paragraph(p);
-            if let Some(anchor) = anchor {
-                locator["anchor_paragraph"] = json!(
-                    ordinals
-                        .get(&anchor.id())
-                        .context("Missing DOCX text box anchor")?
-                );
-                locator["byte_range"] = json!([p.range().start, p.range().end]);
-            }
-            let first_span = page.spans.len();
-            for n in p
-                .descendants()
-                .filter(|n| n.is_element() && containing_paragraph(*n) == Some(p))
-            {
-                match n.tag_name().name() {
-                    "t" => para.push_str(n.text().unwrap_or("")),
-                    "tab" => para.push('\t'),
-                    "br" | "cr" => para.push('\n'),
-                    "footnoteReference" | "endnoteReference" => {
-                        let id = n
-                            .attributes()
-                            .find(|a| a.name() == "id")
-                            .map(|a| a.value())
-                            .unwrap_or("?");
-                        para.push_str(&format!(" [{id}]"));
-                    }
-                    "blip" | "svgBlip" | "imagedata" => {
-                        paragraphs_in_order.text(&mut page, &para, kind, "ooxml", locator.clone());
-                        para.clear();
-                        if let Some(id) = image_relation(n) {
-                            let mut loc = json!({"part":key,"paragraph":j+1,"relationship":id,"markup":n.tag_name().name()});
-                            match resolve_image(entries, key, &rels, id) {
-                                Ok((member, bytes)) => {
-                                    loc["member"] = json!(member);
-                                    documents::inline_image(&mut page, out, bytes, loc)?;
-                                }
-                                Err(_) => document_order::review_image(
-                                    &mut page,
-                                    "Inspect the unavailable DOCX illustration",
-                                    loc,
-                                ),
-                            }
-                        } else {
-                            document_order::review_image(
-                                &mut page,
-                                "Inspect the unsupported DOCX picture markup",
-                                json!({"part":key,"paragraph":j+1,"markup":n.tag_name().name()}),
-                            );
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            paragraphs_in_order.text(&mut page, &para, kind, "ooxml", locator.clone());
-            paragraphs_in_order.finish();
-            if page.spans.len() > first_span
-                && anchor.is_some_and(|anchor| ambiguous_text_box(p, anchor))
-            {
-                uncertain_order.push(locator);
-            }
-        }
-        if !uncertain_order.is_empty() {
-            review(
-                &mut page,
-                "Verify the reading order of the anchored DOCX text boxes",
-                json!({"scope":"text_reading_order","part":key,"text_boxes":uncertain_order}),
-            );
-        }
+        read_paragraphs(&d, key, entries, &rels, out, &mut page)?;
         documents::review_document_images(
             &mut page,
             "Empty or unsupported DOCX part",
@@ -117,15 +38,156 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
     Ok((total, pages, inventory.finish()))
 }
 
+struct Paragraph {
+    locator: Value,
+    fragments: document_order::Paragraphs,
+    floating: bool,
+    has_content: bool,
+}
+
+impl Paragraph {
+    fn flush(&mut self, page: &mut SourcePage, text: &mut String, kind: &str) {
+        if !text.trim().is_empty() {
+            self.fragments
+                .text(page, text, kind, "ooxml", self.locator.clone());
+            self.has_content = true;
+        }
+        text.clear();
+    }
+}
+
+fn read_paragraphs(
+    document: &roxmltree::Document<'_>,
+    key: &str,
+    entries: &Entries,
+    rels: &HashMap<String, Relationship>,
+    out: &Path,
+    page: &mut SourcePage,
+) -> Result<()> {
+    let nodes: Vec<_> = document.descendants().filter(|n| tag(*n, "p")).collect();
+    let ordinals: HashMap<_, _> = nodes.iter().enumerate().map(|(i, p)| (p.id(), i)).collect();
+    // Reserve the same IDs for native paragraphs even if an inner paragraph speaks first.
+    let nonempty: HashSet<_> = document
+        .descendants()
+        .filter(|n| {
+            tag(*n, "t") && n.text().is_some_and(|s| !s.trim().is_empty())
+                || tag(*n, "footnoteReference")
+                || tag(*n, "endnoteReference")
+        })
+        .filter_map(containing_paragraph)
+        .map(|p| p.id())
+        .collect();
+    let mut number = 0;
+    let mut paragraphs = Vec::with_capacity(nodes.len());
+    for (i, p) in nodes.into_iter().enumerate() {
+        let mut locator = json!({"part":key,"paragraph":i+1});
+        let anchor = containing_paragraph(p);
+        if let Some(anchor) = anchor {
+            locator["anchor_paragraph"] = json!(ordinals[&anchor.id()] + 1);
+            locator["byte_range"] = json!([p.range().start, p.range().end]);
+        }
+        paragraphs.push(Paragraph {
+            locator,
+            fragments: document_order::Paragraphs::following(number),
+            floating: anchor.is_some() && floating_text_box(p),
+            has_content: false,
+        });
+        number += usize::from(nonempty.contains(&p.id()));
+    }
+    let kind = if key == DOCUMENT { "paragraph" } else { "note" };
+    let mut current: Option<usize> = None;
+    let mut text = String::new();
+    for n in document.descendants().filter(|n| n.is_element()) {
+        let markup = n.tag_name().name();
+        let picture = matches!(markup, "blip" | "svgBlip" | "imagedata");
+        if !picture
+            && !matches!(
+                markup,
+                "t" | "tab" | "br" | "cr" | "footnoteReference" | "endnoteReference"
+            )
+        {
+            continue;
+        }
+        let Some(p) = containing_paragraph(n) else {
+            continue;
+        };
+        if !picture && !nonempty.contains(&p.id()) {
+            continue;
+        }
+        let i = ordinals[&p.id()];
+        if current != Some(i) {
+            if let Some(last) = current {
+                paragraphs[last].flush(page, &mut text, kind);
+            }
+            current = Some(i);
+        }
+        let paragraph = &mut paragraphs[i];
+        match markup {
+            "t" => text.push_str(n.text().unwrap_or("")),
+            "tab" => text.push('\t'),
+            "br" | "cr" => text.push('\n'),
+            "footnoteReference" | "endnoteReference" => {
+                let id = n
+                    .attributes()
+                    .find(|a| a.name() == "id")
+                    .map(|a| a.value())
+                    .unwrap_or("?");
+                text.push_str(&format!(" [{id}]"));
+            }
+            _ => {
+                paragraph.flush(page, &mut text, kind);
+                paragraph.has_content = true;
+                let mut loc = json!({"part":key,"paragraph":i+1,"markup":markup});
+                if let Some(id) = image_relation(n) {
+                    loc["relationship"] = json!(id);
+                    match resolve_image(entries, key, rels, id) {
+                        Ok((member, bytes)) => {
+                            loc["member"] = json!(member);
+                            documents::inline_image(page, out, bytes, loc)?;
+                        }
+                        Err(_) => document_order::review_image(
+                            page,
+                            "Inspect the unavailable DOCX illustration",
+                            loc,
+                        ),
+                    }
+                } else {
+                    document_order::review_image(
+                        page,
+                        "Inspect the unsupported DOCX picture markup",
+                        loc,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(last) = current {
+        paragraphs[last].flush(page, &mut text, kind);
+    }
+    let uncertain: Vec<_> = paragraphs
+        .into_iter()
+        .filter(|p| p.floating && p.has_content)
+        .map(|p| p.locator)
+        .collect();
+    if !uncertain.is_empty() {
+        review(
+            page,
+            "Verify the reading order of the anchored DOCX text boxes",
+            json!({"scope":"text_reading_order","part":key,"text_boxes":uncertain}),
+        );
+    }
+    Ok(())
+}
+
 fn containing_paragraph<'a, 'input>(node: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     std::iter::successors(node.parent(), |parent| parent.parent()).find(|node| tag(*node, "p"))
 }
 
-fn ambiguous_text_box<'a, 'input>(paragraph: Node<'a, 'input>, anchor: Node<'a, 'input>) -> bool {
+fn floating_text_box(paragraph: Node<'_, '_>) -> bool {
     let mut has_text_box = false;
     let mut floating = false;
     for node in std::iter::successors(paragraph.parent(), |parent| parent.parent())
-        .take_while(|node| *node != anchor)
+        .filter(|n| n.is_element())
     {
         has_text_box |= tag(node, "txbxContent");
         floating |= tag(node, "anchor")
@@ -140,16 +202,7 @@ fn ambiguous_text_box<'a, 'input>(paragraph: Node<'a, 'input>, anchor: Node<'a, 
                         })
                 });
     }
-    // The initial reading places an inline text box after its containing paragraph.
-    // Following text or floating placement needs an explicit reading-order decision.
-    has_text_box
-        && (floating
-            || anchor.descendants().any(|node| {
-                tag(node, "t")
-                    && node.range().start >= paragraph.range().end
-                    && containing_paragraph(node) == Some(anchor)
-                    && node.text().is_some_and(|text| !text.trim().is_empty())
-            }))
+    has_text_box && floating
 }
 
 fn collect_references(entries: &Entries, out: &Path, inventory: &mut Inventory) -> Result<()> {

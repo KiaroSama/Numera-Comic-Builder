@@ -10,6 +10,13 @@ pub(super) struct Paragraphs {
 }
 
 impl Paragraphs {
+    pub fn following(number: usize) -> Self {
+        Self {
+            number,
+            fragment: 0,
+        }
+    }
+
     pub fn finish(&mut self) {
         self.fragment = 0;
     }
@@ -98,17 +105,19 @@ pub(super) fn arrange(page: &mut SourcePage) {
         .filter(|s| s.kind == "reviewed_transcription")
     {
         let targets = span.locator["replaces"].as_array();
-        let position = if let Some(ids) = targets.filter(|ids| !ids.is_empty()) {
+        let replaced = targets.and_then(|ids| {
             ids.iter()
                 .filter_map(|id| positions.get(id.as_str()?))
                 .min()
                 .map(|&(n, order, Reverse(depth))| (n, order, Reverse(depth + 1)))
-        } else {
+        });
+        // A replaced legacy whole-page reading survives only in immutable history.
+        let position = replaced.or_else(|| {
             span.locator["region"]
                 .as_str()
                 .and_then(|region| regions.get(region))
                 .copied()
-        };
+        });
         if let Some(position) = position {
             positions.insert(span.id.clone(), position);
         }
