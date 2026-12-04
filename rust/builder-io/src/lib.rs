@@ -240,6 +240,9 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     ensure!(!batch.is_empty(), "OCR receipt batch is empty");
     let dir = project.join("sources/extraction");
     let (revision, mut index) = builder_store::current::<SourceIndex>(&dir)?;
+    for page in &mut index.pages {
+        reimport::retire_superseded_page_reading(page);
+    }
     let mut changed_pages = HashSet::new();
     for r in batch {
         if let Some(page) = apply_receipt(project, &mut index, r)? {
@@ -253,6 +256,16 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
     publish(&dir, &index, Some(&revision))?;
     Ok(())
 }
+
+fn active_text(span: &SourceSpan) -> bool {
+    !span
+        .reading_text
+        .as_deref()
+        .unwrap_or(&span.transcription)
+        .trim()
+        .is_empty()
+}
+
 fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Result<Option<usize>> {
     ensure!(
         index.source_digest == r.source_digest,
@@ -345,15 +358,29 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
             ids.is_empty() || alternate || r.disposition == "transcribed",
             "Replacing existing spans requires a transcription"
         );
-        if matches!(
-            r.disposition.as_str(),
-            "covered_by_text_layer" | "verified_text_order"
-        ) {
-            ensure!(!page.spans.is_empty(), "Cannot verify an empty text layer");
+        let legacy = reimport::legacy_page_reading(page);
+        let legacy_span = |span: &SourceSpan| legacy.is_some_and(|id| span.locator["region"] == id);
+        if r.disposition == "covered_by_text_layer" || r.disposition == "verified_text_order" {
+            ensure!(
+                page.spans.iter().any(active_text),
+                "Cannot verify an empty text layer"
+            );
+            if legacy.is_some() && r.disposition == "covered_by_text_layer" {
+                ensure!(
+                    page.spans.iter().any(|span| active_text(span)
+                        && (span.kind != "reviewed_transcription" || legacy_span(span))),
+                    "The whole-page reading was superseded. Transcribe this image separately or mark its own visual content."
+                );
+            }
         }
         if r.disposition == "transcribed" || alternate {
             ensure!(
-                page.spans.is_empty() || !ids.is_empty() || r.additional_text,
+                !page
+                    .spans
+                    .iter()
+                    .any(|span| active_text(span) && !legacy_span(span))
+                    || !ids.is_empty()
+                    || r.additional_text,
                 "Identify replaced spans or explicitly attest that the OCR adds independent text"
             );
             // Reimport can retain a later review after an earlier image changed.
@@ -392,6 +419,9 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
         page.review_regions[i].resolution = Some(
             json!({"receipt_digest":receipt_digest,"reviewer":r.reviewer,"method":r.method,"disposition":r.disposition}),
         );
+        if r.disposition == "transcribed" {
+            reimport::retire_superseded_page_reading(page);
+        }
         return Ok(Some(page_index));
     }
     bail!("Unknown OCR region: {}", r.region_id)

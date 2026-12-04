@@ -17,13 +17,14 @@ fn receipt(book: &Path, source: &str, region: &str, decision: Value) -> Result<(
     apply_ocr(book, &path)
 }
 
-#[test]
-fn an_accepted_legacy_page_review_keeps_its_words_without_clearing_two_images() -> Result<()> {
-    let tmp = tempdir()?;
-    let source = tmp.path().join("story.html");
-    let book = tmp.path().join("book");
-    fs::write(&source, "<img src='scan.png'><img src='scan.png'>")?;
-    fs::write(tmp.path().join("scan.png"), SCAN)?;
+fn seed_legacy_reading(
+    root: &Path,
+    count: usize,
+) -> Result<(std::path::PathBuf, std::path::PathBuf, SourceIndex, String)> {
+    let source = root.join("story.html");
+    let book = root.join("book");
+    fs::write(&source, "<img src='scan.png'>".repeat(count))?;
+    fs::write(root.join("scan.png"), SCAN)?;
     import(&source, &book, 1, None)?;
     let dir = book.join("sources/extraction");
     let (revision, mut old) = builder_store::current::<SourceIndex>(&dir)?;
@@ -35,46 +36,129 @@ fn an_accepted_legacy_page_review_keeps_its_words_without_clearing_two_images() 
     region.reason = "No textual narrative in markup".into();
     region.locator = json!({"member":"story.html"});
     builder_store::publish(&dir, &old, Some(&revision))?;
-    let decision = json!({"disposition":"transcribed","transcription":"The whole page."});
-    receipt(&book, &old.source_digest, "p000001-r0001", decision.clone())?;
-    let previous = inspect(&book)?;
-    import(&source, &book, 1, None)?;
-    receipt(&book, &old.source_digest, "p000001-r0001", decision)?;
-    let migrated = inspect(&book)?;
-    let page = &migrated.pages[0];
-    assert_eq!(page.spans.len(), 1);
-    assert_eq!(page.spans[0].id, previous.pages[0].spans[0].id);
-    assert_eq!(page.spans[0].transcription, "The whole page.");
-    assert_eq!(
-        page.review_regions
-            .iter()
-            .filter(|r| r.resolution.is_none())
-            .count(),
-        2
-    );
-    assert_eq!(migrated.extraction_status, "needs_review");
-    import(&source, &book, 1, None)?;
-    assert_eq!(
-        serde_json::to_value(inspect(&book)?)?,
-        serde_json::to_value(migrated)?
-    );
-    let checked = inspect(&book)?;
-    let occurrence = &checked.pages[0].review_regions[0];
-    assert_ne!(occurrence.id, "p000001-r0001");
     receipt(
         &book,
-        &checked.source_digest,
-        &occurrence.id,
-        json!({"disposition":"covered_by_text_layer"}),
+        &old.source_digest,
+        "p000001-r0001",
+        json!({"disposition":"transcribed","transcription":"First. Second."}),
     )?;
-    assert_eq!(
-        inspect(&book)?.pages[0]
-            .review_regions
-            .iter()
-            .filter(|r| r.resolution.is_none())
-            .count(),
-        1
+    let (legacy_revision, accepted) = builder_store::current::<SourceIndex>(&dir)?;
+    import(&source, &book, 1, None)?;
+    Ok((source, book, accepted, legacy_revision))
+}
+
+#[test]
+fn separate_image_transcriptions_retire_the_legacy_words_and_reopen_dependent_coverage()
+-> Result<()> {
+    let tmp = tempdir()?;
+    let (source, book, old, revision) = seed_legacy_reading(tmp.path(), 2)?;
+    let dir = book.join("sources/extraction");
+    let digest = &old.source_digest;
+    let old_region = &old.pages[0].review_regions[0];
+    let receipt_digest = old_region.resolution.as_ref().unwrap()["receipt_digest"]
+        .as_str()
+        .unwrap();
+    let old_receipt = book.join("assets/sha256").join(receipt_digest);
+    apply_ocr(&book, &old_receipt)?;
+    let migrated = inspect(&book)?;
+    let page = &migrated.pages[0];
+    assert_eq!(page.spans[0].id, old.pages[0].spans[0].id);
+    let pending: Vec<_> = page
+        .review_regions
+        .iter()
+        .filter(|r| r.resolution.is_none())
+        .collect();
+    assert_eq!(pending.len(), 2);
+    let covered = json!({"disposition":"covered_by_text_layer"});
+    receipt(&book, digest, &pending[0].id, covered.clone())?;
+    receipt(
+        &book,
+        digest,
+        &pending[1].id,
+        json!({"disposition":"transcribed","transcription":"Second."}),
+    )?;
+    let partial = inspect(&book)?;
+    assert_eq!(partial.pages[0].spans.len(), 1);
+    assert_eq!(partial.pages[0].spans[0].transcription, "Second.");
+    assert_eq!(partial.extraction_status, "needs_review");
+    assert!(partial.pages[0].review_regions[0].resolution.is_none());
+    let error = receipt(&book, digest, &pending[0].id, covered).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Transcribe this image separately")
     );
+    receipt(
+        &book,
+        digest,
+        &pending[0].id,
+        json!({"disposition":"transcribed","transcription":"First.","additional_text":true}),
+    )?;
+    let (final_revision, current) = builder_store::current::<SourceIndex>(&dir)?;
+    assert_eq!(current.extraction_status, "extracted");
+    assert_eq!(
+        current.pages[0]
+            .spans
+            .iter()
+            .map(|s| s.transcription.as_str())
+            .collect::<Vec<_>>(),
+        ["First.", "Second."]
+    );
+    import(&source, &book, 1, None)?;
+    apply_ocr(&book, &old_receipt)?;
+    assert_eq!(
+        builder_store::current::<SourceIndex>(&dir)?.0,
+        final_revision
+    );
+    let archived: SourceIndex = serde_json::from_slice(&fs::read(
+        dir.join("revisions").join(format!("{revision}.json")),
+    )?)?;
+    assert_eq!(archived.pages[0].spans[0].transcription, "First. Second.");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&old_receipt)?)?["transcription"],
+        "First. Second."
+    );
+
+    // A project saved by an intermediate importer may already contain both readings.
+    let mut duplicated = current;
+    duplicated.pages[0].spans.push(page.spans[0].clone());
+    builder_store::publish(&dir, &duplicated, Some(&final_revision))?;
+    import(&source, &book, 1, None)?;
+    assert_eq!(
+        builder_store::current::<SourceIndex>(&dir)?.0,
+        final_revision
+    );
+    Ok(())
+}
+
+#[test]
+fn a_single_migrated_image_or_confirmed_page_layer_keeps_its_reading() -> Result<()> {
+    for count in [1, 2] {
+        let tmp = tempdir()?;
+        let (source, book, old, _) = seed_legacy_reading(tmp.path(), count)?;
+        let page = &inspect(&book)?.pages[0];
+        if count == 2 {
+            for region in page
+                .review_regions
+                .iter()
+                .filter(|r| r.resolution.is_none())
+            {
+                receipt(
+                    &book,
+                    &old.source_digest,
+                    &region.id,
+                    json!({"disposition":"covered_by_text_layer"}),
+                )?;
+            }
+        }
+        let dir = book.join("sources/extraction");
+        let (revision, index) = builder_store::current::<SourceIndex>(&dir)?;
+        assert_eq!(index.extraction_status, "extracted");
+        assert_eq!(index.pages[0].spans.len(), 1);
+        assert_eq!(index.pages[0].spans[0].transcription, "First. Second.");
+        import(&source, &book, 1, None)?;
+        assert_eq!(builder_store::current::<SourceIndex>(&dir)?.0, revision);
+    }
     Ok(())
 }
 

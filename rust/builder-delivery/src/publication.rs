@@ -4,6 +4,7 @@ use crate::{
     publication_coverage,
     publication_history::{
         active_repairs, book_scope, has_observations, read_history, reviewed_evidence,
+        store_review_evidence,
     },
     verify::verify_snapshot,
 };
@@ -355,8 +356,10 @@ pub fn record_review(
         );
     }
     builder_store::asset(&project, &serde_json::to_vec(&deps)?)?;
+    let evidence_sha256 =
+        store_review_evidence(&project, &events, &deps.book_scope, &document, evidence)?;
     let receipt = json!({"book_scope":deps.book_scope,"book_digest":deps.book_digest,"dependency_sha256":dependency_sha256,
-        "reviewer":reviewer,"decision":decision,"evidence_sha256":builder_store::asset(&project,evidence)?,
+        "reviewer":reviewer,"decision":decision,"evidence_sha256":evidence_sha256,
         "structural":structural,"repair_lineage":repairs});
     ensure!(
         digest(&dependencies(&project, &snapshot)?)? == dependency_sha256,

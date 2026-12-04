@@ -11,6 +11,8 @@ Keep a copy of the project directory, composition input and external originals b
 
 A resume can report `needs_review` after successful composition. The review decision belongs to the resulting book digest. Collect a fresh independent review when the contents or fingerprint changed.
 
+If a prior approval loses its evidence file or the stored bytes are damaged, publication needs a new decision. A reviewer can request changes or supply a fresh independent approval. The original reviewer can also resubmit an exact backup of a recorded approval when the book and its dependencies still match. Restore a damaged review-history revision from a trusted backup before recording decisions.
+
 ## Ambiguous image submission
 
 Run `numera-comic-builder --project PROJECT jobs list` and match the job ID, attempt, request digest, provider and handle to the host's records. After a timeout, check the service for an existing result. Reconcile an actual observation with `jobs reconcile --job ID --observation FILE`. When the original arrives, use `jobs accept --job ID --receipt FILE --original IMAGE`. Preserve the request, observation, receipt and returned bytes together. Retrying before the host resolves an ambiguous outcome can incur a second charge.

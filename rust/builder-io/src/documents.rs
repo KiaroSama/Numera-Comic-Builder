@@ -128,9 +128,8 @@ where
     let mut p = SourcePage::new(number, label);
     let mut paragraphs = Paragraphs::default();
     let mut pending = String::new();
-    let mut pending_ruby = Vec::new();
-    let mut unanchored_ruby = Vec::new();
-    let mut has_ruby = false;
+    let mut ruby_owners = HashMap::new();
+    let mut readings = RubyReadings::default();
     let mut block = None;
     for (i, node) in d.root_element().descendants().enumerate() {
         if node
@@ -167,13 +166,12 @@ where
                 )
             });
             let this = parent.map(|n| n.id());
-            if this != block && (!pending.trim().is_empty() || !pending_ruby.is_empty()) {
+            if this != block && !pending.trim().is_empty() {
                 html_span(
                     &mut p,
                     &mut paragraphs,
                     &mut pending,
-                    &mut pending_ruby,
-                    &mut unanchored_ruby,
+                    &mut readings,
                     json!({"member":label,"element":format!("{block:?}"),"order":i}),
                 );
             }
@@ -182,11 +180,17 @@ where
             }
             block = this;
             if let Some(text) = text {
+                if !text.trim().is_empty() {
+                    readings.in_span.extend(
+                        node.ancestors()
+                            .filter_map(|ancestor| ruby_owners.get(&ancestor.id()).copied()),
+                    );
+                }
                 pending.push_str(text);
             }
             if let Some(ruby) = ruby {
-                pending_ruby.push(ruby);
-                has_ruby = true;
+                ruby_owners.insert(node.id(), readings.entries.len());
+                readings.entries.push((ruby, Vec::new()));
             }
         } else if let Some(el) = ElementRef::wrap(node) {
             let tag = el.value().name();
@@ -205,8 +209,7 @@ where
                         &mut p,
                         &mut paragraphs,
                         &mut pending,
-                        &mut pending_ruby,
-                        &mut unanchored_ruby,
+                        &mut readings,
                         json!({"member":label,"element":format!("{block:?}"),"order":i}),
                     );
                     match relative_target(label, href)
@@ -236,11 +239,12 @@ where
         &mut p,
         &mut paragraphs,
         &mut pending,
-        &mut pending_ruby,
-        &mut unanchored_ruby,
+        &mut readings,
         json!({"member":label,"element":format!("{block:?}")}),
     );
+    let has_ruby = !readings.entries.is_empty();
     if has_ruby {
+        let unanchored_ruby = readings.attach(&mut p);
         let candidate = p
             .spans
             .iter()
@@ -269,19 +273,48 @@ where
     Ok(p)
 }
 
+#[derive(Default)]
+struct RubyReadings {
+    entries: Vec<(Value, Vec<usize>)>,
+    in_span: HashSet<usize>,
+}
+
+impl RubyReadings {
+    fn attach(self, page: &mut SourcePage) -> Vec<Value> {
+        let mut anchored: HashMap<usize, Vec<Value>> = HashMap::new();
+        let mut unanchored = Vec::new();
+        for (mut evidence, base_spans) in self.entries {
+            let Some(&first) = base_spans.first() else {
+                unanchored.push(evidence);
+                continue;
+            };
+            if base_spans.len() > 1 {
+                evidence["base_span_ids"] = json!(
+                    base_spans
+                        .iter()
+                        .map(|&i| &page.spans[i].id)
+                        .collect::<Vec<_>>()
+                );
+            }
+            anchored.entry(first).or_default().push(evidence);
+        }
+        for (i, evidence) in anchored {
+            page.spans[i].locator["ruby"] = json!(evidence);
+        }
+        unanchored
+    }
+}
+
 fn html_span(
     page: &mut SourcePage,
     paragraphs: &mut Paragraphs,
     pending: &mut String,
-    ruby: &mut Vec<Value>,
-    unanchored_ruby: &mut Vec<Value>,
-    mut locator: Value,
+    readings: &mut RubyReadings,
+    locator: Value,
 ) {
-    if pending.trim().is_empty() {
-        unanchored_ruby.append(ruby);
-    } else {
-        if !ruby.is_empty() {
-            locator["ruby"] = json!(std::mem::take(ruby));
+    if !pending.trim().is_empty() {
+        for i in readings.in_span.drain() {
+            readings.entries[i].1.push(page.spans.len());
         }
         paragraphs.text(page, pending, "block", "html", locator);
     }

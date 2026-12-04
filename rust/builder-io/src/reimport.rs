@@ -36,9 +36,57 @@ pub(super) fn restore(
             continue;
         };
         restore_page(prior, page);
+        retire_superseded_page_reading(page);
         document_order::arrange(page);
     }
     Ok(())
+}
+
+/// Only an old, undivided transcription can stand in for text on several images.
+pub(super) fn legacy_page_reading(page: &SourcePage) -> Option<&str> {
+    page.review_regions
+        .iter()
+        .find(|region| {
+            region.id.ends_with("-previous-image-review")
+                && region
+                    .resolution
+                    .as_ref()
+                    .is_some_and(|r| r["disposition"] == "transcribed")
+        })
+        .map(|region| region.id.as_str())
+}
+
+pub(super) fn retire_superseded_page_reading(page: &mut SourcePage) {
+    let Some(legacy) = legacy_page_reading(page) else {
+        return;
+    };
+    if !page.review_regions.iter().any(|region| {
+        region.id != legacy
+            && region
+                .resolution
+                .as_ref()
+                .is_some_and(|r| r["disposition"] == "transcribed")
+    }) {
+        return;
+    }
+    // The receipt asset and previous extraction revisions retain the original words.
+    let legacy = legacy.to_owned();
+    page.spans.retain(|span| span.locator["region"] != legacy);
+    if !page
+        .spans
+        .iter()
+        .any(|span| span.kind != "reviewed_transcription" && active_text(span))
+    {
+        for region in &mut page.review_regions {
+            if region
+                .resolution
+                .as_ref()
+                .is_some_and(|r| r["disposition"] == "covered_by_text_layer")
+            {
+                region.resolution = None;
+            }
+        }
+    }
 }
 
 fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
