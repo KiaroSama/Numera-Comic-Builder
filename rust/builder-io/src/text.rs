@@ -98,6 +98,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
     let mut page = SourcePage::new(1, "rtf:page:1");
     let mut pages = vec![];
     let mut para = String::new();
+    let mut paragraphs = document_order::Paragraphs::default();
     let mut start = 0;
     let mut skip_chars = 0;
     let mut utf16 = vec![];
@@ -240,7 +241,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     }
                     "par" | "page" => {
                         flush_units(&mut utf16, &mut para)?;
-                        span(
+                        paragraphs.text(
                             &mut page,
                             &para,
                             "paragraph",
@@ -248,6 +249,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                             json!({"byte_range":[start,i]}),
                         );
                         para.clear();
+                        paragraphs.finish();
                         start = i;
                         if word == "page" {
                             if sel.contains(total) {
@@ -256,9 +258,19 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                             total += 1;
                             ensure!(total <= MAX_PAGES, "Too many RTF pages");
                             page = SourcePage::new(total, format!("rtf:page:{total}"));
+                            paragraphs = document_order::Paragraphs::default();
                         }
                     }
                     "pict" => {
+                        flush_units(&mut utf16, &mut para)?;
+                        paragraphs.text(
+                            &mut page,
+                            &para,
+                            "paragraph",
+                            "rtf",
+                            json!({"byte_range":[start,idx-1]}),
+                        );
+                        para.clear();
                         let end = bytes[i..]
                             .iter()
                             .position(|b| *b == b'}')
@@ -310,12 +322,13 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                                 json!({"byte_range":[i,end]}),
                             )?
                         } else {
-                            review(
+                            document_order::review_image(
                                 &mut page,
                                 "Unsupported RTF picture encoding; consult retained original",
                                 json!({"byte_range":[i,end]}),
                             );
                         }
+                        start = end + 1;
                         i = end;
                     }
                     "line" | "tab" | "emdash" | "endash" | "bullet" | "lquote" | "rquote"
@@ -356,7 +369,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
     ensure!(stack.is_empty(), "Unterminated RTF group");
     flush_units(&mut utf16, &mut para)?;
     sel.check(total)?;
-    span(
+    paragraphs.text(
         &mut page,
         &para,
         "paragraph",
