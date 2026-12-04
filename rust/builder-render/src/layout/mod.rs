@@ -255,12 +255,24 @@ fn render(
 
 /// Serialize layout generation and in-place lettering edits in one directory.
 pub fn lock_layout(directory: &Path) -> Result<File> {
+    lock_layout_after(directory, || Ok(()))
+}
+
+/// Check a first edit before creating a persistent lock in a new directory.
+pub fn lock_layout_after(
+    directory: &Path,
+    validate_first: impl FnOnce() -> Result<()>,
+) -> Result<File> {
+    let path = directory.join(".layout.lock");
+    if !path.try_exists()? {
+        validate_first()?;
+    }
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join(".layout.lock"))?;
+        .open(path)?;
     lock.lock()?;
     Ok(lock)
 }

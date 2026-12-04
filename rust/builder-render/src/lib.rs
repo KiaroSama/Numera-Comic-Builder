@@ -13,7 +13,9 @@ pub use reader_text::ReaderTextEvidence;
 mod revision;
 mod text_sheets;
 pub use effects::{TextEffect, render as paint_text_effect};
-pub use layout::{assemble_page_assets, lock_layout, prepare_layout, prepare_reference_source};
+pub use layout::{
+    assemble_page_assets, lock_layout, lock_layout_after, prepare_layout, prepare_reference_source,
+};
 pub use lettering::paint_shell;
 pub mod raster;
 use anyhow::{Context, Result, ensure};

@@ -94,12 +94,21 @@ pub fn reference(
 }
 pub fn text_changes(manifest: &Path, changes: &Value) -> Result<Value> {
     let directory = manifest.parent().context("Missing manifest directory")?;
-    let _lock = builder_render::lock_layout(directory)?;
-    let mut data = read(manifest)?;
     let parts = changes
         .as_array()
         .context("Text changes must be a JSON array")?;
     ensure!(!parts.is_empty(), "No text changes supplied");
+    let _lock = builder_render::lock_layout_after(directory, || {
+        apply_text_changes(&mut read(manifest)?, parts)
+    })?;
+    // The first edit may have raced with a writer while validating the initial input.
+    let mut data = read(manifest)?;
+    apply_text_changes(&mut data, parts)?;
+    write(manifest, &data)?;
+    Ok(json!({"changed_regions":parts.len(),"artwork_regenerated":false}))
+}
+
+fn apply_text_changes(data: &mut Value, parts: &[Value]) -> Result<()> {
     for part in parts {
         let page = part["page"].as_str().context("Missing page identifier")?;
         let region = part["region"]
@@ -122,8 +131,7 @@ pub fn text_changes(manifest: &Path, changes: &Value) -> Result<Value> {
         r["text"] = json!(text);
     }
     let _: builder_render::CompositionInput = serde_json::from_value(data.clone())?;
-    write(manifest, &data)?;
-    Ok(json!({"changed_regions":parts.len(),"artwork_regenerated":false}))
+    Ok(())
 }
 pub fn prepare_plan(root: &Path) -> Result<Value> {
     let index = builder_io::inspect(root)?;

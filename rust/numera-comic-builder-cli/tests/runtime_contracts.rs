@@ -18,6 +18,48 @@ fn invoke(project: &Path, args: &[&str]) -> Result<Output> {
 }
 
 #[test]
+fn invalid_lettering_targets_leave_their_directory_untouched() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let changes = r#"[{"page":"p1","region":"speech","text":"New"}]"#;
+    fs::write(root.join("changes.json"), changes)?;
+    for action in ["set", "import"] {
+        for (case, contents) in [
+            ("missing", None),
+            ("malformed", Some("{")),
+            ("unrelated", Some(r#"{"owner":"another project"}"#)),
+            ("unknown-page", Some(r#"{"pages":[]}"#)),
+            ("directory", None),
+        ] {
+            let target = format!("{action}-{case}/manifest.json");
+            let manifest = root.join(&target);
+            let folder = manifest.parent().context("Missing fixture directory")?;
+            fs::create_dir(folder)?;
+            fs::write(folder.join("notes.txt"), b"Keep these notes.")?;
+            if let Some(data) = contents {
+                fs::write(&manifest, data)?;
+            } else if case == "directory" {
+                fs::create_dir(&manifest)?;
+            }
+            let mut args = vec!["text", action, "--manifest", target.as_str()];
+            if action == "set" {
+                args.extend(["--page", "p1", "--region", "speech", "--text", "New"]);
+            } else {
+                args.extend(["--changes", "changes.json"]);
+            }
+            assert!(!invoke(root, &args)?.status.success(), "{target}");
+            let expected_entries = if case == "missing" { 1 } else { 2 };
+            assert_eq!(fs::read_dir(folder)?.count(), expected_entries, "{target}");
+            assert_eq!(fs::read(folder.join("notes.txt"))?, b"Keep these notes.");
+            if let Some(data) = contents {
+                assert_eq!(fs::read(&manifest)?, data.as_bytes(), "{target}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn concurrent_lettering_edits_retain_every_acknowledged_region() -> Result<()> {
     use serde_json::json;
     use std::sync::Barrier;
