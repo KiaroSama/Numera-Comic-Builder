@@ -140,3 +140,97 @@ fn ruby_with_images_follows_its_actual_base_spans_in_html_and_epub() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn floating_word_images_require_order_only_when_the_part_has_readable_words() -> Result<()> {
+    let tmp = tempdir()?;
+    let shape = r#"<w:p><w:r><w:drawing><wp:anchor><a:graphic><a:graphicData><w:txbxContent>
+<w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill>
+<a:blip r:embed="scan"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+</w:txbxContent></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#;
+    for (case, count, transcribe, legacy_batch) in [
+        ("decoration", 1, false, false),
+        ("two-decorations", 2, false, false),
+        ("real-scan", 1, true, false),
+        ("legacy-decoration-batch", 1, false, true),
+        ("legacy-scan-batch", 2, true, true),
+    ] {
+        let input = tmp.path().join(format!("{case}.docx"));
+        let book = tmp.path().join(case);
+        let file = tmp.path().join("receipt.json");
+        docx(&input, &shape.repeat(count), Some(SCAN))?;
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let page = &index.pages[0];
+        assert_eq!(page.review_regions.len(), count);
+        let make = |id: &str, disposition: &str| {
+            json!({
+                "source_digest": index.source_digest, "region_id": id, "reviewer": "Reader",
+                "method": "Compared the floating drawings in the original document", "disposition": disposition
+            })
+        };
+        // In earlier files the order region preceded the individual image regions.
+        let order_id = "p000001-r0001";
+        assert_eq!(page.review_regions[0].id, "p000001-r0002");
+        let order = make(order_id, "verified_text_order");
+        fs::write(&file, serde_json::to_vec(&order)?)?;
+        assert!(apply_ocr(&book, &file).is_err());
+        let mut batch = Vec::new();
+        for region in &page.review_regions {
+            let mut r = make(
+                &region.id,
+                if transcribe {
+                    "transcribed"
+                } else {
+                    "illustration_only"
+                },
+            );
+            if transcribe {
+                r["transcription"] = json!("A reading from the scanned sign.");
+                r["additional_text"] = json!(true);
+            }
+            batch.push(r);
+        }
+        if transcribe && count == 2 {
+            fs::write(&file, serde_json::to_vec(&batch[0])?)?;
+            apply_ocr(&book, &file)?;
+            fs::write(&file, serde_json::to_vec(&order)?)?;
+            assert!(apply_ocr(&book, &file).is_err());
+        }
+        if legacy_batch {
+            batch.insert(0, order.clone());
+        }
+        fs::write(&file, serde_json::to_vec(&batch)?)?;
+        apply_ocr(&book, &file)?;
+        let reviewed = inspect(&book)?;
+        let pending: Vec<_> = reviewed.pages[0]
+            .review_regions
+            .iter()
+            .filter(|r| r.resolution.is_none())
+            .collect();
+        if transcribe && !legacy_batch {
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].id, order_id);
+            assert_eq!(reviewed.extraction_status, "needs_review");
+            fs::write(&file, serde_json::to_vec(&order)?)?;
+            apply_ocr(&book, &file)?;
+        } else {
+            assert!(pending.is_empty());
+        }
+        let dir = book.join("sources/extraction");
+        let (revision, completed) = builder_store::current::<builder_io::SourceIndex>(&dir)?;
+        assert_eq!(completed.extraction_status, "extracted");
+        assert_eq!(
+            completed.pages[0].spans.len(),
+            if transcribe { count } else { 0 }
+        );
+        fs::write(&file, serde_json::to_vec(&batch)?)?;
+        apply_ocr(&book, &file)?;
+        import(&input, &book, 1, None)?;
+        assert_eq!(
+            builder_store::current::<builder_io::SourceIndex>(&dir)?.0,
+            revision
+        );
+    }
+    Ok(())
+}

@@ -40,6 +40,9 @@ pub struct SourcePage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_positions: Vec<ImagePosition>,
     pub review_regions: Vec<ReviewRegion>,
+    /// A floating Word drawing may need a reading-order decision after its text is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_text_box_order: Option<DeferredReview>,
     pub warnings: Vec<String>,
 }
 impl SourcePage {
@@ -54,6 +57,7 @@ impl SourcePage {
             illustrations: vec![],
             image_positions: vec![],
             review_regions: vec![],
+            deferred_text_box_order: None,
             warnings: vec![],
         }
     }
@@ -106,6 +110,11 @@ pub struct SourceReference {
     pub locators: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_required: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeferredReview {
+    pub position: usize,
+    pub region: ReviewRegion,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewRegion {
