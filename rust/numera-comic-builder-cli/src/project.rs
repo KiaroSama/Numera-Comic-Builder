@@ -93,6 +93,8 @@ pub fn reference(
     Ok(rec)
 }
 pub fn text_changes(manifest: &Path, changes: &Value) -> Result<Value> {
+    let directory = manifest.parent().context("Missing manifest directory")?;
+    let _lock = builder_render::lock_layout(directory)?;
     let mut data = read(manifest)?;
     let parts = changes
         .as_array()

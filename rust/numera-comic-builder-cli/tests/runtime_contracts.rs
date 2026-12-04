@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
     fs,
@@ -15,6 +15,86 @@ fn invoke(project: &Path, args: &[&str]) -> Result<Output> {
         .args(args)
         .stdin(Stdio::null())
         .output()?)
+}
+
+#[test]
+fn concurrent_lettering_edits_retain_every_acknowledged_region() -> Result<()> {
+    use serde_json::json;
+    use std::sync::Barrier;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let regions: Vec<_> = (0..8)
+        .map(|i| json!({"id":i.to_string(),"kind":"speech","text":"Before","x":0,"y":0,"w":40,"h":40}))
+        .collect();
+    let manifest = root.join("composition.json");
+    let book =
+        json!({"title":"Shared edit","pages":[{"id":"p","art":"original.png","regions":regions}]});
+    fs::write(&manifest, serde_json::to_vec(&book)?)?;
+    fs::write(
+        root.join("changes.json"),
+        br#"[{"page":"p","region":"0","text":"After"}]"#,
+    )?;
+    let barrier = Barrier::new(regions.len());
+    std::thread::scope(|scope| -> Result<()> {
+        let workers: Vec<_> = (0..regions.len())
+            .map(|i| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    if i == 0 {
+                        invoke(
+                            root,
+                            &[
+                                "text",
+                                "import",
+                                "--manifest",
+                                "composition.json",
+                                "--changes",
+                                "changes.json",
+                            ],
+                        )
+                    } else {
+                        invoke(
+                            root,
+                            &[
+                                "text",
+                                "set",
+                                "--manifest",
+                                "composition.json",
+                                "--page",
+                                "p",
+                                "--region",
+                                &i.to_string(),
+                                "--text",
+                                "After",
+                            ],
+                        )
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            let result = worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("Editor thread panicked"))??;
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        Ok(())
+    })?;
+    let updated: Value = serde_json::from_slice(&fs::read(manifest)?)?;
+    let saved = updated["pages"][0]["regions"]
+        .as_array()
+        .context("Saved regions")?;
+    assert_eq!(saved.len(), regions.len());
+    for region in saved {
+        assert_eq!(region["text"], "After", "{region}");
+    }
+    Ok(())
 }
 
 #[cfg(feature = "gpu")]

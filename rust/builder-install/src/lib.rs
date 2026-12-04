@@ -178,7 +178,15 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         destination.file_name().is_some() && !destination.is_symlink(),
         "Choose a dedicated installation directory"
     );
-    if !dry_run {
+    if mode != "install" {
+        ensure!(
+            destination.join(RECEIPT).try_exists()?
+                || destination.join(transaction::JOURNAL).try_exists()?
+                || destination.join(transaction::LOCK).try_exists()?,
+            "No managed installation at {}",
+            destination.display()
+        );
+    } else if !dry_run {
         fs::create_dir_all(destination)?;
     }
     if destination.exists() {
