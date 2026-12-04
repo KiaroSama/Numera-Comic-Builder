@@ -1,6 +1,6 @@
 # Recovery
 
-Keep a copy of the project directory, composition input and external originals before changing a damaged project. A publication ZIP restores the composed book. Recovering original source, job history and editorial decisions requires the project backup.
+Keep a copy of the project directory, composition input and external originals before changing a damaged project. A publication ZIP restores the composed book. After extraction, compare the `book_sha256` returned by `verify` with the approved `book_digest`. Recovering original source, job history and editorial decisions requires the project backup.
 
 ## Interrupted composition
 
@@ -17,12 +17,12 @@ If a prior approval loses its evidence file or the stored bytes are damaged, pub
 
 Run `numera-comic-builder --project PROJECT jobs list` and match the job ID, attempt, request digest, provider and handle to the host's records. After a timeout, check the service for an existing result. Reconcile an actual observation with `jobs reconcile --job ID --observation FILE`. When the original arrives, use `jobs accept --job ID --receipt FILE --original IMAGE`. Preserve the request, observation, receipt and returned bytes together. Retrying before the host resolves an ambiguous outcome can incur a second charge.
 
-A book with a job in `unknown_outcome` or `cancel_requested` pauses new image reservations across its chapters. Other books in the same project directory can continue. Check the outstanding handle and record the provider's confirmed state. A confirmed `running` job still occupies a slot. A confirmed `cancelled` or `failed` job releases its slot, and its attempt remains counted. Jobs already running keep their recorded attempts. Use `jobs list` to distinguish occupied slots from exhausted book, chapter or cost budgets.
+A book with a job in `unknown_outcome` or `cancel_requested` pauses new image reservations across its chapters. Other books in the same project directory can continue. Check the outstanding handle and record the provider's confirmed state. A confirmed `running` job still occupies a slot. A confirmed `cancelled` or `failed` job releases its slot, and its attempt remains counted. If the provider finishes an older revision that was already submitted, accept the original with its exact request digest and attempt. The ledger marks a late result as `superseded` and releases its slot. Use the current revision to assemble the page. Jobs already running keep their recorded attempts. Use `jobs list` to distinguish occupied slots from exhausted book, chapter or cost budgets.
 
 ## Stale changes, exports and installation
 
 - A stale-write diagnostic means another revision became current. Reload the current source or reference history and reapply the intended change. Keep both revisions for comparison.
-- Text edits target the composition manifest. Correct the region, compose again and verify the new book. Keep the original edition for comparison. Reviewers can inspect an older composition, then recompose its retained input to generate current reader-text evidence.
+- Text edits target the composition manifest. The text commands serialize simultaneous edits in the manifest directory. A rejected first edit leaves its target directory untouched. Correct the region, compose again and verify the new book. Keep the original edition for comparison. Reviewers can inspect an older composition, then recompose its retained input to generate current reader-text evidence.
 - For a source-linked book with legacy, missing or stale coverage, inspect the current extraction. Update the retained story mapping and regenerate `book/plans/coverage.json` from the exact `book/plans/story.json`. Match the edited book to that plan, then request a fresh review. Reimporting changed source bytes can reuse span names, so inspect the new readings before mapping them.
 - Repair assignments follow one book through recomposition. A different reviewer approves the replacement. An unscoped legacy repair can require an independent decision before current approval.
 - If an export fails, retain the verified snapshot, correct the reported storage or layout issue and repeat the export. With a webtoon safe-cut error, revise the layout to provide a clear full-width gutter within the supported height.

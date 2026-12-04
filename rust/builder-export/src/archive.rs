@@ -1,7 +1,6 @@
 use super::{Edition, Input};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{
-    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -109,87 +108,6 @@ pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
         }
     );
     put(&mut z, "EPUB/book.opf", opf.as_bytes())?;
-    z.finish()?;
-    Ok(())
-}
-#[derive(serde::Deserialize)]
-struct PageFontTable {
-    fonts: Vec<builder_render::FontDeclaration>,
-}
-
-pub fn bundle(out: &mut File, book: &Input) -> Result<()> {
-    let mut z = ZipWriter::new(out);
-    put(&mut z, "book.json", &serde_json::to_vec_pretty(&book.data)?)?;
-    if let Some(composition) = &book.data.composition {
-        put(
-            &mut z,
-            "composition.json",
-            &serde_json::to_vec_pretty(composition)?,
-        )?;
-    }
-    let mut font_assets = BTreeMap::new();
-    for page in &book.data.pages {
-        book.asset(page, Edition::Clean)?;
-        book.asset(page, Edition::Lettered)?;
-        let map_file = builder_render::safe_asset(&book.root, &page.text_map)?;
-        let font_table: PageFontTable = serde_json::from_reader(File::open(map_file)?)?;
-        for entry in font_table.fonts {
-            ensure!(
-                entry.sha256.len() == 64 && entry.sha256.bytes().all(|c| c.is_ascii_hexdigit()),
-                "Invalid font digest"
-            );
-            for (name, contents) in entry.notices() {
-                font_assets.insert(
-                    format!("assets/fonts/{name}"),
-                    builder_render::raster::sha(contents),
-                );
-            }
-            font_assets.insert(format!("assets/fonts/{}.ttf", entry.sha256), entry.sha256);
-        }
-        let local = Path::new(&page.text_map)
-            .parent()
-            .context("Missing revision path")?;
-        for f in [
-            "art.png",
-            "clean.png",
-            "lettered.png",
-            "text-map.json",
-            "text-map.md",
-            "text-map.csv",
-            "manifest.json",
-            "index-entry.json",
-        ] {
-            let name = format!("{}/{f}", local.to_string_lossy().replace('\\', "/"));
-            file(
-                &mut z,
-                &name,
-                &builder_render::safe_asset(&book.root, &name)?,
-            )?;
-        }
-        let layer_dir = local.join("layers");
-        let mut files =
-            std::fs::read_dir(book.root.join(&layer_dir))?.collect::<io::Result<Vec<_>>>()?;
-        files.sort_by_key(|f| f.file_name());
-        for entry in files {
-            ensure!(
-                entry.file_type()?.is_file(),
-                "Unexpected non-file in layer directory"
-            );
-            let rel = layer_dir
-                .join(entry.file_name())
-                .to_string_lossy()
-                .replace('\\', "/");
-            file(&mut z, &rel, &builder_render::safe_asset(&book.root, &rel)?)?;
-        }
-    }
-    for (name, digest) in font_assets {
-        let path = builder_render::safe_asset(&book.root, &name)?;
-        ensure!(
-            builder_render::raster::file_sha(&path)? == digest,
-            "Font asset changed: {name}"
-        );
-        file(&mut z, &name, &path)?;
-    }
     z.finish()?;
     Ok(())
 }

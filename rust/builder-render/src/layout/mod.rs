@@ -14,7 +14,7 @@ use plate::{Assets, Source};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     path::Path,
 };
 
@@ -253,6 +253,30 @@ fn render(
     ))
 }
 
+/// Serialize layout generation and in-place lettering edits in one directory.
+pub fn lock_layout(directory: &Path) -> Result<File> {
+    lock_layout_after(directory, || Ok(()))
+}
+
+/// Check a first edit before creating a persistent lock in a new directory.
+pub fn lock_layout_after(
+    directory: &Path,
+    validate_first: impl FnOnce() -> Result<()>,
+) -> Result<File> {
+    let path = directory.join(".layout.lock");
+    if !path.try_exists()? {
+        validate_first()?;
+    }
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// Prepare every accepted panel before atomically updating the composition manifest.
 /// The destination is a directory and its old manifest stays usable after a failed retry.
 pub fn prepare_layout(plan: &Path, destination: &Path) -> Result<Value> {
@@ -273,13 +297,7 @@ pub fn prepare_layout(plan: &Path, destination: &Path) -> Result<Value> {
     );
     fs::create_dir_all(destination)?;
     let out = destination.canonicalize()?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(out.join(".layout.lock"))?;
-    lock.lock()?;
+    let _lock = lock_layout(&out)?;
     let mut assets = Assets::new(input.parent().context("Missing plan directory")?, &out);
     let mut ids = HashSet::new();
     let mut prepared = Vec::new();

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use tempfile::{Builder, NamedTempFile};
 
 pub(crate) const JOURNAL: &str = ".numera-transaction.json";
+pub(crate) const LOCK: &str = ".numera-installer.lock";
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Change {
     pub path: String,
@@ -21,7 +22,7 @@ struct Journal {
 }
 
 pub(crate) fn lock(root: &Path) -> Result<File> {
-    let p = target(root, ".numera-installer.lock")?;
+    let p = target(root, LOCK)?;
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)

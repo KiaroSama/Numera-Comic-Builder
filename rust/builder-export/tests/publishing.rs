@@ -253,6 +253,14 @@ fn projective_sound_effect_keeps_occluded_pixels_and_roundtrips_editable_inputs(
     export(&approval, &archive, "lettered", "lossless")?;
     let extracted = d.path().join("editable");
     zip::ZipArchive::new(File::open(archive)?)?.extract(&extracted)?;
+    assert_eq!(
+        fs::read(extracted.join("book.json"))?,
+        fs::read(out.join("book.json"))?
+    );
+    assert_eq!(
+        builder_delivery::verify(&extracted)?["book_sha256"],
+        file_sha(&out.join("book.json"))?
+    );
     assert!(extracted.join("assets/fonts/DejaVu-LICENSE.txt").is_file());
     assert!(extracted.join("assets/fonts/DejaVu-AUTHORS.txt").is_file());
     assert!(!extracted.join("assets/fonts/unreferenced.ttf").exists());

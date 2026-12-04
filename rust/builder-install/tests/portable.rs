@@ -6,6 +6,24 @@ use std::path::Path;
 use tempfile::tempdir;
 
 #[test]
+fn failed_maintenance_leaves_unmanaged_destinations_untouched() -> Result<()> {
+    let temp = tempdir()?;
+    let missing = temp.path().join("wrong").join("install");
+    let existing = temp.path().join("user directory");
+    fs::create_dir(&existing)?;
+    fs::write(existing.join("notes.txt"), b"Keep this")?;
+    for dry_run in [false, true] {
+        for destination in [&missing, &existing] {
+            assert!(uninstall(destination, dry_run).is_err());
+        }
+        assert!(!temp.path().join("wrong").exists());
+        assert_eq!(fs::read_dir(&existing)?.count(), 1);
+        assert_eq!(fs::read(existing.join("notes.txt"))?, b"Keep this");
+    }
+    Ok(())
+}
+
+#[test]
 fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let listed = verify_plugins(&repo)?["skills"].clone();
@@ -42,6 +60,10 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     };
     fs::create_dir_all(src.join("bin"))?;
     fs::write(src.join(p), b"test payload revision 1")?;
+    for dry_run in [false, true] {
+        assert!(update(&src, &dst, dry_run).is_err());
+        assert!(!dst.exists());
+    }
     install(&src, &dst, true)?;
     assert!(!dst.exists());
     install(&src, &dst, false)?;
