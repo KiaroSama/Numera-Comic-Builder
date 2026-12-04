@@ -3,7 +3,7 @@ use crate::cast_types::{Decision, Intent};
 use crate::storage::{bounded, content, document, sha, timestamp, with_ledger};
 use crate::types::{Job, Ledger, RenderJobRequest, State};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -68,16 +68,7 @@ pub fn validate_identity_window(from: Option<&str>, until: Option<&str>) -> Resu
     Ok(())
 }
 
-fn current_locks(req: &RenderJobRequest, root: &Path) -> Result<Option<(String, Locks)>> {
-    let ids = req.cast_ids.as_deref().unwrap_or_default();
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    match fs::symlink_metadata(root.join("references/history/current.json")) {
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
+fn read_registry<T: DeserializeOwned>(root: &Path) -> Result<(String, T)> {
     let pointer: Pointer = document(&content(root, "references/history/current.json")?)?;
     ensure!(
         crate::valid_hash(&pointer.revision),
@@ -89,8 +80,80 @@ fn current_locks(req: &RenderJobRequest, root: &Path) -> Result<Option<(String, 
         sha(&bytes) == pointer.revision,
         "Reference registry revision failed integrity verification"
     );
-    let entries: Vec<Entry> =
-        serde_json::from_slice(&bytes).context("Invalid reference registry")?;
+    let entries = serde_json::from_slice(&bytes).context("Invalid reference registry")?;
+    Ok((pointer.revision, entries))
+}
+
+/// Move legacy registrations to an unused machine ID in a new registry revision.
+pub fn rekey_reference(project: &Path, from: &str, to: &str) -> Result<Value> {
+    crate::validate_cast_id(to)?;
+    ensure!(
+        !from.trim().is_empty() && !crate::valid_id(from),
+        "Select the exact legacy character ID from reference list"
+    );
+    with_ledger(project, false, |ledger, root, _| {
+        let history = root.join("references/history");
+        let revisions = history.join("revisions");
+        ensure!(
+            history.canonicalize()? == history && revisions.canonicalize()? == revisions,
+            "Reference history must stay in the project registry directory"
+        );
+        let (previous, mut entries) = read_registry::<Vec<Value>>(root)?;
+        ensure!(
+            !entries.iter().any(|entry| entry["character"] == to)
+                && !ledger.cast.values().any(|cast| cast.contains_key(to))
+                && !ledger.jobs.values().any(|job| {
+                    job.request
+                        .cast_ids
+                        .as_ref()
+                        .is_some_and(|ids| ids.iter().any(|id| id == to))
+                }),
+            "Character ID {to} is already used by a reference, cast sheet or drawing request"
+        );
+        let mut moved = 0;
+        for record in entries
+            .iter_mut()
+            .filter(|entry| entry["character"] == from)
+        {
+            let entry: Entry = serde_json::from_value(record.clone())
+                .context("Invalid legacy reference registration")?;
+            ensure!(
+                crate::valid_hash(&entry.sha256),
+                "Invalid legacy reference digest"
+            );
+            let path = content(root, &format!("assets/sha256/{}", entry.sha256))?;
+            ensure!(
+                sha(&bounded(&path, crate::cast::MAX_SHEET_BYTES)?) == entry.sha256,
+                "Legacy reference bytes failed integrity verification"
+            );
+            if entry.locked && entry.role == "identity" {
+                validate_identity_window(
+                    entry.valid_from.as_deref(),
+                    entry.valid_until.as_deref(),
+                )?;
+            }
+            record["character"] = json!(to);
+            moved += 1;
+        }
+        ensure!(moved > 0, "No registrations match the legacy character ID");
+        let revision = builder_store::publish(&history, &entries, Some(&previous))?;
+        Ok(
+            json!({"from":from,"to":to,"moved":moved,"previous_revision":previous,"revision":revision}),
+        )
+    })
+}
+
+fn current_locks(req: &RenderJobRequest, root: &Path) -> Result<Option<(String, Locks)>> {
+    let ids = req.cast_ids.as_deref().unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    match fs::symlink_metadata(root.join("references/history/current.json")) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let (revision, entries) = read_registry::<Vec<Entry>>(root)?;
     let mut locks = Locks::new();
     for entry in entries
         .into_iter()
@@ -121,7 +184,7 @@ fn current_locks(req: &RenderJobRequest, root: &Path) -> Result<Option<(String, 
             .or_default()
             .insert(entry.sha256);
     }
-    Ok((!locks.is_empty()).then_some((pointer.revision, locks)))
+    Ok((!locks.is_empty()).then_some((revision, locks)))
 }
 
 fn identity(role: &str) -> bool {

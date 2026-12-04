@@ -2,12 +2,13 @@ mod support;
 
 use anyhow::{Context, Result};
 use builder_render::{
-    compose,
-    raster::{file_sha, save_mask},
+    FontFace, compose,
+    raster::{Raster, file_sha, save_mask, sha},
 };
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
+    io::Cursor,
     path::{Path, PathBuf},
 };
 
@@ -21,11 +22,152 @@ fn fixture(root: &Path) -> Result<PathBuf> {
 }
 
 fn write_plan(plan: &Path, region: &Value) -> Result<()> {
+    write_regions(plan, std::slice::from_ref(region))
+}
+
+fn write_regions(plan: &Path, regions: &[Value]) -> Result<()> {
     let input = json!({
         "title": "Rain story",
-        "pages": [{"id": "p1", "art": "art.png", "regions": [region]}]
+        "pages": [{"id": "p1", "art": "art.png", "regions": regions}]
     });
     fs::write(plan, serde_json::to_vec(&input)?)?;
+    Ok(())
+}
+
+#[test]
+fn matching_ink_cannot_publish_with_or_without_a_visible_neighbor() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let plan = fixture(root)?;
+    let book = root.join("book");
+    let mut wham = sfx("WHAM", 0, None);
+    let mut tap = sfx("TAP", 0, None);
+    tap["id"] = json!("tap");
+    tap["x"] = json!(220);
+    tap["w"] = json!(98);
+    write_regions(&plan, &[wham.clone(), tap.clone()])?;
+    compose(&plan, &book)?;
+    let before = builder_delivery::verify(&book)?;
+    assert!(before["pages"][0]["changed_pixels"].as_u64().unwrap_or(0) > 0);
+    let index = read_json(&book.join("book.json"))?;
+    let hashes = ["book.json", "pages/p1/current.json"]
+        .into_iter()
+        .chain(["clean", "lettered"].map(|key| index["pages"][0][key].as_str().unwrap_or_default()))
+        .map(|name| Ok((book.join(name), file_sha(&book.join(name))?)))
+        .collect::<Result<Vec<_>>>()?;
+    let approval = support::approve(root, &book)?;
+    let export = root.join("reviewed.zip");
+    builder_delivery::bundle(&approval, &export, "editable")?;
+    let original_export = file_sha(&export)?;
+    drop(approval);
+
+    wham["ink"] = json!(200);
+    for regions in [vec![wham.clone()], vec![wham, tap]] {
+        write_regions(&plan, &regions)?;
+        let error = compose(&plan, &book).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("p1") && message.contains("sound"));
+        assert!(message.contains("no visible contribution"));
+        for (path, expected) in &hashes {
+            assert_eq!(file_sha(path)?, *expected);
+        }
+        assert_eq!(file_sha(&export)?, original_export);
+        assert_eq!(builder_delivery::verify(&book)?, before);
+        builder_delivery::require_publication_approval(root, &book)?.check_current()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn outline_contributes_even_when_fill_matches_the_art() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let plan = fixture(root)?;
+    let book = root.join("book");
+    let mut region = sfx("WHAM", 0, None);
+    region["ink"] = json!(200);
+    region["effect"]["outline_px"] = json!(2);
+    region["effect"]["outline_ink"] = json!(19);
+    let mut silent = caption(" ");
+    silent["x"] = json!(220);
+    silent["w"] = json!(98);
+    write_regions(&plan, &[region, silent])?;
+    compose(&plan, &book)?;
+    let report = builder_delivery::verify(&book)?;
+    assert!(report["pages"][0]["changed_pixels"].as_u64().unwrap_or(0) > 0);
+    let (_, map) = text_map(&book)?;
+    assert!(map["regions"][1]["raster_support_px"].is_null());
+    Ok(())
+}
+
+#[test]
+fn overlapping_text_must_contribute_in_the_final_layer_order() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let plan = fixture(root)?;
+    let mut first = sfx("WHAM", 0, None);
+    first["ink"] = json!(199);
+    let book = root.join("book");
+    write_plan(&plan, &first)?;
+    compose(&plan, &book)?;
+    let report = builder_delivery::verify(&book)?;
+    assert!(report["pages"][0]["changed_pixels"].as_u64().unwrap_or(0) > 0);
+
+    let mut second = first.clone();
+    second["id"] = json!("duplicate");
+    write_regions(&plan, &[first.clone(), second.clone()])?;
+    let error = compose(&plan, &book).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("sound") && message.contains("no visible contribution"));
+
+    second["text"] = json!("TAP");
+    second["ink"] = json!(19);
+    second["effect"]["matrix"][2] = json!(24);
+    write_regions(&plan, &[first, second])?;
+    compose(&plan, &book)?;
+    assert_eq!(builder_delivery::verify(&book)?["status"], "verified");
+    Ok(())
+}
+
+#[test]
+fn matching_color_on_transparent_art_contributes_visible_alpha() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let plan = fixture(root)?;
+    let mut art = Raster::load(&root.join("art.png"))?;
+    art.info.color_type = png::ColorType::GrayscaleAlpha;
+    art.pixels = art.pixels.iter().flat_map(|&ink| [ink, 0]).collect();
+    art.save(&root.join("art.png"))?;
+    let mut region = sfx("WHAM", 0, None);
+    region["ink"] = json!(200);
+    write_plan(&plan, &region)?;
+    compose(&plan, &root.join("book"))?;
+    let report = builder_delivery::verify(&root.join("book"))?;
+    assert!(report["pages"][0]["changed_pixels"].as_u64().unwrap_or(0) > 0);
+    Ok(())
+}
+
+#[test]
+fn legacy_book_with_invisible_lettering_fails_independent_verification() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let book = temp.path().join("legacy");
+    // This edition was composed and approved by the 944701a CLI on synthetic art.
+    let archive = include_bytes!("fixtures/legacy-neighbor.zip");
+    zip::ZipArchive::new(Cursor::new(archive))?.extract(&book)?;
+    let fonts = book.join("assets/fonts");
+    fs::create_dir_all(&fonts)?;
+    for face in [FontFace::BarlowSemibold, FontFace::BarlowSemiboldItalic] {
+        let bytes = face.bytes();
+        fs::write(fonts.join(format!("{}.ttf", sha(bytes))), bytes)?;
+    }
+    let index = book.join("book.json");
+    let digest = file_sha(&index)?;
+    let failure = builder_delivery::verify(&book).unwrap_err();
+    assert!(failure.is::<builder_delivery::BookValidationFailure>());
+    let message = format!("{failure:#}");
+    assert!(message.contains("Verify page p1"));
+    assert!(message.contains("wham") && message.contains("no visible contribution"));
+    assert_eq!(file_sha(&index)?, digest);
     Ok(())
 }
 

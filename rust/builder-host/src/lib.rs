@@ -20,13 +20,13 @@ mod upstream;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{fmt, path::Path};
 use storage::{bounded, content, document, sha, timestamp, update_ledger, with_ledger};
 use types::{Job, Ledger, Observation, RenderJobRequest, State};
 
 pub use art_review::art_review;
 pub use artifact::accept;
-pub use authority::{approve_identity_override, validate_identity_window};
+pub use authority::{approve_identity_override, rekey_reference, validate_identity_window};
 pub use cast::{cast_list, cast_register, cast_review};
 pub use human_review::{approval_packet, human_approve};
 pub use local::{UnresolvedSubmission, submit_local};
@@ -47,11 +47,37 @@ fn valid_id(id: &str) -> bool {
         && id != ".."
 }
 
+/// Check the machine ID shared by reference registration, cast records and drawing requests.
+pub fn validate_cast_id(id: &str) -> Result<()> {
+    ensure!(
+        valid_id(id),
+        "Invalid character ID. Use 1 to 128 ASCII letters, digits, periods, underscores or hyphens, such as traveller-1."
+    );
+    Ok(())
+}
+
 fn valid_hash(h: &str) -> bool {
     h.len() == 64
         && h.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+
+const MAX_PROMPT_BYTES: usize = 64_000;
+
+#[derive(Debug)]
+struct PromptTooLong(usize);
+
+impl fmt::Display for PromptTooLong {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            out,
+            "Drawing prompt is {} UTF-8 bytes. The limit is {MAX_PROMPT_BYTES} UTF-8 bytes.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for PromptTooLong {}
 
 fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     for s in [
@@ -77,10 +103,11 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
         req.story_position.is_none_or(|position| position > 0),
         "Story position must be positive"
     );
-    ensure!(
-        req.revision > 0 && !req.prompt.trim().is_empty() && req.prompt.len() <= 64_000,
-        "Missing revision or invalid prompt length"
-    );
+    ensure!(req.revision > 0, "Revision must be positive");
+    ensure!(!req.prompt.trim().is_empty(), "Drawing prompt is required");
+    if req.prompt.len() > MAX_PROMPT_BYTES {
+        return Err(PromptTooLong(req.prompt.len()).into());
+    }
     ensure!(
         !req.route_model_id.trim().is_empty() && req.route_model_id.len() <= 256,
         "Missing or invalid route model"

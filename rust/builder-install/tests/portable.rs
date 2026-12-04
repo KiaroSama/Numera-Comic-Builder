@@ -24,6 +24,51 @@ fn failed_maintenance_leaves_unmanaged_destinations_untouched() -> Result<()> {
 }
 
 #[test]
+fn malformed_maintenance_markers_do_not_create_a_lock() -> Result<()> {
+    let temp = tempdir()?;
+    for (index, (marker, bytes)) in [
+        (".numera-owned.json", b"{}".as_slice()),
+        (".numera-transaction.json", b"{}".as_slice()),
+        (
+            ".numera-transaction.json",
+            br#"{"stage":".numera-stage-missing","changes":[]}"#.as_slice(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let destination = temp.path().join(format!("unmanaged-{index}"));
+        fs::create_dir(&destination)?;
+        fs::write(destination.join(marker), bytes)?;
+        fs::write(destination.join("notes.txt"), b"Keep this")?;
+        for dry_run in [true, false] {
+            assert!(uninstall(&destination, dry_run).is_err());
+            assert_eq!(fs::read_dir(&destination)?.count(), 2);
+            assert_eq!(fs::read(destination.join(marker))?, bytes);
+            assert_eq!(fs::read(destination.join("notes.txt"))?, b"Keep this");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_maintenance_journal_does_not_claim_its_stage_directory() -> Result<()> {
+    let temp = tempdir()?;
+    let destination = temp.path();
+    let journal = destination.join(".numera-transaction.json");
+    let stage = destination.join(".numera-stage-unused");
+    let bytes = br#"{"stage":".numera-stage-unused","changes":[]}"#;
+    fs::create_dir(&stage)?;
+    fs::write(&journal, bytes)?;
+
+    assert!(uninstall(destination, false).is_err());
+    assert!(stage.is_dir());
+    assert_eq!(fs::read(&journal)?, bytes);
+    assert_eq!(fs::read_dir(destination)?.count(), 2);
+    Ok(())
+}
+
+#[test]
 fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let listed = verify_plugins(&repo)?["skills"].clone();
@@ -73,7 +118,9 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     }
     fs::write(dst.join("private-notes.txt"), b"Keep this")?;
     fs::write(src.join(p), b"test payload revision 2")?;
+    fs::remove_file(dst.join(".numera-installer.lock"))?;
     update(&src, &dst, false)?;
+    assert!(dst.join(".numera-installer.lock").is_file());
     assert_eq!(fs::read(dst.join(p))?, b"test payload revision 2");
     fs::write(dst.join(p), b"User modification")?;
     assert!(uninstall(&dst, false).is_err());

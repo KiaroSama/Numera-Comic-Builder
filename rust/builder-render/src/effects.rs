@@ -1,6 +1,6 @@
 //! Map detachable lettering through a local homography and curved baseline.
 //! White occlusion-mask pixels hide lettering. Zero leaves it visible.
-use super::{Region, raster::Raster};
+use super::{InkBounds, InkCanvas, Region, raster::Raster};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -77,19 +77,36 @@ pub fn render(
     support: &mut [u8],
     r: &Region,
     effect: &TextEffect,
+    base: Vec<u8>,
+    occlusion: Option<&Raster>,
+) -> Result<Option<InkBounds>> {
+    paint_into(
+        &mut InkCanvas::full(page, support),
+        r,
+        effect,
+        base,
+        occlusion,
+    )
+}
+
+pub fn paint_into(
+    page: &mut InkCanvas<'_>,
+    r: &Region,
+    effect: &TextEffect,
     mut base: Vec<u8>,
     occlusion: Option<&Raster>,
-) -> Result<Option<[u32; 4]>> {
+) -> Result<Option<InkBounds>> {
     ensure!(
         effect.matrix.iter().all(|x| x.is_finite())
             && effect.bend_px.is_finite()
             && effect.outline_px <= 16,
         "Invalid text effect parameters"
     );
+    let [canvas_width, canvas_height] = page.dimensions();
     if let Some(m) = occlusion {
         ensure!(
-            m.info.width == page.info.width
-                && m.info.height == page.info.height
+            m.info.width == canvas_width
+                && m.info.height == canvas_height
                 && m.info.color_type == png::ColorType::Grayscale
                 && m.info.bit_depth == png::BitDepth::Eight,
             "Occlusion requires an 8-bit grayscale mask matching the page"
@@ -164,14 +181,15 @@ pub fn render(
     }
     let x0 = bounds.0.floor().max(0.) as u32;
     let y0 = bounds.1.floor().max(0.) as u32;
-    let x1 = (bounds.2.ceil() as u32).min(page.info.width);
-    let y1 = (bounds.3.ceil() as u32).min(page.info.height);
+    let x1 = (bounds.2.ceil() as u32).min(canvas_width);
+    let y1 = (bounds.3.ceil() as u32).min(canvas_height);
     ensure!(x1 > x0 && y1 > y0, "Text transform lies outside the canvas");
+    let [left, top, right, bottom] = page.bounds();
     let mut coverage = [u32::MAX, u32::MAX, 0, 0];
     let mut any = false;
     let mut has_fill = false;
-    for y in y0..y1 {
-        for x in x0..x1 {
+    for y in y0.max(top)..y1.min(bottom) {
+        for x in x0.max(left)..x1.min(right) {
             let Some((sx, mut sy)) = project(
                 &inv,
                 f64::from(x) + 0.5 - f64::from(r.x),
@@ -181,7 +199,7 @@ pub fn render(
             };
             let t = (sx / f64::from(r.w)).clamp(0., 1.);
             sy -= 4. * effect.bend_px * t * (1. - t);
-            let index = y as usize * page.info.width as usize + x as usize;
+            let index = y as usize * canvas_width as usize + x as usize;
             let visible = occlusion.map_or(255, |m| 255 - m.pixels[index]);
             let attenuate = |a: u8| ((u16::from(a) * u16::from(visible) + 127) / 255) as u8;
             let outline_alpha = outline.as_ref().map_or(0, |m| {
@@ -189,13 +207,11 @@ pub fn render(
             });
             let fill = attenuate(sample(&padded, width, height, sx + outside, sy + outside));
             has_fill |= fill > 0;
-            let cov = fill.max(outline_alpha);
-            if cov == 0 {
+            if fill == 0 && outline_alpha == 0 {
                 continue;
             }
             page.paint(x, y, effect.outline_ink, outline_alpha);
             page.paint(x, y, r.ink.unwrap_or(19), fill);
-            support[index] = support[index].max(cov);
             any = true;
             coverage = [
                 coverage[0].min(x),
@@ -206,7 +222,7 @@ pub fn render(
         }
     }
     ensure!(
-        r.text.trim().is_empty() || has_fill,
+        !page.records_support() || r.text.trim().is_empty() || has_fill,
         "Text region {} has no visible glyph ink",
         r.id
     );

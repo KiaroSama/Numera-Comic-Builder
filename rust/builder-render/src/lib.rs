@@ -5,6 +5,8 @@ use fonts::FontSet;
 pub use fonts::{FontDeclaration, FontFace};
 mod grayscale;
 pub use grayscale::grayscale_reference_png;
+mod ink;
+pub use ink::{InkBounds, InkCanvas, require_visible_ink};
 mod layout;
 mod lettering;
 mod output;
@@ -12,7 +14,7 @@ mod reader_text;
 pub use reader_text::ReaderTextEvidence;
 mod revision;
 mod text_sheets;
-pub use effects::{TextEffect, render as paint_text_effect};
+pub use effects::{TextEffect, paint_into as paint_text_effect_into, render as paint_text_effect};
 pub use layout::{
     assemble_page_assets, lock_layout, lock_layout_after, prepare_layout, prepare_reference_source,
 };

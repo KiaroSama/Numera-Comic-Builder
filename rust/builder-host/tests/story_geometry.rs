@@ -2,8 +2,8 @@
 mod human;
 use anyhow::{Context, Result};
 use builder_host::{
-    accept, art_review, cast_register, cast_review, geometry_recipe, page_assets, page_preflight,
-    page_prepare, prepare, provider_request,
+    accept, art_review, budget_status, cast_register, cast_review, geometry_recipe, page_assets,
+    page_preflight, page_prepare, prepare, provider_request,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -576,6 +576,49 @@ fn google_preflight_keeps_valid_panels_when_whole_page_exceeds_identity_limit() 
         provider_request(root, id)?["transport"]["body"]["generationConfig"]["imageConfig"],
         json!({"aspectRatio":"2:3","imageSize":"512"})
     );
+
+    let mut long = spec.clone();
+    let panel_prompt = format!("{}!", "章".repeat(5_740));
+    assert_eq!(panel_prompt.len(), 17_221);
+    for panel in long["panels"]
+        .as_array_mut()
+        .context("Missing test panels")?
+    {
+        panel["prompt"] = json!(panel_prompt);
+    }
+    let baseline_jobs = baseline["jobs"]
+        .as_array()
+        .context("Missing baseline panel jobs")?;
+    let ledger = root.join("jobs/host/ledger.json");
+    for (revision, capacity) in [(2, 4), (3, 14)] {
+        long["base"]["revision"] = json!(revision);
+        long["base"]["capabilities"]["max_references"] = json!(capacity);
+        let before = fs::read(&ledger)?;
+        let budget = budget_status(root)?;
+        let path = put(root, "long-page.json", &long)?;
+        let preview = page_preflight(root, &path)?;
+        assert_eq!(preview["mode"], "panels");
+        let jobs = preview["jobs"]
+            .as_array()
+            .context("Missing long panel jobs")?;
+        assert_eq!(jobs.len(), 4);
+        for ((job, previous), panel) in jobs
+            .iter()
+            .zip(baseline_jobs)
+            .zip(["panel-0", "panel-1", "panel-2", "panel-3"])
+        {
+            assert_eq!(job["panel"], panel);
+            assert_eq!(job["references"], previous["references"]);
+            assert!(
+                job["prompt"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(&panel_prompt))
+            );
+        }
+        assert_eq!(fs::read(&ledger)?, before);
+        assert_eq!(budget_status(root)?, budget);
+        assert_eq!(page_prepare(root, &path)?, preview);
+    }
 
     spec["panels"][0]["cast_bindings"] = json!(&bindings);
     let error = page_preflight(root, &put(root, "page.json", &spec)?)

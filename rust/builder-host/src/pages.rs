@@ -3,7 +3,9 @@ use crate::cast_types::Decision;
 use crate::page_types::{Fit, PageSpec, Panel, Part, Plan, Rect};
 use crate::storage::{bounded, content, document, sha, with_ledger};
 use crate::types::{CastBinding, Intent, Ledger, Reference, RenderJobRequest, State, Support};
-use crate::{cast_gate, check_request, current, prepare_request, valid_hash, valid_id};
+use crate::{
+    PromptTooLong, cast_gate, check_request, current, prepare_request, valid_hash, valid_id,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,7 +188,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        check_request(&r, root)?;
+        check_request(&r, root).with_context(|| format!("Panel {}", p.id))?;
         cast_gate::instructions(&r, l, root)
             .with_context(|| format!("Invalid cast binding for panel {}", p.id))?;
         for rf in &r.references {
@@ -232,9 +234,10 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         r.references = refs;
         r.prompt = scene_prompt;
         set_cast(&mut r, cast.into_values().collect());
-        check_request(&r, root)?;
-        cast_gate::instructions(&r, l, root)?;
-        match crate::provider::check_transport(&r, root) {
+        let candidate = check_request(&r, root)
+            .and_then(|()| cast_gate::instructions(&r, l, root))
+            .and_then(|_| crate::provider::check_transport(&r, root));
+        match candidate {
             Ok(()) => {
                 parts = vec![part(
                     &r,
@@ -246,16 +249,17 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 full = true;
             }
             Err(error)
-                if error
-                    .downcast_ref::<crate::ProviderPreflightError>()
-                    .is_some_and(|e| {
-                        matches!(
-                            e.code(),
-                            "unsupported_provider_canvas"
-                                | "unsupported_provider_references"
-                                | "provider_reference_payload_too_large"
-                        )
-                    }) =>
+                if error.downcast_ref::<PromptTooLong>().is_some()
+                    || error
+                        .downcast_ref::<crate::ProviderPreflightError>()
+                        .is_some_and(|e| {
+                            matches!(
+                                e.code(),
+                                "unsupported_provider_canvas"
+                                    | "unsupported_provider_references"
+                                    | "provider_reference_payload_too_large"
+                            )
+                        }) =>
             {
                 whole_error = Some(error)
             }

@@ -68,6 +68,7 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
                 until,
                 locked,
             } => project::reference(&root, character, &input, role, from, until, locked)?,
+            RefAction::Rekey { from, to } => builder_host::rekey_reference(&root, &from, &to)?,
             RefAction::Override {
                 manifest,
                 human_id,

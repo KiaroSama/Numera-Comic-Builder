@@ -4,9 +4,33 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     collections::HashSet,
+    fmt,
     fs::{self, File},
+    io,
     path::{Path, PathBuf},
 };
+
+/// A readable book failed an integrity or content check.
+#[derive(Debug)]
+pub struct BookValidationFailure;
+
+impl fmt::Display for BookValidationFailure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Book validation failed")
+    }
+}
+
+impl std::error::Error for BookValidationFailure {}
+
+pub(crate) fn validated<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| {
+        if error.chain().any(|cause| cause.is::<io::Error>()) {
+            error
+        } else {
+            error.context(BookValidationFailure)
+        }
+    })
+}
 
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_reader(File::open(path).with_context(|| format!("Open {}", path.display()))?)
@@ -56,7 +80,17 @@ impl Snapshot {
             None
         };
         let book_bytes = fs::read(safe_asset(&root, "book.json")?)?;
-        let book: Book = serde_json::from_slice(&book_bytes)?;
+        let book: Book = validated(serde_json::from_slice(&book_bytes).context("Read book index"))?;
+        validated(Self::check_book(&book))?;
+        Ok(Self {
+            root,
+            book,
+            book_bytes,
+            _guard: guard,
+        })
+    }
+
+    fn check_book(book: &Book) -> Result<()> {
         ensure!(
             book.schema_version == 1 && !book.pages.is_empty(),
             "Unsupported or empty book"
@@ -83,12 +117,7 @@ impl Snapshot {
                 p.id
             );
         }
-        Ok(Self {
-            root,
-            book,
-            book_bytes,
-            _guard: guard,
-        })
+        Ok(())
     }
     pub fn path(&self, name: &str) -> Result<PathBuf> {
         ensure!(

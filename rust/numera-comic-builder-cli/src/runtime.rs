@@ -20,7 +20,6 @@ pub(crate) enum Status {
     InvalidInput = 2,
     Capability = 3,
     Pending = 4,
-    #[cfg(feature = "gpu")]
     Validation = 5,
     Resource = 6,
     Unresolved = 7,
@@ -47,8 +46,10 @@ impl Status {
         {
             return Self::Capability;
         }
-        if error.downcast_ref::<io::Error>().is_some() {
+        if error.chain().any(|cause| cause.is::<io::Error>()) {
             Self::Resource
+        } else if error.is::<builder_delivery::BookValidationFailure>() {
+            Self::Validation
         } else {
             Self::InvalidInput
         }
@@ -64,7 +65,6 @@ impl Status {
             Self::InvalidInput => ("ERROR", "Command input was rejected"),
             Self::Capability => ("WARNING", "Required capability is unavailable"),
             Self::Pending => ("WARNING", "External work or review is pending"),
-            #[cfg(feature = "gpu")]
             Self::Validation => ("WARNING", "Validation failed"),
             Self::Resource => ("ERROR", "Command encountered a resource error"),
             Self::Unresolved => ("WARNING", "Submission requires reconciliation"),

@@ -1,10 +1,10 @@
 use crate::{
-    ComposedPage, FontFace, PageEvidence, PageInput,
+    ComposedPage, FontFace, InkBounds, InkCanvas, PageEvidence, PageInput,
     fonts::FontSet,
     lettering,
     output::Directory,
     raster::{Raster, file_sha, reader_sha, sha, write_mask},
-    safe_asset,
+    require_visible_ink, safe_asset,
     text_sheets::write_text_sheets,
     valid_id,
 };
@@ -317,15 +317,22 @@ impl Revision<'_> {
         };
         let mut mask = vec![0u8; w as usize * h as usize];
         let mut regions = Vec::with_capacity(p.regions.len());
+        let draw =
+            |n: usize, target: &mut InkCanvas<'_>, stage| -> Result<(Value, Option<InkBounds>)> {
+                let r = &p.regions[n];
+                let occlusion_name = format!("{}-occlusion.png", r.id);
+                let occlusion = self.occlusions[n]
+                    .as_ref()
+                    .map(|asset| read_original(&layers, &occlusion_name, asset, stage))
+                    .transpose()?;
+                let font = self.fonts.get(FontFace::for_region(r));
+                lettering::letter(target, r, font, n, occlusion.as_ref())
+            };
+        let mut ink_layers = Vec::with_capacity(p.regions.len());
+        let mut target = InkCanvas::full(&mut page, &mut mask);
         for (n, (r, original)) in p.regions.iter().zip(&self.occlusions).enumerate() {
-            let occlusion_name = format!("{}-occlusion.png", r.id);
-            let occlusion = original
-                .as_ref()
-                .map(|asset| read_original(&layers, &occlusion_name, asset, stage))
-                .transpose()?;
-            let font = self.fonts.get(FontFace::for_region(r));
-            let mut region =
-                lettering::letter(&mut page, &mut mask, r, font, n, occlusion.as_ref())?;
+            let (mut region, bounds) = draw(n, &mut target, stage)?;
+            ink_layers.push((r.id.as_str(), bounds));
             if let Some(face) = r.font_face {
                 region["font_face"] = json!(face);
                 region["font_family"] = json!(face.family());
@@ -333,11 +340,14 @@ impl Revision<'_> {
                 region["font_style"] = json!(face.style());
             }
             if let Some((_, digest)) = original {
-                region["occlusion_asset"] = json!(format!("layers/{occlusion_name}"));
+                region["occlusion_asset"] = json!(format!("layers/{}-occlusion.png", r.id));
                 region["occlusion_sha256"] = json!(digest);
             }
             regions.push(region);
         }
+        require_visible_ink(&p.id, &clean, &page, &ink_layers, |n, target| {
+            draw(n, target, false).map(|_| ())
+        })?;
         let stride = page.bytes_per_sample() * page.channels();
         let mut changed = 0usize;
         for ((a, b), &coverage) in clean

@@ -11,7 +11,7 @@ numera-comic-builder --project /absolute/path/to/book --json inspect
 numera-comic-builder --project /absolute/path/to/book --json jobs list
 ```
 
-Check the exit status and read stderr separately. An invalid command line can write plain text to stderr and leave stdout empty. `build` and `resume` can return a JSON review result with exit status 4 when a current editorial approval is pending. Run `numera-comic-builder --help` for all commands or add `--help` to a command for its arguments.
+Check the exit status and read stderr separately. An invalid command line can write plain text to stderr and leave stdout empty. `verify` uses exit status 5 for inconsistent book content and 6 for a file I/O failure. `build` and `resume` can return a JSON review result with exit status 4 when a current editorial approval is pending. Run `numera-comic-builder --help` for all commands or add `--help` to a command for its arguments.
 
 To connect an MCP client that uses the `mcpServers` format, save the following entry in its configuration. Replace both paths with the absolute paths on the machine that runs the client. On Windows, use the `.exe` and escape any backslashes in JSON.
 
@@ -110,6 +110,17 @@ numera-comic-builder --project book reference add --character traveller --input 
 numera-comic-builder --project book --json cast reference-plan --manifest book/traveller-photos.json > book/traveller-coverage.json
 ```
 
+Use the same machine ID for `reference add`, `cast_id` and `cast_ids`. An ID contains 1 to 128 ASCII letters, digits, periods, underscores or hyphens. The standalone IDs `.` and `..` are reserved. Keep display names such as `旅人` in the sheet's `identity` text.
+
+If an older registry lists an unsupported ID, select an unused machine ID and rekey the exact old value.
+
+```sh
+numera-comic-builder --project book reference list
+numera-comic-builder --project book reference rekey --from '旅人' --to traveller-1
+```
+
+Rekeying saves a new registry revision with the same original images, roles and lock windows. The old revision stays in history. Update affected cast manifests to use the new ID. A reference override remains scoped to its exact drawing request and registry revision.
+
 Locked identities apply before a job is prepared or submitted. A timed lock uses inclusive positive integer `--from` and `--until` values. Set `story_position` in the job specification (or page base) for the corresponding position in your plan. Supply the locked image with an identity role or use a registered rendition whose accepted ancestry leads to it. An operator can record a scoped exception with `reference override --manifest REQUEST --human-id ID --reason TEXT`. It applies to that request and current registry revision.
 
 The reference manifest needs `project_id`, `cast_id`, `revision` and an `images` array. Each image supplies its project-relative `path`, `sha256`, a source `locator`, its `role` and any observed `views`. Each observed view has a native top-left `rect_px: [x, y, width, height]`. A full-body front photograph may also support a face-front crop if the face is legible. Leave `views` empty on a photo that supplies supporting details without a confirmed view.
@@ -167,7 +178,7 @@ numera-comic-builder --project book jobs prepare-page --spec book/page01.json
 numera-comic-builder --project book jobs list
 ```
 
-Preflight reports the selected mode, capacity, plan ID, parts and requests. Preparation persists the plan and jobs. The built-in host route has an observed five-reference ceiling; supply a lower cap if the active route supports fewer. Five is a limit on distinct images in a request, not on people in a book. A page whose combined references fit can render in one request. When the union exceeds capacity, the planner splits by panel while retaining the required images. A single panel whose own references exceed the cap blocks with its required count. Revise that panel’s staging or use a route with demonstrated capacity. The job budget must also cover the selected parts.
+Preflight reports the selected mode, capacity, plan ID, parts and requests. Preparation persists the plan and jobs. The built-in host route carries up to five distinct images per request. Supply a lower cap if the active route supports fewer. When the whole-page references exceed capacity or the combined drawing prompt exceeds 64,000 UTF-8 bytes, the planner tries separate panel requests. Each panel keeps its full drawing prompt and ordered references. Each request must fit the prompt, route and budget limits. A page-wide crop or a planned panel edge can require one original for the whole page. If a single panel exceeds the limit, use the diagnostic to revise that panel's prompt or staging.
 
 Set `base.preserve_color: true` on the cover and other color pages. Write a color prompt for those jobs. The planner forwards the matching approved color references and native assembly retains RGB. For a standalone `layout` plan, set `preserve_color: true` on the corresponding page. Default pages use grayscale. Use the same color description for art combined into a color page. Native layout composites transparency onto the paper and archives the original files. For PDF delivery, use untagged RGB, sRGB or an RGB ICC profile. PNGs with only custom gamma or chromaticity tags need explicit color normalization before PDF export.
 

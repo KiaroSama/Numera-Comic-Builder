@@ -2,7 +2,7 @@
 use crate::cast::{MAX_SHEET_BYTES, decode_png, text};
 use crate::cast_types::ViewName;
 use crate::storage::{bounded, content, sha};
-use crate::{valid_hash, valid_id};
+use crate::{valid_hash, valid_id, validate_cast_id};
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
@@ -97,9 +97,10 @@ pub fn cast_reference_plan(project: &Path, manifest: &Path) -> Result<Value> {
     let root = project.canonicalize()?;
     let data = bounded(manifest, 1 << 20)?;
     let input: Manifest = serde_json::from_slice(&data).context("Invalid cast reference plan")?;
+    validate_cast_id(&input.cast_id)?;
     ensure!(
-        valid_id(&input.project_id) && valid_id(&input.cast_id) && input.revision > 0,
-        "Invalid project, cast or revision"
+        valid_id(&input.project_id) && input.revision > 0,
+        "Invalid project or revision"
     );
     ensure!(
         (1..=64).contains(&input.images.len()),

@@ -10,6 +10,7 @@ mod webtoon;
 
 pub use archive::bundle;
 pub use destination::publication_path;
+pub use model::BookValidationFailure;
 pub use publication::{
     PublicationApproval, publication_status, record_repair, record_review,
     require_publication_approval,

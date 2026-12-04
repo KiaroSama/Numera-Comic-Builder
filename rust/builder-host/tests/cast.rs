@@ -47,6 +47,7 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
     let d = tempdir()?;
     let root = d.path();
     let (mut s, hash) = sheet(root)?;
+    s["identity"] = json!("旅人");
     let mut req: Value = serde_json::from_str(include_str!(
         "../../../config/adapters/request.example.json"
     ))?;
@@ -59,6 +60,8 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
     prep["job_id"] = json!("turnaround-traveller");
     prepare(root, &put(root, "prep.json", &prep)?)?;
     let rev = cast_register(root, &put(root, "sheet.json", &s)?)?;
+    assert_eq!(rev["sheet"]["cast_id"], "traveller");
+    assert_eq!(rev["sheet"]["identity"], "旅人");
     assert_eq!(rev, cast_register(root, &put(root, "sheet.json", &s)?)?);
     let mono = &rev["sheet"]["views"][0]["variants"]["monochrome"];
     assert_eq!(
@@ -107,7 +110,9 @@ fn complete_reviewed_turnaround_binds_each_visible_identity_and_stales_earlier_w
     assert!(
         payload["transport"]["arguments"]["prompt"]
             .as_str()
-            .is_some_and(|p| p.contains("Heavy cloak") && p.contains("body_back"))
+            .is_some_and(|p| p.contains("旅人")
+                && p.contains("Heavy cloak")
+                && p.contains("body_back"))
     );
     let returned = root.join("turnaround.png");
     let receipt = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":90,"height":60,"reference_sha256":[mono["sha256"]]});

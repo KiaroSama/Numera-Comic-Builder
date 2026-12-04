@@ -269,3 +269,67 @@ fn project_log_rotates_and_keeps_command_outcome_records() -> Result<()> {
     assert!(root.join("logs/builder.1.jsonl").is_file());
     Ok(())
 }
+
+#[test]
+fn book_verification_classifies_validation_io_and_arguments() -> Result<()> {
+    use builder_render::{
+        compose,
+        raster::{file_sha, save_mask},
+    };
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let book = root.join("book");
+    let plan = root.join("plan.json");
+    save_mask(&root.join("art.png"), 4, 3, &[170; 12])?;
+    fs::write(
+        &plan,
+        br#"{"title":"Validation fixture","pages":[{"id":"p1","art":"art.png","regions":[]}]}"#,
+    )?;
+    compose(&plan, &book)?;
+    let index = book.join("book.json");
+    let index_bytes = fs::read(&index)?;
+    let data: Value = serde_json::from_slice(&index_bytes)?;
+    let map = book.join(data["pages"][0]["text_map"].as_str().context("Text map")?);
+    let revision = map.parent().context("Revision directory")?;
+    let mask = revision.join("layers/text-mask.png");
+    let manifest = revision.join("manifest.json");
+    let valid_mask = fs::read(&mask)?;
+    let valid_manifest = fs::read(&manifest)?;
+
+    let pending = invoke(root, &["review"])?;
+    assert_eq!(pending.status.code(), Some(0));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&pending.stdout)?["status"],
+        "needs_review"
+    );
+    assert_eq!(invoke(root, &["verify"])?.status.code(), Some(0));
+    assert_eq!(
+        invoke(root, &["verify", "--unknown-option"])?.status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        invoke(root, &["verify", "--book", "absent"])?.status.code(),
+        Some(6)
+    );
+
+    save_mask(&mask, 4, 3, &[255; 12])?;
+    let mut conflicting: Value = serde_json::from_slice(&valid_manifest)?;
+    conflicting["mask_sha256"] = json!(file_sha(&mask)?);
+    let conflicting = serde_json::to_vec(&conflicting)?;
+    fs::write(&manifest, &conflicting)?;
+    let bad_mask = fs::read(&mask)?;
+    let failure = invoke(root, &["verify"])?;
+    assert_eq!(failure.status.code(), Some(5));
+    let error = String::from_utf8(failure.stderr)?;
+    assert!(error.contains("Verify page p1"));
+    assert!(error.contains("Stored mask differs from the union of rendered glyph coverage"));
+    assert_eq!(fs::read(&index)?, index_bytes);
+    assert_eq!(fs::read(&manifest)?, conflicting);
+    assert_eq!(fs::read(&mask)?, bad_mask);
+    fs::write(&mask, valid_mask)?;
+    fs::write(&manifest, valid_manifest)?;
+    assert_eq!(invoke(root, &["verify"])?.status.code(), Some(0));
+    Ok(())
+}

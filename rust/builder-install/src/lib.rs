@@ -143,6 +143,7 @@ fn load_receipt(dst: &Path) -> Result<Option<Installation>> {
     if !path.try_exists()? {
         return Ok(None);
     }
+    ensure!(path.is_file(), "Invalid installation receipt");
     let state: Installation = serde_json::from_slice(&fs::read(path)?)?;
     ensure!(
         state.package == PACKAGE && state.files.keys().all(|s| allowed(s)),
@@ -179,13 +180,17 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         "Choose a dedicated installation directory"
     );
     if mode != "install" {
-        ensure!(
-            destination.join(RECEIPT).try_exists()?
-                || destination.join(transaction::JOURNAL).try_exists()?
-                || destination.join(transaction::LOCK).try_exists()?,
-            "No managed installation at {}",
-            destination.display()
-        );
+        let lock = target(destination, transaction::LOCK)?;
+        if lock.try_exists()? {
+            ensure!(lock.is_file(), "Invalid installation lock");
+        } else {
+            ensure!(
+                transaction::recover(destination, transaction::Recovery::Check)?
+                    || load_receipt(destination)?.is_some(),
+                "No managed installation at {}",
+                destination.display()
+            );
+        }
     } else if !dry_run {
         fs::create_dir_all(destination)?;
     }
@@ -203,7 +208,7 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
             "Recovery required before dry run"
         );
     } else {
-        transaction::recover(destination)?;
+        transaction::recover(destination, transaction::Recovery::Apply)?;
     }
     let old = load_receipt(destination)?;
     ensure!(

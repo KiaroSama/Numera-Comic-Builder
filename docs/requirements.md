@@ -73,6 +73,18 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 
 These tests use synthetic source and art. See the final commit's workflow for the exact build and test results. Actual provider accounts, hardware execution, whole novel faithfulness and reader judgment require separate evidence.
 
+## Follow-up regression map
+
+| Finding | Expected behavior and regression |
+| --- | --- |
+| D4-01 | Typed text and scanned reading have separate evidence. `mixed_source_publication.rs` exercises OCR, rereading, coverage and PDF export for mixed Word and RTF. |
+| D4-02 | Each active glyph layer changes at least one visible final sample. `reader_text_contract.rs` checks matching ink, multiple regions, outline, alpha and preserved approvals. |
+| D4-03 | A combined prompt exceeding 64,000 UTF-8 bytes can fall back to independently valid panels. A page that requires one original or a panel that exceeds its limit still fails. |
+| D4-04 | Character registration and generation share one machine-ID policy. Explicit registry migration keeps locked asset evidence and earlier revisions. |
+| D4-05 | `verify` returns 5 for inconsistent book content, 6 for file I/O and 2 for invalid invocation. A valid book or intentionally pending inspection can return 0. |
+
+The source and history tests also cover stable reading order, independent reviewed scans, exact attempt settlement, immutable approval recovery, simultaneous manifest editing, approved archive bytes and portable maintenance without taking ownership of an invalid destination.
+
 ## Character sheet acceptance
 
 The production requirement extends R06, R07, A05 and A06. Before rendering any story panel, every character depicted in it needs an approved, model-generated turnaround for the applicable outfit and physical state. For a whole-page request, check the combined cast across its panels. The reviewer inspects the actual image. It must show the face from the front, three-quarter and profile angles and the whole body from the front, side and back. The full-body views must show the same outfit and character proportions from each angle. All three renditions must have the same native dimensions, orientation and view placement. A reviewed sketch is an actual supplied or host-produced image. [Review criteria](architecture.md#character-turnarounds-and-panel-approval)

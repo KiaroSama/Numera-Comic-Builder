@@ -3,7 +3,7 @@ use crate::cast_types::{Decision, Review, Revision, Sheet};
 use crate::storage::{
     bounded, content, document, sha, subdir, timestamp, with_ledger, write_atomic,
 };
-use crate::{valid_hash, valid_id};
+use crate::{valid_hash, valid_id, validate_cast_id};
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, Limits};
 use serde_json::{Value, json};
@@ -40,9 +40,9 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
 }
 
 fn validate_sources(sheet: &Sheet, root: &Path) -> Result<()> {
+    validate_cast_id(&sheet.cast_id)?;
     ensure!(
         valid_id(&sheet.project_id)
-            && valid_id(&sheet.cast_id)
             && valid_id(&sheet.artist_id)
             && sheet.revision > 0
             && text(&sheet.identity),

@@ -205,6 +205,13 @@ pub enum RefAction {
         #[arg(long)]
         locked: bool,
     },
+    /// Move legacy registrations to an unused character ID without replacing the images.
+    Rekey {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+    },
     /// Record a human-approved identity exception for the exact drawing request.
     Override {
         #[arg(long)]

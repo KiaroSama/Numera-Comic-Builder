@@ -1,7 +1,7 @@
 use crate::cast::sheet_hash;
 use crate::cast_types::{Decision, Intent, View};
 use crate::types::{Ledger, RenderJobRequest};
-use crate::valid_id;
+use crate::validate_cast_id;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -28,9 +28,12 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
     let ids = r.cast_ids.as_deref().unwrap_or_default();
     let declared: BTreeSet<_> = ids.iter().map(String::as_str).collect();
     ensure!(
-        declared.len() == ids.len() && ids.len() <= 64 && ids.iter().all(|id| valid_id(id)),
+        declared.len() == ids.len() && ids.len() <= 64,
         "Invalid or duplicate cast ID"
     );
+    for id in ids {
+        validate_cast_id(id)?;
+    }
     match r.intent {
         Some(Intent::CharacterSheet) => {
             ensure!(

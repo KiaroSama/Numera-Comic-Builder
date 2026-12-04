@@ -1,4 +1,4 @@
-use crate::{BalloonShape, Region, raster::Raster};
+use crate::{BalloonShape, InkBounds, InkCanvas, Region, raster::Raster};
 use anyhow::{Context, Result, bail, ensure};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
@@ -310,19 +310,18 @@ fn layout_at_width(
 }
 
 pub fn letter(
-    page: &mut Raster,
-    mask: &mut [u8],
+    page: &mut InkCanvas<'_>,
     r: &Region,
     font: &Typeface,
     order: usize,
     occlusion: Option<&Raster>,
-) -> Result<Value> {
+) -> Result<(Value, Option<InkBounds>)> {
     ensure!(
         r.balloon_shape.is_none() || !naked(&r.kind),
         "Balloon shape requires a framed text region: {}",
         r.id
     );
-    let canvas = page.info.width;
+    let [canvas, _] = page.dimensions();
     let mut size = r
         .font_size
         .unwrap_or_else(|| (canvas as f32 * 0.027).clamp(16.0, 70.0));
@@ -363,13 +362,11 @@ pub fn letter(
             }
             let x = (g.x + (offset % g.width) as i32) as u32;
             let y = (g.y + (offset / g.width) as i32) as u32;
-            let idx = y as usize * canvas as usize + x as usize;
             if let Some(base) = &mut base {
                 let local = (y - r.y) as usize * r.w as usize + (x - r.x) as usize;
                 base[local] = base[local].max(a);
                 continue;
             }
-            mask[idx] = mask[idx].max(a);
             page.paint(x, y, r.ink.unwrap_or(19), a);
             bounds = (
                 bounds.0.min(x),
@@ -382,10 +379,13 @@ pub fn letter(
     }
     if let (Some(effect), Some(raw)) = (&r.effect, base) {
         ensure!(naked(&r.kind), "Warped text requires an on-art text region");
-        if let Some(b) = crate::effects::render(page, mask, r, effect, raw, occlusion)? {
+        if let Some(b) = crate::effects::paint_into(page, r, effect, raw, occlusion)? {
             bounds = (b[0], b[1], b[2], b[3]);
             painted = true;
         }
+    }
+    if !page.records_support() {
+        return Ok((Value::Null, None));
     }
     ensure!(
         r.text.trim().is_empty() || painted,
@@ -411,5 +411,8 @@ pub fn letter(
     if let Some(shape) = r.balloon_shape {
         record["balloon_shape"] = json!(shape);
     }
-    Ok(record)
+    Ok((
+        record,
+        painted.then_some([bounds.0, bounds.1, bounds.2, bounds.3]),
+    ))
 }

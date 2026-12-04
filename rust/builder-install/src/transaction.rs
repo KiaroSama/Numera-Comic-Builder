@@ -21,8 +21,15 @@ struct Journal {
     changes: Vec<Change>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Recovery {
+    Check,
+    Apply,
+}
+
 pub(crate) fn lock(root: &Path) -> Result<File> {
     let p = target(root, LOCK)?;
+    ensure!(!p.try_exists()? || p.is_file(), "Invalid installation lock");
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -60,7 +67,7 @@ fn replacement(dst: &Path, src: Option<(&Path, &str)>) -> Result<()> {
     Ok(())
 }
 
-fn rollback(root: &Path, j: &Journal) -> Result<()> {
+fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
     ensure!(
         j.stage.starts_with(".numera-stage-")
             && j.stage.len() > 14
@@ -87,7 +94,23 @@ fn rollback(root: &Path, j: &Journal) -> Result<()> {
             e.path
         );
         let backup = target(&stage, &format!("old-{idx}"))?;
-        replacement(&dst, e.old.as_deref().map(|s| (backup.as_path(), s)))?;
+        match recovery {
+            Recovery::Check => {
+                if let Some(expected) = &e.old {
+                    ensure!(
+                        backup.is_file() && digest(&backup)? == *expected,
+                        "Missing or damaged rollback data for {}",
+                        e.path
+                    );
+                }
+            }
+            Recovery::Apply => {
+                replacement(&dst, e.old.as_deref().map(|s| (backup.as_path(), s)))?;
+            }
+        }
+    }
+    if matches!(recovery, Recovery::Check) {
+        return Ok(());
     }
     fs::remove_file(target(root, JOURNAL)?)?;
     // A recovery journal can share its directory with manually saved user files.
@@ -105,13 +128,16 @@ fn rollback(root: &Path, j: &Journal) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn recover(root: &Path) -> Result<()> {
+pub(crate) fn recover(root: &Path, recovery: Recovery) -> Result<bool> {
     let p = target(root, JOURNAL)?;
-    if p.try_exists()? {
-        let journal: Journal = serde_json::from_slice(&fs::read(&p)?)?;
-        rollback(root, &journal)?;
+    if !p.try_exists()? {
+        return Ok(false);
     }
-    Ok(())
+    ensure!(p.is_file(), "Invalid installation journal");
+    let journal: Journal = serde_json::from_slice(&fs::read(&p)?)?;
+    ensure!(!journal.changes.is_empty(), "Empty installation journal");
+    rollback(root, &journal, recovery)?;
+    Ok(true)
 }
 pub(crate) fn commit(
     root: &Path,
@@ -169,7 +195,7 @@ pub(crate) fn commit(
         Ok(())
     })();
     if let Err(e) = apply {
-        rollback(root, &journal).context("Recovery needed; backups retained")?;
+        rollback(root, &journal, Recovery::Apply).context("Recovery needed; backups retained")?;
         return Err(e);
     }
     fs::remove_file(p)?;

@@ -1,6 +1,6 @@
 #[path = "support/human.rs"]
 mod human;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use builder_host::{accept, list, page_assets, page_preflight, page_prepare};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -121,6 +121,74 @@ fn provider_preflight_checks_the_jobs_that_will_actually_be_submitted() -> Resul
     spec["base"]["capabilities"]["max_references"] = json!(3);
     let error = page_preflight(root, &write(root, "layout.json", &spec)?).unwrap_err();
     assert!(error.to_string().contains("unsupported_provider_canvas"));
+    assert_eq!(list(root)?["jobs"], json!({}));
+    Ok(())
+}
+
+#[test]
+fn the_final_prompt_limit_counts_utf8_bytes_and_preserves_required_whole_pages() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut spec = plan(root)?;
+    spec["panels"][1]["references"] = json!([]);
+    let short = page_preflight(root, &write(root, "layout.json", &spec)?)?;
+    assert_eq!(short["mode"], "page");
+    let used = short["jobs"][0]["prompt"]
+        .as_str()
+        .context("Missing combined prompt")?
+        .len();
+    let original = spec["panels"][0]["prompt"]
+        .as_str()
+        .context("Missing panel prompt")?;
+    let padding = 64_000 - used;
+    let at_limit = format!(
+        "{original}{}{}",
+        "章".repeat(padding / 3),
+        "x".repeat(padding % 3)
+    );
+    spec["panels"][0]["prompt"] = json!(at_limit);
+    let whole = page_preflight(root, &write(root, "layout.json", &spec)?)?;
+    assert_eq!(whole["mode"], "page");
+    assert_eq!(
+        whole["jobs"][0]["prompt"].as_str().map(str::len),
+        Some(64_000)
+    );
+
+    let over = format!("{at_limit}x");
+    spec["panels"][0]["prompt"] = json!(over);
+    let split = page_preflight(root, &write(root, "layout.json", &spec)?)?;
+    assert_eq!(split["mode"], "panels");
+    assert_eq!(split["jobs"].as_array().map(Vec::len), Some(2));
+    assert!(
+        split["jobs"][0]["prompt"]
+            .as_str()
+            .is_some_and(|s| s.contains(&over))
+    );
+
+    spec["fit"] = json!("cover");
+    spec["crop"] = json!([0, 0, 8, 4]);
+    let error = page_preflight(root, &write(root, "layout.json", &spec)?)
+        .err()
+        .context("Oversized whole-page crop was split")?;
+    let reason = format!("{error:#}");
+    assert!(reason.contains("page-wide crop"), "{reason}");
+    assert!(reason.contains("64000 UTF-8 bytes"), "{reason}");
+
+    spec["fit"] = json!("exact");
+    spec["crop"] = Value::Null;
+    spec["panels"][0]["prompt"] = json!("章".repeat(21_334));
+    let error = page_preflight(root, &write(root, "layout.json", &spec)?)
+        .err()
+        .context("Oversized individual panel was accepted")?;
+    let reason = format!("{error:#}");
+    assert!(reason.contains("Panel right"), "{reason}");
+    assert!(reason.contains("64000 UTF-8 bytes"), "{reason}");
+
+    spec["base"]["revision"] = json!(0);
+    let error = page_preflight(root, &write(root, "layout.json", &spec)?)
+        .err()
+        .context("An invalid revision was accepted")?;
+    assert!(format!("{error:#}").contains("Revision must be positive"));
     assert_eq!(list(root)?["jobs"], json!({}));
     Ok(())
 }

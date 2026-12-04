@@ -29,6 +29,142 @@ fn write_json(root: &Path, name: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn character_reference_keys_match_generation_and_legacy_rekey_keeps_the_evidence() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let picture = root.join("traveller.png");
+    save_mask(&picture, 8, 12, &[190; 96])?;
+    let original = fs::read(&picture)?;
+    let digest = builder_store::digest(&original);
+    let history = root.join("references/history");
+    let asset = root.join("assets/sha256").join(&digest);
+    let long = "a".repeat(129);
+    for key in ["旅人", long.as_str()] {
+        let report = cli(
+            root,
+            &[
+                "reference",
+                "add",
+                "--character",
+                key,
+                "--input",
+                "traveller.png",
+                "--locked",
+            ],
+            2,
+        )?;
+        assert!(
+            report["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("traveller-1"))
+        );
+        assert!(!history.exists());
+        assert!(!asset.exists());
+    }
+
+    let existing = cli(
+        root,
+        &[
+            "reference",
+            "add",
+            "--character",
+            "existing",
+            "--input",
+            "traveller.png",
+            "--locked",
+        ],
+        0,
+    )?;
+    let make_sheet = |job: &str, character: &str| -> Result<()> {
+        let mut req: Value = serde_json::from_str(include_str!(
+            "../../../config/adapters/request.example.json"
+        ))?;
+        req["job_id"] = json!(job);
+        req["page"] = json!(job);
+        req["canvas"] = json!({"width":8,"height":12});
+        req["intent"] = json!("character_sheet");
+        req["story_position"] = json!(4);
+        req["cast_ids"] = json!([character]);
+        req["references"] =
+            json!([{"role":"identity","path":format!("assets/sha256/{digest}"),"sha256":digest}]);
+        req["capabilities"] = json!({"reference_inputs":"supported","max_references":5,"evidence":"Synthetic host accepts one fixture reference"});
+        write_json(root, &format!("{job}.json"), &req)
+    };
+    make_sheet("current", "existing")?;
+    let good = cli(root, &["jobs", "prepare", "--request", "current.json"], 0)?;
+    assert_eq!(
+        good["identity_authority"]["locks"]["existing"],
+        json!([digest])
+    );
+    make_sheet("registered-job-only", "reserved")?;
+    cli(
+        root,
+        &["jobs", "prepare", "--request", "registered-job-only.json"],
+        0,
+    )?;
+
+    let legacy_identity = json!({"character":"旅人","role":"identity","sha256":digest,"valid_from":"3","valid_until":"8","locked":true});
+    let legacy_costume = json!({"character":"旅人","role":"costume","sha256":digest,"valid_from":null,"valid_until":null,"locked":false});
+    let (previous, _) = builder_store::current::<Value>(&history)?;
+    let previous = builder_store::publish(
+        &history,
+        &json!([existing, legacy_identity, legacy_costume]),
+        Some(&previous),
+    )?;
+    let previous_file = history.join("revisions").join(format!("{previous}.json"));
+    let previous_bytes = fs::read(&previous_file)?;
+    let before = fs::read(history.join("current.json"))?;
+    let ledger = root.join("jobs/host/ledger.json");
+    let jobs_before = fs::read(&ledger)?;
+    for collision in ["existing", "reserved"] {
+        let report = cli(
+            root,
+            &["reference", "rekey", "--from", "旅人", "--to", collision],
+            2,
+        )?;
+        assert!(
+            report["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("already used"))
+        );
+        assert_eq!(fs::read(history.join("current.json"))?, before);
+    }
+    let recovered = cli(
+        root,
+        &[
+            "reference",
+            "rekey",
+            "--from",
+            "旅人",
+            "--to",
+            "traveller-1",
+        ],
+        0,
+    )?;
+    assert_eq!(recovered["moved"], 2);
+    let active = cli(root, &["reference", "list"], 0)?;
+    assert_eq!(active[0], existing);
+    let mut active_identity = legacy_identity;
+    active_identity["character"] = json!("traveller-1");
+    let mut active_costume = legacy_costume;
+    active_costume["character"] = json!("traveller-1");
+    assert_eq!(active, json!([existing, active_identity, active_costume]));
+    assert_eq!(fs::read(&previous_file)?, previous_bytes);
+    assert_eq!(fs::read(&asset)?, original);
+    assert_eq!(fs::read(&ledger)?, jobs_before);
+
+    make_sheet("migrated", "traveller-1")?;
+    let good = cli(root, &["jobs", "prepare", "--request", "migrated.json"], 0)?;
+    assert_eq!(
+        good["identity_authority"]["locks"]["traveller-1"],
+        json!([digest])
+    );
+    make_sheet("legacy", "旅人")?;
+    cli(root, &["jobs", "prepare", "--request", "legacy.json"], 2)?;
+    Ok(())
+}
+
 fn approve_castless_fixture(root: &Path, project_id: &Value, source_sha: &Value) -> Result<()> {
     let scope = json!({"project_id":project_id,"source_sha256":source_sha,"cast_ids":[]});
     write_json(root, "scope.json", &scope)?;

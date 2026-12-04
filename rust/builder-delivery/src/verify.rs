@@ -1,6 +1,9 @@
 use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
 use anyhow::{Context, Result, ensure};
-use builder_render::{ComposedPage, FontFace, ReaderTextEvidence, paint_shell, raster::Raster};
+use builder_render::{
+    ComposedPage, FontFace, InkBounds, InkCanvas, ReaderTextEvidence, paint_shell, raster::Raster,
+    require_visible_ink,
+};
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
 use std::{
@@ -83,10 +86,9 @@ fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
 fn replay_region(
     r: &MappedRegion,
     font: &Typeface,
-    painted: &mut Raster,
-    support: &mut [u8],
+    painted: &mut InkCanvas<'_>,
     occlusion: Option<&Raster>,
-) -> Result<()> {
+) -> Result<Option<InkBounds>> {
     let bounds = r.bounds_px;
     ensure!(
         r.font_size_px.is_finite() && (6.0..=512.0).contains(&r.font_size_px),
@@ -160,8 +162,6 @@ fn replay_region(
                     raw[i] = raw[i].max(a);
                     continue;
                 }
-                let i = gy as usize * painted.info.width as usize + gx as usize;
-                support[i] = support[i].max(a);
                 painted.paint(gx, gy, r.ink, a);
                 extent = Some(match extent {
                     None => (gx, gy, gx + 1, gy + 1),
@@ -172,25 +172,28 @@ fn replay_region(
     }
     if let (Some(raw), Some(effect)) = (base, &editable.effect) {
         extent =
-            builder_render::paint_text_effect(painted, support, &editable, effect, raw, occlusion)?
+            builder_render::paint_text_effect_into(painted, &editable, effect, raw, occlusion)?
                 .map(|[x, y, right, bottom]| (x, y, right, bottom));
     }
-    let extent = extent.map(|(x, y, r, b)| Bounds {
+    if !painted.records_support() {
+        return Ok(None);
+    }
+    let support = extent.map(|(x, y, r, b)| Bounds {
         x,
         y,
         width: r - x,
         height: b - y,
     });
     ensure!(
-        r.text.trim().is_empty() || extent.is_some(),
+        r.text.trim().is_empty() || support.is_some(),
         "Text region {} has no visible glyph ink",
         r.region_id
     );
     ensure!(
-        extent == r.raster_support_px,
+        support == r.raster_support_px,
         "Recorded support bounds differ from actual glyphs"
     );
-    Ok(())
+    Ok(extent.map(|(x, y, right, bottom)| [x, y, right, bottom]))
 }
 
 fn reader_language(map: &Map) -> Result<Value> {
@@ -327,7 +330,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Text mask must be an 8-bit coverage plane at native size"
     );
     let mut support = vec![0; mask.pixels.len()];
-    for r in &map.regions {
+    let replay = |r: &MappedRegion, painted: &mut InkCanvas<'_>| -> Result<Option<InkBounds>> {
         let font = fonts.get(&r.font_sha256).context("Missing region font")?;
         ensure!(
             r.occlusion_asset.is_some() == r.occlusion_sha256.is_some(),
@@ -345,8 +348,14 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         } else {
             None
         };
-        replay_region(r, font, &mut canvas, &mut support, occlusion.as_ref())
-            .with_context(|| format!("Region {}", r.region_id))?;
+        replay_region(r, font, painted, occlusion.as_ref())
+            .with_context(|| format!("Region {}", r.region_id))
+    };
+    let mut ink_layers = Vec::with_capacity(map.regions.len());
+    let mut painted = InkCanvas::full(&mut canvas, &mut support);
+    for r in &map.regions {
+        let bounds = replay(r, &mut painted)?;
+        ink_layers.push((r.region_id.as_str(), bounds));
         if r.raster_support_px.is_some_and(|b| {
             b.x == 0 || b.y == 0 || b.x + b.width == p.width || b.y + b.height == p.height
         }) {
@@ -357,6 +366,9 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         support == mask.pixels,
         "Stored mask differs from the union of rendered glyph coverage"
     );
+    require_visible_ink(&p.id, &clean, &canvas, &ink_layers, |i, painted| {
+        replay(&map.regions[i], painted).map(|_| ())
+    })?;
     let stride = canvas.channels() * canvas.bytes_per_sample();
     let mut changed = 0_u64;
     for ((a, b), m) in clean
@@ -407,9 +419,13 @@ pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
         .book
         .pages
         .iter()
-        .map(|p| check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)))
+        .map(|p| {
+            model::validated(
+                check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)),
+            )
+        })
         .collect::<Result<Vec<_>>>()?;
-    s.finish()?;
+    model::validated(s.finish())?;
     let language = if pages
         .iter()
         .any(|page| page["reader_language"]["status"] == "script_conflict")

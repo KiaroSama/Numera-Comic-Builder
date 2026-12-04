@@ -65,10 +65,7 @@ pub fn reference(
     until: Option<String>,
     locked: bool,
 ) -> Result<Value> {
-    ensure!(
-        !character.trim().is_empty(),
-        "Character identifier is required"
-    );
+    builder_host::validate_cast_id(&character)?;
     ensure!(
         ["identity", "costume", "location", "prop", "pose", "style"].contains(&role.as_str()),
         "Unknown reference role"
