@@ -218,5 +218,6 @@ pub(crate) fn effective_prompt(
         prompt.push('\n');
         prompt.push_str(constraint);
     }
+    crate::check_prompt_size(&prompt)?;
     Ok((prompt, selected))
 }

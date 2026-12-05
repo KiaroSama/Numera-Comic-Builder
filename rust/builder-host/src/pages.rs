@@ -25,19 +25,28 @@ pub(crate) fn reference_capacity(r: &RenderJobRequest) -> Option<usize> {
     })
 }
 
-fn add_ref(out: &mut Vec<Reference>, r: &Reference) -> Result<()> {
+fn add_ref(out: &mut Vec<Reference>, r: &Reference, root: &Path) -> Result<()> {
     ensure!(
         valid_id(&r.role) && valid_hash(&r.sha256),
         "Invalid typed reference"
     );
-    if let Some(old) = out.iter_mut().find(|old| old.path == r.path) {
+    if let Some(old) = out
+        .iter_mut()
+        .find(|old| old.path == r.path || old.sha256 == r.sha256)
+    {
         ensure!(
             old.sha256 == r.sha256,
             "Conflicting digests for reference {}",
             r.path
         );
-        if r.role == "cast_identity" {
-            old.role = r.role.clone();
+        let promote = r.role == "cast_identity"
+            || (r.role == "identity" && !matches!(old.role.as_str(), "identity" | "cast_identity"));
+        if old.path != r.path {
+            // Validate the alternate file before dropping it from the transport.
+            crate::check_reference(if promote { &*old } else { r }, root)?;
+        }
+        if promote {
+            *old = r.clone();
         }
     } else {
         out.push(r.clone());
@@ -66,10 +75,15 @@ fn validate_panel(p: &Panel, base: &RenderJobRequest) -> Result<()> {
     Ok(())
 }
 
-fn references(p: &Panel, base: &RenderJobRequest, l: &Ledger) -> Result<Vec<Reference>> {
+fn references(
+    p: &Panel,
+    base: &RenderJobRequest,
+    l: &Ledger,
+    root: &Path,
+) -> Result<Vec<Reference>> {
     let mut refs = Vec::new();
     for r in base.references.iter().chain(&p.references) {
-        add_ref(&mut refs, r)?;
+        add_ref(&mut refs, r, root)?;
     }
     for b in &p.cast_bindings {
         let cast = l
@@ -93,10 +107,32 @@ fn references(p: &Panel, base: &RenderJobRequest, l: &Ledger) -> Result<Vec<Refe
                     path: path.to_owned(),
                     sha256: digest.to_owned(),
                 },
+                root,
             )?;
         }
     }
     Ok(refs)
+}
+
+fn write_roles(
+    prompt: &mut String,
+    p: &Panel,
+    base: &RenderJobRequest,
+    forwarded: &[Reference],
+    prefix: &str,
+) -> Result<()> {
+    for rf in base.references.iter().chain(&p.references) {
+        let selected = forwarded
+            .iter()
+            .find(|r| r.sha256 == rf.sha256)
+            .context("Missing verified reference for panel role")?;
+        writeln!(
+            prompt,
+            "{prefix}Reference role {}: {}.",
+            rf.role, selected.path
+        )?;
+    }
+    Ok(())
 }
 
 fn set_cast(r: &mut RenderJobRequest, bind: Vec<CastBinding>) {
@@ -152,7 +188,6 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
     let mut different_states = false;
     let mut jobs = Vec::new();
     let mut parts = Vec::new();
-    let mut scene_prompt = base.prompt.clone();
     for (i, p) in spec.panels.iter().enumerate() {
         validate_panel(p, base)?;
         ensure!(
@@ -168,14 +203,11 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
             r.geometry = Some(geometry.for_panel(i));
         }
         set_cast(&mut r, p.cast_bindings.clone());
+        r.references = references(p, base, l, root)?;
         r.prompt = format!("{}\nDraw only panel {}. {}", base.prompt, p.id, p.prompt);
-        // Retain the intended roles even when two requests refer to the same physical PNG.
-        for rf in base.references.iter().chain(&p.references) {
-            writeln!(r.prompt, "\nReference role {}: {}.", rf.role, rf.path)?;
-        }
+        write_roles(&mut r.prompt, p, base, &r.references, "\n")?;
         r.canvas.width = p.rect[2];
         r.canvas.height = p.rect[3];
-        r.references = references(p, base, l)?;
         ensure!(
             r.references.len() <= capacity,
             "Panel {} requires {} distinct reference files, route capacity is {}: {}",
@@ -189,31 +221,16 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 .join(", ")
         );
         check_request(&r, root).with_context(|| format!("Panel {}", p.id))?;
-        cast_gate::instructions(&r, l, root)
-            .with_context(|| format!("Invalid cast binding for panel {}", p.id))?;
+        crate::upstream::effective_prompt(&r, l, root)
+            .with_context(|| format!("Panel {}", p.id))?;
         for rf in &r.references {
-            add_ref(&mut refs, rf)?;
+            add_ref(&mut refs, rf, root)?;
         }
         for binding in &p.cast_bindings {
             let prev = cast.insert(binding.cast_id.clone(), binding.clone());
             if prev.as_ref().is_some_and(|b| b != binding) {
                 different_states = true;
             }
-        }
-        writeln!(
-            scene_prompt,
-            "\nPanel {} at {:?}. {}. Visible cast: {}.",
-            p.id,
-            p.rect,
-            p.prompt,
-            p.cast_bindings
-                .iter()
-                .map(|b| b.cast_id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )?;
-        for rf in base.references.iter().chain(&p.references) {
-            writeln!(scene_prompt, "Reference role {}: {}.", rf.role, rf.path)?;
         }
         parts.push(part(&r, p.rect, p.crop, vec![p.id.clone()])?);
         jobs.push(r);
@@ -232,10 +249,24 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
     if whole_eligible {
         let mut r = base.clone();
         r.references = refs;
-        r.prompt = scene_prompt;
+        for p in &spec.panels {
+            writeln!(
+                r.prompt,
+                "\nPanel {} at {:?}. {}. Visible cast: {}.",
+                p.id,
+                p.rect,
+                p.prompt,
+                p.cast_bindings
+                    .iter()
+                    .map(|b| b.cast_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )?;
+            write_roles(&mut r.prompt, p, base, &r.references, "")?;
+        }
         set_cast(&mut r, cast.into_values().collect());
         let candidate = check_request(&r, root)
-            .and_then(|()| cast_gate::instructions(&r, l, root))
+            .and_then(|()| crate::upstream::effective_prompt(&r, l, root))
             .and_then(|_| crate::provider::check_transport(&r, root));
         match candidate {
             Ok(()) => {
@@ -305,6 +336,12 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         jobs.len() <= base.budget.book_images as usize
             && jobs.len() <= base.budget.chapter_images as usize,
         "Image budget is smaller than the required page calls"
+    );
+    ensure!(
+        l.page_plans
+            .get(&plan_id)
+            .is_none_or(|saved| saved.parts == parts),
+        "The saved page plan binds different drawing requests. To prepare a new plan, increase the page revision"
     );
     Ok((
         Plan {

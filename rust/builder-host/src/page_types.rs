@@ -34,7 +34,7 @@ pub(crate) struct PageSpec {
     #[serde(default)]
     pub crop: Option<Rect>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Part {
     pub job_id: String,
     pub request_sha256: String,

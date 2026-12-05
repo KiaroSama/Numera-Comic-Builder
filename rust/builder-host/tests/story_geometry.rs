@@ -323,12 +323,25 @@ fn color_pages_keep_human_approval_and_select_the_current_color_cast_rendition()
 
     let packet = human::confirm(root, &spec["base"])?;
     let color = &packet["cast"][0]["views"][0]["variants"]["color"];
-    let page = page_prepare(root, &file)?;
+    let copy = "wardrobe-color-guide.png";
+    fs::copy(
+        root.join(
+            color["path"]
+                .as_str()
+                .context("Missing approved color path")?,
+        ),
+        root.join(copy),
+    )?;
+    let mut color_spec = spec.clone();
+    color_spec["base"]["references"] =
+        json!([{"role":"costume","path":copy,"sha256":color["sha256"]}]);
+    let page = page_prepare(root, &put(root, "color-page.json", &color_spec)?)?;
     assert_eq!(page["preserve_color"], true);
     let references = page["jobs"][0]["references"].as_array().unwrap();
     assert_eq!(references.len(), 1);
     assert_eq!(references[0]["sha256"], color["sha256"]);
     assert_eq!(references[0]["path"], color["path"]);
+    assert_eq!(references[0]["role"], "cast_identity");
     let job = page["jobs"][0]["job_id"].as_str().unwrap();
     assert!(
         provider_request(root, job)?["transport"]["arguments"]["prompt"]

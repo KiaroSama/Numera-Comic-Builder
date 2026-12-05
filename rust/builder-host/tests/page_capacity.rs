@@ -1,7 +1,9 @@
 #[path = "support/human.rs"]
 mod human;
 use anyhow::{Context, Result};
-use builder_host::{accept, list, page_assets, page_preflight, page_prepare};
+use builder_host::{
+    accept, list, page_assets, page_preflight, page_prepare, prepare, provider_request,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -130,6 +132,7 @@ fn the_final_prompt_limit_counts_utf8_bytes_and_preserves_required_whole_pages()
     let temp = tempdir()?;
     let root = temp.path();
     let mut spec = plan(root)?;
+    spec["base"]["constraints"] = json!([]);
     spec["panels"][1]["references"] = json!([]);
     let short = page_preflight(root, &write(root, "layout.json", &spec)?)?;
     assert_eq!(short["mode"], "page");
@@ -190,5 +193,163 @@ fn the_final_prompt_limit_counts_utf8_bytes_and_preserves_required_whole_pages()
         .context("An invalid revision was accepted")?;
     assert!(format!("{error:#}").contains("Revision must be positive"));
     assert_eq!(list(root)?["jobs"], json!({}));
+    Ok(())
+}
+
+#[test]
+fn rendered_style_and_constraints_count_toward_the_payload_limit() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut spec = plan(root)?;
+    spec["panels"][1]["references"] = json!([]);
+    spec["base"]["style_preset"] = json!("storydiffusion_line_art");
+    spec["base"]["constraints"] = json!(["Keep the clock face unlettered."]);
+    spec["base"]["preserve_color"] = json!(true);
+    let outgoing = |job: &Value| -> Result<usize> {
+        let payload = provider_request(root, job["job_id"].as_str().context("Missing job ID")?)?;
+        Ok(payload["transport"]["arguments"]["prompt"]
+            .as_str()
+            .context("Missing payload prompt")?
+            .len())
+    };
+    let first = page_prepare(root, &write(root, "first.json", &spec)?)?;
+    let used = outgoing(&first["jobs"][0])?;
+    let panel_prompt = spec["panels"][0]["prompt"]
+        .as_str()
+        .context("Missing panel prompt")?;
+    let padding = 64_000 - used;
+    let exact = format!(
+        "{panel_prompt}{}{}",
+        "章".repeat(padding / 3),
+        "x".repeat(padding % 3)
+    );
+    spec["base"]["job_id"] = json!("at-limit");
+    spec["base"]["page"] = json!("at-limit");
+    spec["panels"][0]["prompt"] = json!(exact);
+    let at_limit = page_prepare(root, &write(root, "exact.json", &spec)?)?;
+    assert_eq!(at_limit["mode"], "page");
+    assert_eq!(outgoing(&at_limit["jobs"][0])?, 64_000);
+
+    spec["base"]["job_id"] = json!("over-limit");
+    spec["base"]["page"] = json!("over-limit");
+    spec["panels"][0]["prompt"] = json!(format!("{exact}x"));
+    let path = write(root, "over.json", &spec)?;
+    let preview = page_preflight(root, &path)?;
+    assert_eq!(preview["mode"], "panels");
+    let prepared = page_prepare(root, &path)?;
+    assert_eq!(prepared, preview);
+    for job in prepared["jobs"].as_array().context("Missing split jobs")? {
+        assert!(outgoing(job)? <= 64_000);
+    }
+
+    let mut direct = spec["base"].clone();
+    direct["job_id"] = json!("standalone");
+    direct["intent"] = json!("environment");
+    direct["prompt"] = json!("a".repeat(63_995));
+    let before = list(root)?;
+    let error = prepare(root, &write(root, "direct.json", &direct)?).unwrap_err();
+    assert!(format!("{error:#}").contains("64000 UTF-8 bytes"));
+    assert_eq!(list(root)?, before);
+    Ok(())
+}
+
+#[test]
+fn reference_capacity_counts_verified_images_and_preserves_every_role() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut spec = plan(root)?;
+    let mut references = spec["panels"][0]["references"]
+        .as_array()
+        .context("Missing references")?
+        .clone();
+    references.extend(
+        spec["panels"][1]["references"]
+            .as_array()
+            .context("Missing references")?[..2]
+            .iter()
+            .cloned(),
+    );
+    fs::create_dir(root.join("plates"))?;
+    fs::copy(root.join("view-0.png"), root.join("plates/clock.png"))?;
+    fs::copy(root.join("view-0.png"), root.join("plates/copy.png"))?;
+    references[0]["path"] = json!("plates/clock.png");
+    spec["base"]["references"] = json!([references[0]]);
+    let mut alias = references[0].clone();
+    alias["role"] = json!("prop");
+    alias["path"] = json!("plates/./clock.png");
+    let mut copy = alias.clone();
+    copy["role"] = json!("style");
+    copy["path"] = json!("plates/copy.png");
+    let mut panel = vec![alias, copy];
+    panel.extend_from_slice(&references[1..]);
+    spec["panels"][0]["references"] = json!(panel);
+    spec["panels"][1]["references"] = json!([]);
+    let path = write(root, "aliases.json", &spec)?;
+    let plan = page_prepare(root, &path)?;
+    assert_eq!(plan["mode"], "page");
+    assert_eq!(plan["jobs"][0]["references"], json!(references));
+    let payload = provider_request(
+        root,
+        plan["jobs"][0]["job_id"]
+            .as_str()
+            .context("Missing job ID")?,
+    )?;
+    let args = &payload["transport"]["arguments"];
+    assert_eq!(
+        args["referenced_image_paths"].as_array().map(Vec::len),
+        Some(5)
+    );
+    let prompt = args["prompt"]
+        .as_str()
+        .context("Missing role instructions")?;
+    assert!(prompt.contains("Reference role prop: plates/clock.png."));
+    assert!(prompt.contains("Reference role style: plates/clock.png."));
+    fs::write(root.join("plates/copy.png"), b"incomplete restored copy")?;
+    assert!(page_preflight(root, &path).is_err());
+    Ok(())
+}
+
+#[test]
+fn replanning_cannot_replace_the_parts_bound_to_a_saved_page() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut spec = plan(root)?;
+    let file = write(root, "plan.json", &spec)?;
+    let historical = page_prepare(root, &file)?;
+    assert_eq!(historical["mode"], "panels");
+    spec["panels"][1]["references"] = json!([]);
+    let file = write(root, "plan.json", &spec)?;
+    let current = page_preflight(root, &file)?;
+    assert_eq!(current["mode"], "page");
+
+    // Load the earlier planner's two-part decision under the spec being replayed.
+    let ledger_file = root.join("jobs/host/ledger.json");
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&ledger_file)?)?;
+    let plans = ledger["page_plans"]
+        .as_object_mut()
+        .context("Missing plans")?;
+    let mut previous = plans
+        .remove(
+            historical["plan_id"]
+                .as_str()
+                .context("Missing original ID")?,
+        )
+        .context("Missing original plan")?;
+    let id = current["plan_id"].as_str().context("Missing current ID")?;
+    previous["plan_id"] = json!(id);
+    plans.insert(id.to_owned(), previous);
+    let before = serde_json::to_vec(&ledger)?;
+    fs::write(&ledger_file, &before)?;
+    for apply in [page_preflight, page_prepare] {
+        let error = apply(root, &file).unwrap_err();
+        assert!(format!("{error:#}").contains("increase the page revision"));
+        assert_eq!(fs::read(&ledger_file)?, before);
+    }
+
+    spec["base"]["revision"] = json!(2);
+    assert_eq!(
+        page_prepare(root, &write(root, "new.json", &spec)?)?["mode"],
+        "page"
+    );
     Ok(())
 }
