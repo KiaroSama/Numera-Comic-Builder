@@ -48,7 +48,9 @@ fn inverse(m: &[f64; 9]) -> Result<[f64; 9]> {
     ];
     let det = a * inv[0] + b * inv[3] + c * inv[6];
     ensure!(
-        det.is_finite() && det.abs() > 1e-10,
+        det.is_finite()
+            && det.abs()
+                > f64::EPSILON * ((a * inv[0]).abs() + (b * inv[3]).abs() + (c * inv[6]).abs()),
         "Text homography is singular"
     );
     Ok(inv.map(|v| v / det))
@@ -112,7 +114,17 @@ pub fn paint_into(
             "Occlusion requires an 8-bit grayscale mask matching the page"
         );
     }
-    let inv = inverse(&effect.matrix)?;
+    // A projective matrix and any nonzero scalar multiple describe the same mapping.
+    // Normalize the denominator row around the region's origin before horizon checks.
+    let scale = effect.matrix[6..]
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max)
+        .copysign(effect.matrix[8]);
+    ensure!(scale != 0.0, "Text homography is singular");
+    let matrix = effect.matrix.map(|coefficient| coefficient / scale);
+    let inv = inverse(&matrix)?;
     let rad = usize::from(effect.outline_px);
     let pad = rad + 1;
     let width = r.w as usize + 2 * pad;
@@ -164,8 +176,7 @@ pub fn paint_into(
         f64::NEG_INFINITY,
     );
     for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
-        let (dx, dy) =
-            project(&effect.matrix, x, y).context("Text warp crosses projection horizon")?;
+        let (dx, dy) = project(&matrix, x, y).context("Text warp crosses projection horizon")?;
         let px = dx + f64::from(r.x);
         let py = dy + f64::from(r.y);
         ensure!(

@@ -6,7 +6,7 @@ pub use fonts::{FontDeclaration, FontFace};
 mod grayscale;
 pub use grayscale::grayscale_reference_png;
 mod ink;
-pub use ink::{InkBounds, InkCanvas, require_visible_ink};
+pub use ink::{InkBounds, InkCanvas, require_visible_ink, visit_omitted_ink};
 mod layout;
 mod lettering;
 mod output;

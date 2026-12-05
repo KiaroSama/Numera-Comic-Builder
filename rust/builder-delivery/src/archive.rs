@@ -4,7 +4,7 @@ use crate::{
     webtoon,
 };
 use anyhow::{Context, Result, ensure};
-use builder_render::{PageInput, raster};
+use builder_render::raster;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -98,11 +98,17 @@ fn editable(
             let name = format!("{dir}/{f}");
             z.file(&name, &s.path(&name)?)?;
         }
+        let mut regions = Vec::with_capacity(map.regions.len());
         for r in &map.regions {
+            let mut editable = r.editable();
             if let Some(asset) = &r.occlusion_asset {
                 let name = format!("{dir}/{asset}");
                 z.file(&name, &s.path(&name)?)?;
+                if let Some(effect) = &mut editable.effect {
+                    effect.occlusion = Some(name);
+                }
             }
+            regions.push(editable);
         }
         for f in map.fonts {
             notices.extend(f.notices().iter().map(|(name, _)| *name));
@@ -112,13 +118,8 @@ fn editable(
             &format!("pages/{}/current.json", page.id),
             &json!({"revision":page.revision}),
         )?;
-        inputs.push(PageInput {
-            id: page.id.clone(),
-            title: page.title.clone(),
-            art: format!("{dir}/art.png"),
-            source_pages: page.source_pages.clone(),
-            regions: map.regions.iter().map(|r| r.editable()).collect(),
-        });
+        inputs.push(json!({"id":page.id,"title":page.title,"art":format!("{dir}/art.png"),
+            "source_pages":page.source_pages,"source_span_ids":map.source_span_ids,"beat_ids":map.beat_ids,"regions":regions}));
     }
     for hash in fonts {
         let n = format!("assets/fonts/{hash}.ttf");
@@ -128,7 +129,10 @@ fn editable(
         let path = format!("assets/fonts/{notice}");
         z.file(&path, &s.path(&path)?)?;
     }
-    let fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
+    let mut fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
+    if let Some(mode) = s.book.publication_mode {
+        fallback["publication_mode"] = json!(mode);
+    }
     z.json(
         "composition.json",
         s.book.composition.as_ref().unwrap_or(&fallback),
@@ -158,17 +162,17 @@ pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) 
         matches!(kind, "editable" | "png" | "webtoon"),
         "Unknown bundle kind {kind}"
     );
-    let s = Snapshot::open(approval.book())?;
-    verify_snapshot(&s)?;
+    let s = approval.snapshot();
+    verify_snapshot(s)?;
     let output = crate::publication_path(&s.root, output)?;
     let parent = output.parent().context("Missing output parent")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     let mut z = Packet::new(tmp.as_file_mut());
     if kind == "webtoon" {
-        webtoon::write(&s, &mut z, parent)?
+        webtoon::write(s, &mut z, parent)?
     } else {
-        editable(&s, &mut z, kind, approval)?
+        editable(s, &mut z, kind, approval)?
     }
     let expected = z.finish()?;
     tmp.as_file().sync_all()?;
@@ -186,7 +190,6 @@ pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) 
             );
         }
     }
-    s.finish()?;
     approval.check_current()?;
     tmp.persist(output)?;
     Ok(())

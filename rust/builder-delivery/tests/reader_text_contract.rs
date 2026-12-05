@@ -354,3 +354,24 @@ fn a_legacy_map_can_be_inspected_and_requires_current_reader_text_evidence() -> 
     assert!(support::approve(root, &book).is_err());
     Ok(())
 }
+
+#[test]
+fn projectively_equivalent_text_matrices_render_identical_ink() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let plan = fixture(root)?;
+    let matrix = [1.0, 0.04, 10.0, -0.01, 1.0, 2.0, 0.0004, 0.0001, 1.0];
+    let mut rendered = Vec::new();
+    for factor in [1.0, 2.0, -1.0, 0.0001] {
+        let mut region = sfx("WHAM", 0, None);
+        region["effect"]["matrix"] = json!(matrix.map(|v| v * factor));
+        write_plan(&plan, &region)?;
+        let book = root.join("book");
+        compose(&plan, &book)?;
+        builder_delivery::verify(&book)?;
+        let index = read_json(&book.join("book.json"))?;
+        rendered.push(index["pages"][0]["lettered_sha256"].clone());
+    }
+    assert!(rendered.iter().all(|sha| sha == &rendered[0]));
+    Ok(())
+}

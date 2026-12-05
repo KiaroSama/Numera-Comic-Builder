@@ -79,51 +79,74 @@ fn pixels_differ<'a>(
     })
 }
 
+/// Replay all other intersecting layers on the clean pixels underneath one region.
+pub fn visit_omitted_ink(
+    clean: &Raster,
+    layers: &[(&str, Option<InkBounds>)],
+    mut replay: impl FnMut(usize, &mut InkCanvas<'_>) -> Result<()>,
+    mut visit: impl FnMut(&str, InkBounds, &Raster, [u32; 2]) -> Result<()>,
+) -> Result<()> {
+    for (index, &(region_id, extent)) in layers.iter().enumerate() {
+        let Some(bounds) = extent else { continue };
+        ensure!(
+            bounds[0] < bounds[2]
+                && bounds[1] < bounds[3]
+                && bounds[2] <= clean.info.width
+                && bounds[3] <= clean.info.height,
+            "Invalid lettering bounds in {region_id}"
+        );
+        let mut neighbors = layers.iter().enumerate().filter_map(|(i, (_, other))| {
+            (i != index && other.is_some_and(|extent| intersects(extent, bounds))).then_some(i)
+        });
+        let Some(first) = neighbors.next() else {
+            visit(region_id, bounds, clean, [bounds[0], bounds[1]])?;
+            continue;
+        };
+        let mut info = clean.info.clone();
+        info.width = bounds[2] - bounds[0];
+        info.height = bounds[3] - bounds[1];
+        let mut comparison = Raster {
+            info,
+            pixels: rows(clean, bounds).flatten().copied().collect(),
+        };
+        let mut cropped = InkCanvas {
+            raster: &mut comparison,
+            support: None,
+            size: [clean.info.width, clean.info.height],
+            bounds,
+        };
+        for other in std::iter::once(first).chain(neighbors) {
+            replay(other, &mut cropped)?;
+        }
+        visit(region_id, bounds, &comparison, [0, 0])?;
+    }
+    Ok(())
+}
+
 /// Each region must change a visible final sample relative to omitting its glyphs.
-/// Reconstruct only intersecting paint passes in one bounded rectangle at a time.
 pub fn require_visible_ink(
     page_id: &str,
     clean: &Raster,
     final_page: &Raster,
     layers: &[(&str, Option<InkBounds>)],
-    mut replay: impl FnMut(usize, &mut InkCanvas<'_>) -> Result<()>,
+    replay: impl FnMut(usize, &mut InkCanvas<'_>) -> Result<()>,
 ) -> Result<()> {
-    for (index, &(region_id, extent)) in layers.iter().enumerate() {
-        let Some(bounds) = extent else { continue };
-        let mut neighbors = layers.iter().enumerate().filter_map(|(i, (_, extent))| {
-            (i != index && extent.is_some_and(|extent| intersects(extent, bounds))).then_some(i)
-        });
-        let visible = if let Some(first) = neighbors.next() {
-            let mut info = clean.info.clone();
-            info.width = bounds[2] - bounds[0];
-            info.height = bounds[3] - bounds[1];
-            let mut comparison = Raster {
-                info,
-                pixels: rows(clean, bounds).flatten().copied().collect(),
-            };
-            let width = comparison.info.width;
-            let height = comparison.info.height;
-            let mut cropped = InkCanvas {
-                raster: &mut comparison,
-                support: None,
-                size: [clean.info.width, clean.info.height],
-                bounds,
-            };
-            for other in std::iter::once(first).chain(neighbors) {
-                replay(other, &mut cropped)?;
-            }
-            pixels_differ(
-                clean,
-                rows(final_page, bounds),
-                rows(&comparison, [0, 0, width, height]),
-            )
-        } else {
-            pixels_differ(clean, rows(final_page, bounds), rows(clean, bounds))
-        };
-        ensure!(
-            visible,
-            "Page {page_id} region {region_id} has no visible contribution; adjust ink, outline or layer overlap"
-        );
-    }
-    Ok(())
+    visit_omitted_ink(
+        clean,
+        layers,
+        replay,
+        |region_id, bounds, comparison, [x, y]| {
+            let local = [
+                x,
+                y,
+                x + (bounds[2] - bounds[0]),
+                y + (bounds[3] - bounds[1]),
+            ];
+            ensure!(
+                pixels_differ(clean, rows(final_page, bounds), rows(comparison, local)),
+                "Page {page_id} region {region_id} has no visible contribution; adjust ink, outline or layer overlap"
+            );
+            Ok(())
+        },
+    )
 }
