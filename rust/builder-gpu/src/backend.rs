@@ -197,7 +197,8 @@ impl Hardware {
             }
             encoder.copy_buffer_to_buffer(&self.counts, 0, &self.readback, 0, COUNTER_BYTES);
             self.queue.submit([encoder.finish()])
-        })?;
+        })?
+        .context("GPU comparison was not submitted")?;
         let slice = self.readback.slice(..);
         let (tx, rx) = mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |result| {
