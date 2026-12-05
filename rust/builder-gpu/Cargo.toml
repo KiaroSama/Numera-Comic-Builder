@@ -9,8 +9,8 @@ anyhow = "1"
 png = "0.18"
 pollster = "1"
 serde_json = "1"
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl"] }
 
 [dev-dependencies]
 tempfile = "3"
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
