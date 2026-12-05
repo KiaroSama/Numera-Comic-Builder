@@ -67,17 +67,7 @@ fn replacement(dst: &Path, src: Option<(&Path, &str)>) -> Result<()> {
     Ok(())
 }
 
-fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
-    ensure!(
-        j.stage.starts_with(".numera-stage-")
-            && j.stage.len() > 14
-            && j.stage
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
-        "Invalid staging directory"
-    );
-    let stage = target(root, &j.stage)?;
-    ensure!(stage.is_dir(), "Missing rollback data");
+fn recover_files(root: &Path, stage: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
     for (idx, e) in j.changes.iter().enumerate().rev() {
         ensure!(
             allowed(&e.path) || e.path == RECEIPT,
@@ -93,7 +83,7 @@ fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
             "A file changed outside the installer: {}",
             e.path
         );
-        let backup = target(&stage, &format!("old-{idx}"))?;
+        let backup = target(stage, &format!("old-{idx}"))?;
         match recovery {
             Recovery::Check => {
                 if let Some(expected) = &e.old {
@@ -109,9 +99,27 @@ fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
+    ensure!(
+        j.stage.starts_with(".numera-stage-")
+            && j.stage.len() > 14
+            && j.stage
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
+        "Invalid staging directory"
+    );
+    let stage = target(root, &j.stage)?;
+    ensure!(stage.is_dir(), "Missing rollback data");
+    // A conflict or missing backup anywhere in the transaction must leave the
+    // operator's entire interrupted snapshot available for inspection.
+    recover_files(root, &stage, j, Recovery::Check)?;
     if matches!(recovery, Recovery::Check) {
         return Ok(());
     }
+    recover_files(root, &stage, j, Recovery::Apply)?;
     fs::remove_file(target(root, JOURNAL)?)?;
     // A recovery journal can share its directory with manually saved user files.
     // Delete only snapshots whose bytes still match the recorded package hashes.
