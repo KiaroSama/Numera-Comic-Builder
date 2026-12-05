@@ -3,14 +3,14 @@ use crate::{
     model::{self, Snapshot},
     publication_coverage,
     publication_history::{
-        active_repairs, book_scope, has_observations, read_history, reviewed_evidence,
-        store_review_evidence,
+        active_repairs, book_scope, has_observations, read_history, recorded_approval,
+        reviewed_evidence,
     },
     verify::verify_snapshot,
 };
 use anyhow::{Context, Result, ensure};
 use builder_render::{raster::file_sha, safe_asset};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -230,8 +230,9 @@ fn status(project: &Path, deps: &PublicationDependencies) -> Result<Value> {
                 && event["dependency_sha256"] == key
                 && event["book_digest"] == deps.book_digest =>
         {
-            builder_store::read_asset(project, &key)?;
-            if reviewed_evidence(project, event)? {
+            if builder_store::read_asset_if_valid(project, &key)?.is_some()
+                && reviewed_evidence(project, event)?
+            {
                 "approved"
             } else {
                 "needs_review"
@@ -355,9 +356,17 @@ pub fn record_review(
             "A repair requires a distinct reviewer"
         );
     }
-    builder_store::asset(&project, &serde_json::to_vec(&deps)?)?;
-    let evidence_sha256 =
-        store_review_evidence(&project, &events, &deps.book_scope, &document, evidence)?;
+    let evidence_sha256 = builder_store::digest(evidence);
+    let dependency_bytes = serde_json::to_vec(&deps)?;
+    if decision == "approved"
+        && recorded_approval(&events, &deps.book_scope, &document, &evidence_sha256)
+    {
+        builder_store::restore_asset(&project, &dependency_sha256, &dependency_bytes)?;
+        builder_store::restore_asset(&project, &evidence_sha256, evidence)?;
+    } else {
+        builder_store::asset(&project, &dependency_bytes)?;
+        builder_store::asset(&project, evidence)?;
+    }
     let receipt = json!({"book_scope":deps.book_scope,"book_digest":deps.book_digest,"dependency_sha256":dependency_sha256,
         "reviewer":reviewer,"decision":decision,"evidence_sha256":evidence_sha256,
         "structural":structural,"repair_lineage":repairs});
@@ -386,12 +395,65 @@ impl PublicationApproval {
         &self.snapshot.root
     }
 
+    /// The page order, revisions and trim dimensions covered by this approval.
+    pub fn book_index(&self) -> &builder_render::Book {
+        &self.snapshot.book
+    }
+
+    /// Modification time of the approved index for EPUB publication metadata.
+    pub fn index_modified(&self) -> Option<std::time::SystemTime> {
+        self.snapshot.index_modified
+    }
+
+    pub(crate) fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
     pub(crate) fn supplement_digest(&self, name: &str) -> Option<&str> {
         self.plans.get(name).map(String::as_str)
     }
 
+    pub(crate) fn read_approved_map<T: DeserializeOwned>(
+        &self,
+        page: &builder_render::ComposedPage,
+    ) -> Result<T> {
+        let expected = self
+            .plans
+            .get(&page.text_map)
+            .context("Approved text map is missing")?;
+        let path = self.snapshot.path(&page.text_map)?;
+        let bytes = builder_render::raster::verified_reader(&path, expected)?;
+        model::read_json_from(std::io::BufReader::new(bytes), &path)
+    }
+
+    /// Deliver the omitted region's native rectangle while verifying a publication derivative.
+    pub fn visit_omitted_text(
+        &self,
+        page_index: usize,
+        visit: impl FnMut(
+            &str,
+            builder_render::InkBounds,
+            &builder_render::raster::Raster,
+            [u32; 2],
+        ) -> Result<()>,
+    ) -> Result<()> {
+        let page = self
+            .snapshot
+            .book
+            .pages
+            .get(page_index)
+            .context("Unknown publication page")?;
+        let map = self.read_approved_map(page)?;
+        crate::verify::visit_omitted_text(&self.snapshot, page, &map, visit)
+    }
+
     pub fn check_current(&self) -> Result<()> {
         self.snapshot.finish()?;
+        // An approval covers both editions, including pages an export has already written.
+        for page in &self.snapshot.book.pages {
+            model::match_hash(&self.snapshot, &page.clean, &page.clean_sha256)?;
+            model::match_hash(&self.snapshot, &page.lettered, &page.lettered_sha256)?;
+        }
         let deps = dependencies(&self.project, &self.snapshot)?;
         ensure!(
             digest(&deps)? == self.dependency_sha256

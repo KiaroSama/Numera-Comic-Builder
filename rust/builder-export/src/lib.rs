@@ -2,11 +2,11 @@
 mod archive;
 mod pdf;
 use anyhow::{Context, Result, bail, ensure};
-use builder_render::{Book, ComposedPage, raster::file_sha, safe_asset};
+use builder_render::{Book, ComposedPage, raster::verified_reader, safe_asset};
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::Path,
 };
 #[derive(Clone, Copy)]
 enum Edition {
@@ -29,24 +29,24 @@ enum Quality {
     Lossless,
     Max,
 }
-struct Input {
-    root: PathBuf,
-    data: Book,
+struct Input<'a> {
+    root: &'a Path,
+    data: &'a Book,
 }
-impl Input {
-    fn asset(&self, p: &ComposedPage, e: Edition) -> Result<PathBuf> {
+impl Input<'_> {
+    fn asset(&self, p: &ComposedPage, e: Edition) -> Result<tempfile::SpooledTempFile> {
         let (name, digest) = match e {
             Edition::Clean => (&p.clean, &p.clean_sha256),
             Edition::Lettered => (&p.lettered, &p.lettered_sha256),
         };
-        let path = safe_asset(&self.root, name)?;
-        ensure!(
-            file_sha(&path)? == *digest,
-            "Stored {} page {} failed SHA-256 verification",
-            e.label(),
-            p.id
-        );
-        Ok(path)
+        let path = safe_asset(self.root, name)?;
+        verified_reader(&path, digest).with_context(|| {
+            format!(
+                "Stored {} page {} failed SHA-256 verification",
+                e.label(),
+                p.id
+            )
+        })
     }
 }
 pub fn export(
@@ -55,7 +55,6 @@ pub fn export(
     edition: &str,
     quality: &str,
 ) -> Result<()> {
-    let book_dir = approval.book();
     let ed = match edition {
         "clean" | "empty" => Edition::Clean,
         "lettered" | "reader" => Edition::Lettered,
@@ -69,19 +68,11 @@ pub fn export(
         "max" => Quality::Max,
         _ => bail!("Unknown quality {quality}"),
     };
-    let data: Book = serde_json::from_reader(
-        File::open(book_dir.join("book.json")).context("Open the composed book index")?,
-    )?;
-    ensure!(
-        data.schema_version == 1 && !data.pages.is_empty(),
-        "Unsupported or empty book index"
-    );
-    ensure!(data.dpi.is_finite() && data.dpi > 0.0, "Invalid book DPI");
     let book = Input {
-        root: fs::canonicalize(book_dir)?,
-        data,
+        root: approval.book(),
+        data: approval.book_index(),
     };
-    let output = builder_delivery::publication_path(&book.root, output)?;
+    let output = builder_delivery::publication_path(book.root, output)?;
     let name = output
         .file_name()
         .and_then(|v| v.to_str())
@@ -89,12 +80,12 @@ pub fn export(
     // Older snapshots can point directly to page files outside the standard revision tree.
     if output.try_exists()?
         && let Ok(published) = fs::canonicalize(&output)
-        && published.starts_with(&book.root)
+        && published.starts_with(book.root)
     {
         for page in &book.data.pages {
             for source in [&page.clean, &page.lettered, &page.text_map] {
                 ensure!(
-                    published != safe_asset(&book.root, source)?,
+                    published != safe_asset(book.root, source)?,
                     "Cannot replace a published page asset"
                 );
             }
@@ -119,7 +110,7 @@ pub fn export(
         let mut need = 65536u64;
         for page in &book.data.pages {
             let file = book.asset(page, ed)?;
-            let reader = png::Decoder::new(io::BufReader::new(File::open(file)?)).read_info()?;
+            let reader = png::Decoder::new(io::BufReader::new(file)).read_info()?;
             let n = reader.info();
             let bytes = n.color_type.samples() as u64 * (n.bit_depth as u64).div_ceil(8);
             let size = u64::from(n.width)
@@ -138,18 +129,15 @@ pub fn export(
     }
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     match ext.as_str() {
-        "pdf" => pdf::write(tmp.as_file_mut(), &book, ed, q)?,
+        "pdf" => pdf::write(tmp.as_file_mut(), &book, ed, q, approval)?,
         "cbz" => archive::cbz(tmp.as_file_mut(), &book, ed)?,
-        "epub" => archive::epub(tmp.as_file_mut(), &book, ed)?,
+        "epub" => archive::epub(tmp.as_file_mut(), &book, ed, approval.index_modified())?,
         "png" => {
             ensure!(
                 book.data.pages.len() == 1,
                 "Use a ZIP bundle for multiple PNG pages"
             );
-            io::copy(
-                &mut File::open(book.asset(&book.data.pages[0], ed)?)?,
-                tmp.as_file_mut(),
-            )?;
+            io::copy(&mut book.asset(&book.data.pages[0], ed)?, tmp.as_file_mut())?;
         }
         _ => bail!("Choose .pdf, .png, .cbz, .epub, .zip or .webtoon.zip"),
     }

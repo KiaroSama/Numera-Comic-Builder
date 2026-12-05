@@ -140,3 +140,24 @@ fn cache_accepts_the_legacy_windows_barlow_notice() -> Result<()> {
     assert_eq!(fs::read(f.book.join("book.json"))?, f.index);
     Ok(())
 }
+
+#[test]
+fn verified_readers_retain_accepted_bytes_when_the_source_is_replaced() -> anyhow::Result<()> {
+    use builder_render::raster::{sha, verified_reader};
+    use std::io::Read;
+
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("page");
+    for length in [32, 5 * 1024 * 1024] {
+        let original = vec![45; length];
+        let digest = sha(&original);
+        std::fs::write(&file, &original)?;
+        let mut reader = verified_reader(&file, &digest)?;
+        std::fs::write(&file, b"revised page")?;
+        assert!(verified_reader(&file, &digest).is_err());
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        assert_eq!(bytes, original);
+    }
+    Ok(())
+}

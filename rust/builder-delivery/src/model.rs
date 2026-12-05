@@ -6,8 +6,9 @@ use std::{
     collections::HashSet,
     fmt,
     fs::{self, File},
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// A readable book failed an integrity or content check.
@@ -34,7 +35,10 @@ pub(crate) fn validated<T>(result: Result<T>) -> Result<T> {
 
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::open(path).with_context(|| format!("Open {}", path.display()))?;
-    serde_json::from_reader(file)
+    read_json_from(file, path)
+}
+pub(crate) fn read_json_from<T: DeserializeOwned>(input: impl Read, path: &Path) -> Result<T> {
+    serde_json::from_reader(input)
         .map_err(|error| {
             if error.is_io() {
                 anyhow::Error::from(io::Error::from(error))
@@ -73,6 +77,7 @@ pub(crate) struct Snapshot {
     pub root: PathBuf,
     pub book: Book,
     pub book_bytes: Vec<u8>,
+    pub index_modified: Option<SystemTime>,
     _guard: Option<File>,
 }
 impl Snapshot {
@@ -87,13 +92,17 @@ impl Snapshot {
         } else {
             None
         };
-        let book_bytes = fs::read(safe_asset(&root, "book.json")?)?;
+        let mut index = File::open(safe_asset(&root, "book.json")?)?;
+        let index_modified = index.metadata().and_then(|m| m.modified()).ok();
+        let mut book_bytes = Vec::new();
+        index.read_to_end(&mut book_bytes)?;
         let book: Book = validated(serde_json::from_slice(&book_bytes).context("Read book index"))?;
         validated(Self::check_book(&book))?;
         Ok(Self {
             root,
             book,
             book_bytes,
+            index_modified,
             _guard: guard,
         })
     }

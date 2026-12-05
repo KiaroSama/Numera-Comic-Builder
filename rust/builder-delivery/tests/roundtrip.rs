@@ -121,3 +121,40 @@ fn an_interrupted_page_pointer_does_not_mix_published_revisions() -> Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn legacy_editable_manifest_restores_relative_assets_manual_mode_and_page_links() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let book = fixture(root)?;
+    let plan = root.join("composition.json");
+    let mut source = json_file(&plan)?;
+    source["pages"][0]["beat_ids"] = json!(["pier"]);
+    fs::write(&plan, serde_json::to_vec(&source)?)?;
+    compose(&plan, &book)?;
+    let file = book.join("book.json");
+    let mut index = json_file(&file)?;
+    index.as_object_mut().unwrap().remove("composition");
+    fs::write(file, serde_json::to_vec(&index)?)?;
+    let approval = support::approve(root, &book)?;
+    let path = root.join("old.zip");
+    bundle(&approval, &path, "editable")?;
+    let extracted = root.join("extracted");
+    zip::ZipArchive::new(File::open(&path)?)?.extract(&extracted)?;
+    let recovered = extracted.join("composition.json");
+    let manifest = json_file(&recovered)?;
+    assert_eq!(manifest["publication_mode"], "manual");
+    assert_eq!(manifest["pages"][0]["beat_ids"], json!(["pier"]));
+    let mask = manifest["pages"][0]["regions"][1]["effect"]["occlusion"]
+        .as_str()
+        .unwrap();
+    assert!(extracted.join(mask).is_file());
+    let rebuilt = root.join("rebuilt");
+    compose(&recovered, &rebuilt)?;
+    let next = json_file(&rebuilt.join("book.json"))?;
+    for key in ["clean_sha256", "lettered_sha256"] {
+        assert_eq!(index["pages"][0][key], next["pages"][0][key]);
+    }
+    support::approve(root, &rebuilt)?;
+    Ok(())
+}

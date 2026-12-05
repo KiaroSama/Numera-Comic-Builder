@@ -2,8 +2,7 @@ use super::{Edition, Input};
 use anyhow::{Context, Result};
 use std::{
     fs::File,
-    io::{self, Write},
-    path::Path,
+    io::{self, Seek, SeekFrom, Write},
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 fn escape(s: &str) -> String {
@@ -27,19 +26,24 @@ fn put(zip: &mut ZipWriter<&mut File>, name: &str, bytes: &[u8]) -> Result<()> {
     zip.write_all(bytes)?;
     Ok(())
 }
-fn file(zip: &mut ZipWriter<&mut File>, name: &str, path: &Path) -> Result<()> {
-    let mut f = File::open(path)?;
-    entry(zip, name, f.metadata()?.len())?;
+fn file(
+    zip: &mut ZipWriter<&mut File>,
+    name: &str,
+    mut f: tempfile::SpooledTempFile,
+) -> Result<()> {
+    let size = f.seek(SeekFrom::End(0))?;
+    f.rewind()?;
+    entry(zip, name, size)?;
     io::copy(&mut f, zip)?;
     Ok(())
 }
-pub fn cbz(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
+pub fn cbz(out: &mut File, book: &Input<'_>, edition: Edition) -> Result<()> {
     let mut z = ZipWriter::new(out);
     for (i, page) in book.data.pages.iter().enumerate() {
         file(
             &mut z,
             &format!("{:06}.png", i + 1),
-            &book.asset(page, edition)?,
+            book.asset(page, edition)?,
         )?;
     }
     let meta = format!(
@@ -56,7 +60,12 @@ pub fn cbz(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
     z.finish()?;
     Ok(())
 }
-pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
+pub fn epub(
+    out: &mut File,
+    book: &Input<'_>,
+    edition: Edition,
+    index_modified: Option<std::time::SystemTime>,
+) -> Result<()> {
     let mut z = ZipWriter::new(out);
     put(&mut z, "mimetype", b"application/epub+zip")?;
     put(&mut z,"META-INF/container.xml",br#"<?xml version="1.0" encoding="UTF-8"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#)?;
@@ -73,7 +82,7 @@ pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
             escape(&page.title)
         };
         let asset = book.asset(page, edition)?;
-        file(&mut z, &format!("EPUB/images/{tag}.png"), &asset)?;
+        file(&mut z, &format!("EPUB/images/{tag}.png"), asset)?;
         let html = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en"><head><title>{name}</title><meta name="viewport" content="width={}, height={}"/><style>html,body{{padding:0;margin:0}}img{{display:block;width:100%;height:100%}}</style></head><body><img src="../images/{tag}.png" alt="{name}"/></body></html>"#,
             page.width, page.height
@@ -90,12 +99,12 @@ pub fn epub(out: &mut File, book: &Input, edition: Edition) -> Result<()> {
     );
     put(&mut z, "EPUB/nav.xhtml", nav.as_bytes())?;
     let identifier =
-        builder_render::raster::sha(&serde_json::to_vec(&(edition.label(), &book.data))?);
+        builder_render::raster::sha(&serde_json::to_vec(&(edition.label(), book.data))?);
     let modified: chrono::DateTime<chrono::Utc> = match std::env::var("SOURCE_DATE_EPOCH") {
         Ok(raw) => chrono::DateTime::from_timestamp(raw.parse()?, 0)
             .context("Invalid SOURCE_DATE_EPOCH")?,
-        Err(_) => std::fs::metadata(book.root.join("book.json"))?
-            .modified()?
+        Err(_) => index_modified
+            .context("Read the approved book index modification time")?
             .into(),
     };
     let opf = format!(

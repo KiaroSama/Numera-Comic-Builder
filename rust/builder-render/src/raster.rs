@@ -23,7 +23,12 @@ pub fn file_sha(path: &Path) -> Result<String> {
     reader_sha(File::open(path)?)
 }
 
-pub(crate) fn reader_sha(mut file: impl Read) -> Result<String> {
+pub(crate) fn reader_sha(file: impl Read) -> Result<String> {
+    copy_hash(file, std::io::sink())
+}
+
+/// Copy and hash the same byte stream, including bytes after the last PNG chunk.
+pub fn copy_hash(mut file: impl Read, mut destination: impl Write) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 32768];
     loop {
@@ -31,18 +36,35 @@ pub(crate) fn reader_sha(mut file: impl Read) -> Result<String> {
         if n == 0 {
             break;
         }
+        destination.write_all(&buffer[..n])?;
         hash.update(&buffer[..n]);
     }
     Ok(hex::encode(hash.finalize()))
 }
 
+/// Return a private copy of the exact approved file. Large pages spill to disk.
+pub fn verified_reader(path: &Path, expected: &str) -> Result<tempfile::SpooledTempFile> {
+    let source = File::open(path).with_context(|| format!("Open {}", path.display()))?;
+    let mut snapshot = tempfile::spooled_tempfile(4 * 1024 * 1024);
+    let digest = copy_hash(source, &mut snapshot)?;
+    ensure!(digest == expected, "SHA-256 mismatch: {}", path.display());
+    snapshot.rewind()?;
+    Ok(snapshot)
+}
+
 impl Raster {
+    /// Decode only the verified bytes, even if the source changes while decoding.
+    pub fn load_verified(path: &Path, expected: &str) -> Result<Self> {
+        Self::read_png(BufReader::new(verified_reader(path, expected)?))
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         Self::read_png(BufReader::new(
             File::open(path).with_context(|| format!("Open {}", path.display()))?,
         ))
     }
-    pub(crate) fn read_png(reader: impl BufRead + Seek) -> Result<Self> {
+    /// Decode a PNG from the supplied reader using the native page limits.
+    pub fn read_png(reader: impl BufRead + Seek) -> Result<Self> {
         let mut decoder = png::Decoder::new(reader);
         decoder.set_limits(png::Limits {
             bytes: 512 * 1024 * 1024,

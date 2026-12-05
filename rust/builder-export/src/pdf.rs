@@ -1,12 +1,10 @@
+mod lettering;
+
 use super::{Edition, Input, Quality};
 use anyhow::{Context, Result, bail, ensure};
+use builder_delivery::PublicationApproval;
 use builder_render::raster::Raster;
 use flate2::{Compression, write::ZlibEncoder};
-use image::{
-    ExtendedColorType, RgbImage,
-    codecs::jpeg::JpegEncoder,
-    imageops::{FilterType, resize},
-};
 use png::BitDepth;
 use std::{
     fs::File,
@@ -163,58 +161,12 @@ fn raw_channels(page: &Raster) -> (Vec<u8>, Vec<u8>) {
     }
     (rgb, alpha)
 }
-fn jpeg(page: &Raster, quality: Quality) -> Result<(Vec<u8>, u32, u32)> {
-    let w = page.info.width;
-    let h = page.info.height;
-    let stride = page.channels() * page.bytes_per_sample();
-    let num = page.channels() - usize::from(page.has_alpha());
-    let mut buf = Vec::with_capacity(w as usize * h as usize * 3);
-    let max = page.max_sample();
-    for b in (0..page.pixels.len()).step_by(stride) {
-        let s = page.bytes_per_sample();
-        let a = if page.has_alpha() {
-            page.sample(b + num * s)
-        } else {
-            max
-        };
-        for i in 0..3 {
-            let c = page.sample(b + (if num == 1 { 0 } else { i }) * s);
-            let flat = (c * a + max * (max - a) + max / 2) / max;
-            buf.push(((flat * 255 + max / 2) / max) as u8);
-        }
-    }
-    let original = RgbImage::from_raw(w, h, buf).context("Invalid RGB derivative")?;
-    let (bound, q) = match quality {
-        Quality::Low => (1200, 65),
-        Quality::Medium => (2400, 85),
-        _ => (w.max(h), 95),
-    };
-    let long = w.max(h);
-    let img = if long > bound {
-        let dim = |n: u32| {
-            ((u64::from(n) * u64::from(bound) + u64::from(long) / 2) / u64::from(long)).max(1)
-                as u32
-        };
-        resize(&original, dim(w), dim(h), FilterType::Lanczos3)
-    } else {
-        original
-    };
-    let mut out = Vec::new();
-    let mut encoder = JpegEncoder::new_with_quality(&mut out, q);
-    if num == 1 {
-        let gray: Vec<u8> = img.pixels().map(|p| p[0]).collect();
-        encoder.encode(&gray, img.width(), img.height(), ExtendedColorType::L8)?;
-    } else {
-        encoder.encode(
-            img.as_raw(),
-            img.width(),
-            img.height(),
-            ExtendedColorType::Rgb8,
-        )?;
-    }
-    Ok((out, img.width(), img.height()))
-}
-fn pdf_image(pdf: &mut Pdf<'_>, page: &Raster, quality: Quality) -> Result<usize> {
+fn pdf_image(
+    pdf: &mut Pdf<'_>,
+    page: &Raster,
+    quality: Quality,
+    jpeg: Option<lettering::Jpeg>,
+) -> Result<usize> {
     let w = page.info.width;
     let h = page.info.height;
     let id = pdf.reserve();
@@ -232,9 +184,9 @@ fn pdf_image(pdf: &mut Pdf<'_>, page: &Raster, quality: Quality) -> Result<usize
     } else {
         default_space.to_owned()
     };
-    if matches!(quality, Quality::Low | Quality::Medium | Quality::High) {
-        let (data, jw, jh) = jpeg(page, quality)?;
-        pdf.stream(id,&format!("/Type /XObject /Subtype /Image /Width {jw} /Height {jh} /ColorSpace {colorspace} /BitsPerComponent 8 /Interpolate false /Filter /DCTDecode"),&data)?;
+    if let Some(encoded) = jpeg {
+        let (jw, jh) = (encoded.width, encoded.height);
+        pdf.stream(id,&format!("/Type /XObject /Subtype /Image /Width {jw} /Height {jh} /ColorSpace {colorspace} /BitsPerComponent 8 /Interpolate false /Filter /DCTDecode"),&encoded.data)?;
         return Ok(id);
     }
     let (samples, alpha) = raw_channels(page);
@@ -263,7 +215,13 @@ fn pdf_image(pdf: &mut Pdf<'_>, page: &Raster, quality: Quality) -> Result<usize
     pdf.stream(id,&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {colorspace} /BitsPerComponent {bits} /Interpolate false{filter}{mask}"),&content)?;
     Ok(id)
 }
-pub fn write(output: &mut File, book: &Input, edition: Edition, quality: Quality) -> Result<()> {
+pub fn write(
+    output: &mut File,
+    book: &Input<'_>,
+    edition: Edition,
+    quality: Quality,
+    approval: &PublicationApproval,
+) -> Result<()> {
     let mut pdf = Pdf::new(output)?;
     let catalog = pdf.reserve();
     let tree = pdf.reserve();
@@ -277,9 +235,9 @@ pub fn write(output: &mut File, book: &Input, edition: Edition, quality: Quality
         ),
     )?;
     let mut children = String::new();
-    for entry in &book.data.pages {
-        let path = book.asset(entry, edition)?;
-        let image = Raster::load(&path)?;
+    for (index, entry) in book.data.pages.iter().enumerate() {
+        let asset = book.asset(entry, edition)?;
+        let image = Raster::read_png(std::io::BufReader::new(asset))?;
         ensure!(
             entry.width == image.info.width && entry.height == image.info.height,
             "Page {} dimensions changed",
@@ -291,7 +249,13 @@ pub fn write(output: &mut File, book: &Input, edition: Edition, quality: Quality
             w > 0.0 && h > 0.0 && w <= 14400.0 && h <= 14400.0,
             "Page exceeds PDF 1.7 size limits at chosen DPI"
         );
-        let id = pdf_image(&mut pdf, &image, quality)?;
+        let jpeg = matches!(quality, Quality::Low | Quality::Medium | Quality::High)
+            .then(|| lettering::jpeg(&image, quality))
+            .transpose()?;
+        if matches!(edition, Edition::Lettered) {
+            lettering::verify(approval, index, &entry.id, &image, quality, jpeg.as_ref())?;
+        }
+        let id = pdf_image(&mut pdf, &image, quality, jpeg)?;
         let content = pdf.reserve();
         let paint = format!("q\n{w:.8} 0 0 {h:.8} 0 0 cm\n/PageImage Do\nQ\n");
         pdf.stream(content, "", paint.as_bytes())?;

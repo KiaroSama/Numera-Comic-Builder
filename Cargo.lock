@@ -240,12 +240,10 @@ dependencies = [
  "builder-render",
  "builder-store",
  "fontdue",
- "hex",
  "png",
  "rustybuzz",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "zip",
 ]

@@ -196,6 +196,67 @@ fn replay_region(
     Ok(extent.map(|(x, y, right, bottom)| [x, y, right, bottom]))
 }
 
+fn replay_mapped(
+    s: &Snapshot,
+    prefix: &str,
+    fonts: &Fonts,
+    r: &MappedRegion,
+    painted: &mut InkCanvas<'_>,
+) -> Result<Option<InkBounds>> {
+    let font = fonts.get(&r.font_sha256).context("Missing region font")?;
+    ensure!(
+        r.occlusion_asset.is_some() == r.occlusion_sha256.is_some(),
+        "Incomplete occlusion asset digest"
+    );
+    let occlusion = if let (Some(asset), Some(hash)) = (&r.occlusion_asset, &r.occlusion_sha256) {
+        ensure!(
+            *asset == format!("layers/{}-occlusion.png", r.region_id),
+            "Invalid occlusion asset"
+        );
+        let path = format!("{prefix}/{asset}");
+        Some(Raster::load_verified(&s.path(&path)?, hash)?)
+    } else {
+        None
+    };
+    replay_region(r, font, painted, occlusion.as_ref())
+        .with_context(|| format!("Region {}", r.region_id))
+}
+
+/// Provide exact native pixels without each editable text layer to a format-specific proof.
+pub(crate) fn visit_omitted_text(
+    snapshot: &Snapshot,
+    page: &ComposedPage,
+    map: &Map,
+    visit: impl FnMut(&str, InkBounds, &Raster, [u32; 2]) -> Result<()>,
+) -> Result<()> {
+    let clean = Raster::load_verified(&snapshot.path(&page.clean)?, &page.clean_sha256)?;
+    let mut fonts = Fonts::new();
+    load_fonts(snapshot, map, &mut fonts)?;
+    let mut layers = Vec::with_capacity(map.regions.len());
+    for r in &map.regions {
+        let extent = if let Some(b) = r.raster_support_px {
+            ensure!(
+                b.fits(page.width, page.height),
+                "Text support is outside page {}",
+                page.id
+            );
+            Some([b.x, b.y, b.x + b.width, b.y + b.height])
+        } else {
+            None
+        };
+        layers.push((r.region_id.as_str(), extent));
+    }
+    let prefix = model::revision_dir(page);
+    builder_render::visit_omitted_ink(
+        &clean,
+        &layers,
+        |index, target| {
+            replay_mapped(snapshot, &prefix, &fonts, &map.regions[index], target).map(|_| ())
+        },
+        visit,
+    )
+}
+
 fn reader_language(map: &Map) -> Result<Value> {
     let mut conflicts = Vec::new();
     let mut missing_evidence = Vec::new();
@@ -263,15 +324,14 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Manifest belongs to a different revision or canvas"
     );
     let mask_path = format!("{prefix}/{}", map.text_support);
-    for (path, key, expected) in [
-        (&p.clean, "clean_sha256", &p.clean_sha256),
-        (&p.lettered, "lettered_sha256", &p.lettered_sha256),
+    for (key, expected) in [
+        ("clean_sha256", &p.clean_sha256),
+        ("lettered_sha256", &p.lettered_sha256),
     ] {
         ensure!(
             model::field(&manifest, key)? == expected,
             "Manifest has a stale {key}"
         );
-        model::match_hash(s, path, expected)?;
     }
     ensure!(
         map.clean_sha256 == p.clean_sha256
@@ -280,8 +340,6 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Text map has stale asset digests"
     );
     let art_path = format!("{prefix}/art.png");
-    model::match_hash(s, &art_path, &map.art_sha256)?;
-    model::match_hash(s, &mask_path, model::field(&manifest, "mask_sha256")?)?;
     for (suffix, digest_key) in [
         ("text-map.json", "text_map_sha256"),
         ("text-map.md", "text_map_md_sha256"),
@@ -294,7 +352,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         }
     }
     load_fonts(s, &map, fonts)?;
-    let mut canvas = Raster::load(&s.path(&art_path)?)?;
+    let mut canvas = Raster::load_verified(&s.path(&art_path)?, &map.art_sha256)?;
     ensure!(
         (canvas.info.width, canvas.info.height) == (p.width, p.height),
         "Original artwork dimensions differ"
@@ -317,12 +375,15 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         );
         paint_shell(&mut canvas, &r.editable());
     }
-    let clean = Raster::load(&s.path(&p.clean)?)?;
+    let clean = Raster::load_verified(&s.path(&p.clean)?, &p.clean_sha256)?;
     ensure!(
         canvas.pixel_sha() == map.clean_pixel_sha256 && clean.pixel_sha() == map.clean_pixel_sha256,
         "Disabling text does not reproduce the accepted clean page"
     );
-    let mask = Raster::load(&s.path(&mask_path)?)?;
+    let mask = Raster::load_verified(
+        &s.path(&mask_path)?,
+        model::field(&manifest, "mask_sha256")?,
+    )?;
     ensure!(
         (mask.info.width, mask.info.height) == (p.width, p.height)
             && mask.info.color_type == png::ColorType::Grayscale
@@ -330,26 +391,8 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Text mask must be an 8-bit coverage plane at native size"
     );
     let mut support = vec![0; mask.pixels.len()];
-    let replay = |r: &MappedRegion, painted: &mut InkCanvas<'_>| -> Result<Option<InkBounds>> {
-        let font = fonts.get(&r.font_sha256).context("Missing region font")?;
-        ensure!(
-            r.occlusion_asset.is_some() == r.occlusion_sha256.is_some(),
-            "Incomplete occlusion asset digest"
-        );
-        let occlusion = if let (Some(asset), Some(hash)) = (&r.occlusion_asset, &r.occlusion_sha256)
-        {
-            ensure!(
-                *asset == format!("layers/{}-occlusion.png", r.region_id),
-                "Invalid occlusion asset"
-            );
-            let path = format!("{prefix}/{asset}");
-            model::match_hash(s, &path, hash)?;
-            Some(Raster::load(&s.path(&path)?)?)
-        } else {
-            None
-        };
-        replay_region(r, font, painted, occlusion.as_ref())
-            .with_context(|| format!("Region {}", r.region_id))
+    let replay = |r: &MappedRegion, painted: &mut InkCanvas<'_>| {
+        replay_mapped(s, &prefix, fonts, r, painted)
     };
     let mut ink_layers = Vec::with_capacity(map.regions.len());
     let mut painted = InkCanvas::full(&mut canvas, &mut support);
@@ -383,7 +426,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         }
     }
     drop(clean);
-    let lettered = Raster::load(&s.path(&p.lettered)?)?;
+    let lettered = Raster::load_verified(&s.path(&p.lettered)?, &p.lettered_sha256)?;
     ensure!(
         canvas.pixel_sha() == map.lettered_pixel_sha256
             && lettered.pixel_sha() == map.lettered_pixel_sha256,

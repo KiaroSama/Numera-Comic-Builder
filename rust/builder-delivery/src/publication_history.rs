@@ -60,27 +60,15 @@ fn matches_review(receipt: &Value, event: &Value) -> bool {
         .all(|field| event[field].is_string() && receipt[field] == event[field])
 }
 
-pub(super) fn store_review_evidence(
-    project: &Path,
-    events: &[Value],
-    scope: &str,
-    receipt: &Value,
-    bytes: &[u8],
-) -> Result<String> {
-    let key = builder_store::digest(bytes);
-    if events.iter().any(|event| {
+pub(super) fn recorded_approval(events: &[Value], scope: &str, receipt: &Value, key: &str) -> bool {
+    events.iter().any(|event| {
         event["decision"] == "approved"
             && event
                 .get("book_scope")
                 .is_none_or(|book| book.as_str() == Some(scope))
             && event["evidence_sha256"] == key
             && matches_review(receipt, event)
-    }) {
-        builder_store::restore_asset(project, &key, bytes)?;
-        Ok(key)
-    } else {
-        builder_store::asset(project, bytes)
-    }
+    })
 }
 
 pub(super) fn active_repairs<'a>(

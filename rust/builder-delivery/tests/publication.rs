@@ -365,3 +365,29 @@ fn a_repair_follows_recomposition_without_blocking_another_book() -> Result<()> 
     require_publication_approval(root, &book)?;
     Ok(())
 }
+
+#[test]
+fn recorded_review_can_recover_its_verified_dependency_manifest() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let book = root.join("book");
+    compose(root, &book, false, 240)?;
+    let status = publication_status(root, &book)?;
+    let receipt = review_evidence(&status, "reader")?;
+    let approved = record_review(root, &book, "reader", "approved", &receipt)?;
+    let key = approved["dependency_sha256"].as_str().unwrap();
+    let path = root.join("assets/sha256").join(key);
+    let bytes = fs::read(&path)?;
+    fs::write(&path, b"partial backup")?;
+    assert_eq!(publication_status(root, &book)?["status"], "needs_review");
+    assert!(require_publication_approval(root, &book).is_err());
+    let other = review_evidence(&status, "other-reader")?;
+    assert!(record_review(root, &book, "other-reader", "approved", &other).is_err());
+    assert_eq!(fs::read(&path)?, b"partial backup");
+    let restored = record_review(root, &book, "reader", "approved", &receipt)?;
+    assert_eq!(restored["evidence_sha256"], approved["evidence_sha256"]);
+    assert_eq!(fs::read(&path)?, bytes);
+    assert_eq!(publication_status(root, &book)?["history"][0], approved);
+    require_publication_approval(root, &book)?;
+    Ok(())
+}

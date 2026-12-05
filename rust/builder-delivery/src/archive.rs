@@ -1,16 +1,15 @@
 use crate::{
-    model::{self, Snapshot},
+    model::{self, Map},
     verify::verify_snapshot,
     webtoon,
 };
 use anyhow::{Context, Result, ensure};
-use builder_render::{PageInput, raster};
+use builder_render::raster;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::{BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -45,11 +44,16 @@ impl<'a> Packet<'a> {
     pub fn json(&mut self, name: &str, value: &Value) -> Result<()> {
         self.bytes(name, &serde_json::to_vec_pretty(value)?)
     }
-    pub fn file(&mut self, name: &str, path: &Path) -> Result<()> {
-        let mut f = File::open(path)?;
-        self.entry(name, f.metadata()?.len())?;
-        let digest = copy_hash(&mut f, &mut self.zip)?;
-        self.hashes.insert(name.to_owned(), digest);
+    pub(super) fn input(&mut self, name: &str, mut source: impl Read + Seek) -> Result<String> {
+        self.entry(name, source.seek(SeekFrom::End(0))?)?;
+        source.rewind()?;
+        let digest = raster::copy_hash(source, &mut self.zip)?;
+        self.hashes.insert(name.to_owned(), digest.clone());
+        Ok(digest)
+    }
+    fn file(&mut self, name: &str, path: &Path, expected: &str) -> Result<()> {
+        let copied = self.input(name, File::open(path)?)?;
+        ensure!(copied == expected, "SHA-256 mismatch: {name}");
         Ok(())
     }
     fn finish(self) -> Result<BTreeMap<String, String>> {
@@ -57,78 +61,85 @@ impl<'a> Packet<'a> {
         Ok(self.hashes)
     }
 }
-fn copy_hash(mut from: impl Read, mut to: impl Write) -> Result<String> {
-    let mut h = Sha256::new();
-    let mut buf = [0u8; 32768];
-    loop {
-        let n = from.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        to.write_all(&buf[..n])?;
-        h.update(&buf[..n]);
-    }
-    Ok(hex::encode(h.finalize()))
-}
-
-fn editable(
-    s: &Snapshot,
-    z: &mut Packet<'_>,
-    kind: &str,
-    approval: &crate::PublicationApproval,
-) -> Result<()> {
+fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &str) -> Result<()> {
+    let s = approval.snapshot();
     z.bytes("book.json", &s.book_bytes)?;
     let mut fonts = BTreeSet::new();
-    let mut notices = BTreeSet::new();
+    let mut notices = BTreeMap::new();
     let mut inputs = Vec::new();
     for page in &s.book.pages {
         let dir = model::revision_dir(page);
-        let map = s.map(page)?;
+        let map: Map = approval.read_approved_map(page)?;
+        for (f, expected) in [
+            ("art.png", &map.art_sha256),
+            ("clean.png", &page.clean_sha256),
+            ("lettered.png", &page.lettered_sha256),
+        ] {
+            let name = format!("{dir}/{f}");
+            z.file(&name, &s.path(&name)?, expected)?;
+        }
         for f in [
-            "art.png",
-            "clean.png",
-            "lettered.png",
             "text-map.json",
             "text-map.md",
             "text-map.csv",
             "layers/text-mask.png",
-            "index-entry.json",
             "manifest.json",
         ] {
             let name = format!("{dir}/{f}");
-            z.file(&name, &s.path(&name)?)?;
+            let expected = approval
+                .supplement_digest(&name)
+                .with_context(|| format!("Missing approved digest for {name}"))?;
+            z.file(&name, &s.path(&name)?, expected)?;
         }
+        let name = format!("{dir}/index-entry.json");
+        let path = s.path(&name)?;
+        let digest = raster::file_sha(&path)?;
+        let mut entry = raster::verified_reader(&path, &digest)?;
+        let value: Value = model::read_json_from(BufReader::new(&mut entry), &path)?;
+        ensure!(
+            value == serde_json::to_value(page)?,
+            "Revision entry differs from published book"
+        );
+        z.input(&name, entry)?;
+        let mut regions = Vec::with_capacity(map.regions.len());
         for r in &map.regions {
+            let mut editable = r.editable();
             if let Some(asset) = &r.occlusion_asset {
                 let name = format!("{dir}/{asset}");
-                z.file(&name, &s.path(&name)?)?;
+                let expected = r
+                    .occlusion_sha256
+                    .as_deref()
+                    .context("Missing approved occlusion digest")?;
+                z.file(&name, &s.path(&name)?, expected)?;
+                if let Some(effect) = &mut editable.effect {
+                    effect.occlusion = Some(name);
+                }
             }
+            regions.push(editable);
         }
         for f in map.fonts {
-            notices.extend(f.notices().iter().map(|(name, _)| *name));
+            notices.extend(f.notices().iter().copied());
             fonts.insert(f.sha256);
         }
         z.json(
             &format!("pages/{}/current.json", page.id),
             &json!({"revision":page.revision}),
         )?;
-        inputs.push(PageInput {
-            id: page.id.clone(),
-            title: page.title.clone(),
-            art: format!("{dir}/art.png"),
-            source_pages: page.source_pages.clone(),
-            regions: map.regions.iter().map(|r| r.editable()).collect(),
-        });
+        inputs.push(json!({"id":page.id,"title":page.title,"art":format!("{dir}/art.png"),
+            "source_pages":page.source_pages,"source_span_ids":map.source_span_ids,"beat_ids":map.beat_ids,"regions":regions}));
     }
     for hash in fonts {
         let n = format!("assets/fonts/{hash}.ttf");
-        z.file(&n, &s.path(&n)?)?;
+        z.file(&n, &s.path(&n)?, &hash)?;
     }
-    for notice in notices {
+    for (notice, expected) in notices {
         let path = format!("assets/fonts/{notice}");
-        z.file(&path, &s.path(&path)?)?;
+        z.file(&path, &s.path(&path)?, &raster::sha(expected))?;
     }
-    let fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
+    let mut fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
+    if let Some(mode) = s.book.publication_mode {
+        fallback["publication_mode"] = json!(mode);
+    }
     z.json(
         "composition.json",
         s.book.composition.as_ref().unwrap_or(&fallback),
@@ -136,13 +147,11 @@ fn editable(
     let mut supplementary = Vec::new();
     for &n in model::EDITABLE_SUPPLEMENTS {
         if let Some(expected) = approval.supplement_digest(n) {
-            let bytes = fs::read(s.path(n)?)?;
-            ensure!(
-                raster::sha(&bytes) == expected,
-                "Publication supplement changed: {n}"
-            );
-            let _: Value = serde_json::from_slice(&bytes)?;
-            z.bytes(n, &bytes)?;
+            let path = s.path(n)?;
+            let mut input = raster::verified_reader(&path, expected)?;
+            let _: serde::de::IgnoredAny =
+                model::read_json_from(BufReader::new(&mut input), &path)?;
+            z.input(n, input)?;
             supplementary.push(n);
         }
     }
@@ -158,17 +167,17 @@ pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) 
         matches!(kind, "editable" | "png" | "webtoon"),
         "Unknown bundle kind {kind}"
     );
-    let s = Snapshot::open(approval.book())?;
-    verify_snapshot(&s)?;
+    let s = approval.snapshot();
+    verify_snapshot(s)?;
     let output = crate::publication_path(&s.root, output)?;
     let parent = output.parent().context("Missing output parent")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     let mut z = Packet::new(tmp.as_file_mut());
     if kind == "webtoon" {
-        webtoon::write(&s, &mut z, parent)?
+        webtoon::write(approval, &mut z, parent)?
     } else {
-        editable(&s, &mut z, kind, approval)?
+        editable(approval, &mut z, kind)?
     }
     let expected = z.finish()?;
     tmp.as_file().sync_all()?;
@@ -181,13 +190,15 @@ pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) 
         for (name, digest) in expected {
             let f = checked.by_name(&name)?;
             ensure!(
-                copy_hash(f, std::io::sink())? == digest,
+                raster::copy_hash(f, std::io::sink())? == digest,
                 "ZIP readback mismatch for {name}"
             );
         }
     }
-    s.finish()?;
     approval.check_current()?;
     tmp.persist(output)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
