@@ -5,6 +5,34 @@ use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
 
+fn binary_path() -> &'static str {
+    if cfg!(windows) {
+        "bin/numera-comic-builder.exe"
+    } else {
+        "bin/numera-comic-builder"
+    }
+}
+
+fn make_release(repo: &Path, src: &Path) -> Result<()> {
+    let allow = fs::read_to_string(repo.join("install/skill-files.txt"))?;
+    for p in allow
+        .lines()
+        .filter(|p| !p.is_empty() && !p.starts_with('#'))
+    {
+        let target = src.join(p);
+        fs::create_dir_all(
+            target
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("Missing parent"))?,
+        )?;
+        fs::copy(repo.join(p), target)?;
+    }
+    let p = binary_path();
+    fs::create_dir_all(src.join("bin"))?;
+    fs::write(src.join(p), b"test payload revision 1")?;
+    Ok(())
+}
+
 #[test]
 fn failed_maintenance_leaves_unmanaged_destinations_untouched() -> Result<()> {
     let temp = tempdir()?;
@@ -85,26 +113,8 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     let d = tempdir()?;
     let src = d.path().join("release");
     let dst = d.path().join("کتاب های من").join("Comic Builder");
-    let allow = fs::read_to_string(repo.join("install/skill-files.txt"))?;
-    for p in allow
-        .lines()
-        .filter(|p| !p.is_empty() && !p.starts_with('#'))
-    {
-        let target = src.join(p);
-        fs::create_dir_all(
-            target
-                .parent()
-                .ok_or_else(|| anyhow::anyhow!("Missing parent"))?,
-        )?;
-        fs::copy(repo.join(p), target)?;
-    }
-    let p = if cfg!(windows) {
-        "bin/numera-comic-builder.exe"
-    } else {
-        "bin/numera-comic-builder"
-    };
-    fs::create_dir_all(src.join("bin"))?;
-    fs::write(src.join(p), b"test payload revision 1")?;
+    make_release(&repo, &src)?;
+    let p = binary_path();
     for dry_run in [false, true] {
         assert!(update(&src, &dst, dry_run).is_err());
         assert!(!dst.exists());
@@ -129,5 +139,119 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
     uninstall(&dst, false)?;
     assert_eq!(fs::read(dst.join("private-notes.txt"))?, b"Keep this");
     assert!(!dst.join(p).exists());
+    Ok(())
+}
+
+#[test]
+fn rejected_first_install_preserves_the_entire_destination() -> Result<()> {
+    let temp = tempdir()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = temp.path().join("release");
+    make_release(&repo, &src)?;
+    for conflict in ["README.md", "bin"] {
+        let dst = temp.path().join(conflict);
+        fs::create_dir(&dst)?;
+        fs::write(dst.join(conflict), b"Author notes")?;
+        for dry_run in [true, false] {
+            assert!(install(&src, &dst, dry_run).is_err());
+            assert_eq!(fs::read_dir(&dst)?.count(), 1);
+            assert_eq!(fs::read(dst.join(conflict))?, b"Author notes");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_receipts_never_authorize_maintenance() -> Result<()> {
+    let temp = tempdir()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = temp.path().join("release");
+    make_release(&repo, &src)?;
+    let hash = "0".repeat(64);
+    for (index, (version, files)) in [
+        ("0.1.0", json!({})),
+        ("0.1.0", json!({"README.md":hash})),
+        ("0.1.0", json!({"install/skill-files.txt":hash})),
+        (
+            "0.1.0",
+            json!({"install/skill-files.txt":hash,(binary_path()):"incomplete"}),
+        ),
+        (
+            "",
+            json!({"install/skill-files.txt":hash,(binary_path()):hash}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dst = temp.path().join(index.to_string());
+        fs::create_dir(&dst)?;
+        let bytes = serde_json::to_vec(
+            &json!({"package":"numera-comic-builder","version":version,"files":files}),
+        )?;
+        fs::write(dst.join(".numera-owned.json"), &bytes)?;
+        fs::write(dst.join("notes"), b"Keep")?;
+        for dry_run in [true, false] {
+            assert!(update(&src, &dst, dry_run).is_err());
+            assert!(uninstall(&dst, dry_run).is_err());
+            assert_eq!(fs::read_dir(&dst)?.count(), 2);
+            assert_eq!(fs::read(dst.join(".numera-owned.json"))?, bytes);
+            assert_eq!(fs::read(dst.join("notes"))?, b"Keep");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn conflicted_interrupted_updates_preserve_all_files_until_recovery_is_possible() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let temp = tempdir()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = temp.path().join("release");
+    make_release(&repo, &src)?;
+    for conflict in ["edited-target", "damaged-backup"] {
+        let dst = temp.path().join(conflict);
+        install(&src, &dst, false)?;
+        let stage_name = ".numera-stage-regression";
+        let stage = dst.join(stage_name);
+        fs::create_dir(&stage)?;
+        let journal = dst.join(".numera-transaction.json");
+        let files = ["LICENSE", "README.md"];
+        let new_bytes = b"New package content";
+        let new_sha = hex::encode(Sha256::digest(new_bytes));
+        let mut changes = Vec::new();
+        for (i, path) in files.iter().enumerate() {
+            let old = fs::read(src.join(path))?;
+            fs::write(stage.join(format!("old-{i}")), &old)?;
+            fs::write(stage.join(format!("new-{i}")), new_bytes)?;
+            fs::write(dst.join(path), new_bytes)?;
+            changes
+                .push(json!({"path":path,"old":hex::encode(Sha256::digest(&old)),"new":new_sha}));
+        }
+        let bytes = serde_json::to_vec(&json!({"stage":stage_name,"changes":changes}))?;
+        fs::write(&journal, &bytes)?;
+        fs::write(dst.join("notes"), b"Keep me")?;
+        let problem = if conflict == "edited-target" {
+            dst.join(files[0])
+        } else {
+            stage.join("old-0")
+        };
+        let repair = fs::read(&problem)?;
+        fs::write(&problem, b"An independent edit")?;
+        for dry_run in [true, false] {
+            assert!(update(&src, &dst, dry_run).is_err());
+            assert_eq!(fs::read(dst.join(files[1]))?, new_bytes);
+            assert_eq!(fs::read(&problem)?, b"An independent edit");
+            assert_eq!(fs::read(&journal)?, bytes);
+            assert_eq!(fs::read_dir(&stage)?.count(), 4);
+        }
+        fs::write(&problem, repair)?;
+        update(&src, &dst, false)?;
+        assert!(!stage.exists() && !journal.exists());
+        for path in files {
+            assert_eq!(fs::read(dst.join(path))?, fs::read(src.join(path))?);
+        }
+        assert_eq!(fs::read(dst.join("notes"))?, b"Keep me");
+    }
     Ok(())
 }

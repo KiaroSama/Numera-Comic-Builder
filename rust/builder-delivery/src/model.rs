@@ -33,7 +33,15 @@ pub(crate) fn validated<T>(result: Result<T>) -> Result<T> {
 }
 
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    serde_json::from_reader(File::open(path).with_context(|| format!("Open {}", path.display()))?)
+    let file = File::open(path).with_context(|| format!("Open {}", path.display()))?;
+    serde_json::from_reader(file)
+        .map_err(|error| {
+            if error.is_io() {
+                anyhow::Error::from(io::Error::from(error))
+            } else {
+                anyhow::Error::from(error)
+            }
+        })
         .with_context(|| format!("Read {}", path.display()))
 }
 pub(crate) fn is_hash(s: &str) -> bool {

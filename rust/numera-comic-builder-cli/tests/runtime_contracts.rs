@@ -314,6 +314,30 @@ fn book_verification_classifies_validation_io_and_arguments() -> Result<()> {
         Some(6)
     );
 
+    for path in [
+        &map,
+        &manifest,
+        &revision.join("index-entry.json"),
+        &book.join("pages/p1/current.json"),
+    ] {
+        let bytes = fs::read(path)?;
+        fs::remove_file(path)?;
+        fs::create_dir(path)?;
+        assert_eq!(
+            invoke(root, &["verify"])?.status.code(),
+            Some(6),
+            "{path:?}"
+        );
+        fs::remove_dir(path)?;
+        fs::write(path, b"{")?;
+        assert_eq!(
+            invoke(root, &["verify"])?.status.code(),
+            Some(5),
+            "{path:?}"
+        );
+        fs::write(path, bytes)?;
+    }
+
     save_mask(&mask, 4, 3, &[255; 12])?;
     let mut conflicting: Value = serde_json::from_slice(&valid_manifest)?;
     conflicting["mask_sha256"] = json!(file_sha(&mask)?);

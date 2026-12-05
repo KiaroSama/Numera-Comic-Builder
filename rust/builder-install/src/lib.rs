@@ -95,12 +95,17 @@ pub(crate) fn contained_file(root: &Path, s: &str) -> Result<PathBuf> {
 fn target(root: &Path, s: &str) -> Result<PathBuf> {
     ensure!(safe_name(s), "Invalid relative path {s}");
     let mut path = root.to_path_buf();
-    for part in Path::new(s).components() {
+    let mut parts = Path::new(s).components().peekable();
+    while let Some(part) = parts.next() {
         path.push(part);
         if let Ok(meta) = fs::symlink_metadata(&path) {
             ensure!(
                 !meta.file_type().is_symlink(),
                 "Links are unsupported in a portable installation: {s}"
+            );
+            ensure!(
+                parts.peek().is_none() || meta.is_dir(),
+                "A parent of this package path is not a directory: {s}"
             );
         }
     }
@@ -146,11 +151,63 @@ fn load_receipt(dst: &Path) -> Result<Option<Installation>> {
     ensure!(path.is_file(), "Invalid installation receipt");
     let state: Installation = serde_json::from_slice(&fs::read(path)?)?;
     ensure!(
-        state.package == PACKAGE && state.files.keys().all(|s| allowed(s)),
+        state.package == PACKAGE
+            && !state.version.trim().is_empty()
+            && state.files.contains_key("install/skill-files.txt")
+            && (state.files.contains_key("bin/numera-comic-builder")
+                || state.files.contains_key("bin/numera-comic-builder.exe"))
+            && state.files.iter().all(|(path, hash)| allowed(path)
+                && hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
         "Invalid installation receipt"
     );
     Ok(Some(state))
 }
+fn plan_changes(
+    destination: &Path,
+    mode: &str,
+    new_files: &BTreeMap<String, String>,
+) -> Result<Vec<transaction::Change>> {
+    let old = load_receipt(destination)?;
+    ensure!(
+        mode == "install" || old.is_some(),
+        "No managed installation at {}",
+        destination.display()
+    );
+    ensure!(
+        (mode == "install") == old.is_none(),
+        "Use install for a new location and update or uninstall for an existing installation"
+    );
+    let old_files = old.map(|o| o.files).unwrap_or_default();
+    let mut edits = Vec::new();
+    let paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).collect();
+    for s in paths {
+        let target_file = target(destination, s)?;
+        let prior = old_files.get(s);
+        if let Some(expected) = prior {
+            ensure!(
+                target_file.is_file() && digest(&target_file)? == *expected,
+                "A managed file was modified or removed: {s}"
+            );
+        } else {
+            ensure!(
+                !target_file.try_exists()?,
+                "Unowned file already exists at {s}"
+            );
+        }
+        if prior != new_files.get(s) {
+            edits.push(transaction::Change {
+                path: s.clone(),
+                old: prior.cloned(),
+                new: new_files.get(s).cloned(),
+            });
+        }
+    }
+    Ok(edits)
+}
+
 fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -> Result<Value> {
     let mut payload = BTreeMap::new();
     if let Some(root) = source {
@@ -179,23 +236,42 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         destination.file_name().is_some() && !destination.is_symlink(),
         "Choose a dedicated installation directory"
     );
-    if mode != "install" {
-        let lock = target(destination, transaction::LOCK)?;
-        if lock.try_exists()? {
-            ensure!(lock.is_file(), "Invalid installation lock");
-        } else {
-            ensure!(
-                transaction::recover(destination, transaction::Recovery::Check)?
-                    || load_receipt(destination)?.is_some(),
-                "No managed installation at {}",
-                destination.display()
-            );
-        }
-    } else if !dry_run {
-        fs::create_dir_all(destination)?;
+    let exists = destination.try_exists()?;
+    ensure!(
+        !exists || destination.is_dir(),
+        "Invalid installation directory"
+    );
+    let mut new_files = BTreeMap::new();
+    for (s, p) in &payload {
+        new_files.insert(s.clone(), digest(p)?);
     }
-    if destination.exists() {
-        ensure!(destination.is_dir(), "Invalid installation directory");
+    let lock = target(destination, transaction::LOCK)?;
+    let locked_path_exists = lock.try_exists()?;
+    ensure!(
+        !locked_path_exists || lock.is_file(),
+        "Invalid installation lock"
+    );
+    if !dry_run {
+        if !locked_path_exists && (exists || mode != "install") {
+            // Validate an unclaimed location before creating its persistent lock. If
+            // another installer claimed it meanwhile, wait and rebuild the plan below.
+            let preflight = transaction::recover(destination, transaction::Recovery::Check)
+                .and_then(|pending| {
+                    if pending {
+                        Ok(())
+                    } else {
+                        plan_changes(destination, mode, &new_files).map(drop)
+                    }
+                });
+            if let Err(error) = preflight
+                && !lock.try_exists()?
+            {
+                return Err(error);
+            }
+        }
+        if mode == "install" {
+            fs::create_dir_all(destination)?;
+        }
     }
     let _lock = if !dry_run {
         Some(transaction::lock(destination)?)
@@ -210,40 +286,7 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
     } else {
         transaction::recover(destination, transaction::Recovery::Apply)?;
     }
-    let old = load_receipt(destination)?;
-    ensure!(
-        (mode == "install") == old.is_none(),
-        "Use install for a new location and update or uninstall for an existing installation"
-    );
-    let old_files = old.map(|o| o.files).unwrap_or_default();
-    let mut new_files = BTreeMap::new();
-    for (s, p) in &payload {
-        new_files.insert(s.clone(), digest(p)?);
-    }
-    let mut edits = Vec::new();
-    let paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).collect();
-    for s in paths {
-        let target_file = target(destination, s)?;
-        let prior = old_files.get(s);
-        if let Some(expected) = prior {
-            ensure!(
-                target_file.is_file() && digest(&target_file)? == *expected,
-                "A managed file was modified or removed: {s}"
-            );
-        } else {
-            ensure!(
-                !target_file.try_exists()?,
-                "Unowned file already exists at {s}"
-            );
-        }
-        if prior != new_files.get(s) {
-            edits.push(transaction::Change {
-                path: s.clone(),
-                old: prior.cloned(),
-                new: new_files.get(s).cloned(),
-            });
-        }
-    }
+    let mut edits = plan_changes(destination, mode, &new_files)?;
     let result = json!({"operation":mode,"dry_run":dry_run,"changed_files":edits.iter().map(|e|e.path.to_owned()).collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION")});
     if dry_run {
         return Ok(result);
