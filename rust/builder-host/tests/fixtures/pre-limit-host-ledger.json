@@ -1,0 +1,198 @@
+{
+  "jobs": {
+    "direct-limit": {
+      "request": {
+        "job_id": "direct-limit",
+        "project_id": "demo",
+        "chapter": "chapter-01",
+        "scene": "courtyard",
+        "page": "direct-limit",
+        "panel": null,
+        "revision": 1,
+        "source_sha256": "e2d2454ad6a19144be22fb32a85850c52f62169beeece754fbcc11c51c15fdb0",
+        "bible_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "provider_id": "host",
+        "canonical_model_id": null,
+        "route_model_id": "host-image-tool",
+        "prompt": "<63995 repeated letters a>",
+        "constraints": [
+          "Only the courtyard is visible."
+        ],
+        "canvas": {
+          "width": 90,
+          "height": 30,
+          "accept_native_dimensions": false
+        },
+        "references": [],
+        "budget": {
+          "book_images": 24,
+          "chapter_images": 24,
+          "max_cost_usd": null,
+          "max_image_cost_usd": null,
+          "deadline_unix_s": null,
+          "max_attempts": 3,
+          "max_parallel_images": 1
+        },
+        "capabilities": {
+          "evidence": "Synthetic offline route.",
+          "observed_unix_s": null,
+          "planning": "unknown",
+          "ocr": "unknown",
+          "vision": "unknown",
+          "generation": "supported",
+          "editing": "unknown",
+          "reference_inputs": "supported",
+          "max_references": 5,
+          "original_retrieval": "supported",
+          "cancellation": "unknown",
+          "idempotency": "unknown",
+          "independent_review": "unknown"
+        },
+        "intent": "environment",
+        "cast_ids": []
+      },
+      "request_sha256": "fe5e40aa37c5cbf009bb3abf0cba1837cba779a7bd4dd35aa0785dc0fe1866f9",
+      "prompt_sha256": "20e68e5bd7aaae2aeb1538d14e4f0e8ce0ef50c6d13274ae1ff9685ed99397ba",
+      "state": "succeeded",
+      "attempt": 0,
+      "updated_unix_s": 1796430830,
+      "handle": null,
+      "result": {
+        "geometry": {
+          "actual": {
+            "height": 30,
+            "width": 90
+          },
+          "matches_requested": true,
+          "requested": {
+            "height": 30,
+            "width": 90
+          },
+          "transform": "identity",
+          "transformed": {
+            "height": 30,
+            "width": 90
+          }
+        },
+        "image": {
+          "encoded_bytes": 130,
+          "file_sha256": "fbd9c7256a2656e94e3f8052f5b4848005696f1a12c520c7e8898162d28ed2f1",
+          "height": 30,
+          "pixel_format": "Rgb8",
+          "pixel_sha256": "d2f8d4086def06a53823d9e07d446032a08ef2fe09cf164c1d2c973796724a87",
+          "width": 90
+        },
+        "original": "assets/host-originals/fbd9c7256a2656e94e3f8052f5b4848005696f1a12c520c7e8898162d28ed2f1.png",
+        "receipt": {
+          "attempt": 0,
+          "canonical_model_id": null,
+          "cost_usd": null,
+          "evidence": "manual_import",
+          "file_sha256": "fbd9c7256a2656e94e3f8052f5b4848005696f1a12c520c7e8898162d28ed2f1",
+          "height": 30,
+          "original": true,
+          "provider_id": "host",
+          "reference_sha256": [],
+          "request_sha256": "fe5e40aa37c5cbf009bb3abf0cba1837cba779a7bd4dd35aa0785dc0fe1866f9",
+          "route_model_id": "host-image-tool",
+          "width": 90
+        },
+        "status": "pending_visual_review"
+      },
+      "history": []
+    },
+    "unsent-limit": {
+      "request": {
+        "job_id": "unsent-limit",
+        "project_id": "demo",
+        "chapter": "chapter-01",
+        "scene": "courtyard",
+        "page": "unsent-limit",
+        "panel": null,
+        "revision": 1,
+        "source_sha256": "e2d2454ad6a19144be22fb32a85850c52f62169beeece754fbcc11c51c15fdb0",
+        "bible_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "provider_id": "host",
+        "canonical_model_id": null,
+        "route_model_id": "host-image-tool",
+        "prompt": "<63995 repeated letters a>",
+        "constraints": [
+          "Only the courtyard is visible."
+        ],
+        "canvas": {
+          "width": 90,
+          "height": 30,
+          "accept_native_dimensions": false
+        },
+        "references": [
+          {
+            "role": "environment",
+            "path": "plate.png",
+            "sha256": "fbd9c7256a2656e94e3f8052f5b4848005696f1a12c520c7e8898162d28ed2f1"
+          }
+        ],
+        "budget": {
+          "book_images": 24,
+          "chapter_images": 24,
+          "max_cost_usd": null,
+          "max_image_cost_usd": null,
+          "deadline_unix_s": null,
+          "max_attempts": 3,
+          "max_parallel_images": 1
+        },
+        "capabilities": {
+          "evidence": "Synthetic offline route.",
+          "observed_unix_s": null,
+          "planning": "unknown",
+          "ocr": "unknown",
+          "vision": "unknown",
+          "generation": "supported",
+          "editing": "unknown",
+          "reference_inputs": "supported",
+          "max_references": 5,
+          "original_retrieval": "supported",
+          "cancellation": "unknown",
+          "idempotency": "unknown",
+          "independent_review": "unknown"
+        },
+        "intent": "environment",
+        "cast_ids": []
+      },
+      "request_sha256": "adcb10a0760ab1730ee03e1bcd775b4bee5b7f3f6f7f5913e3d161ec96cbc362",
+      "prompt_sha256": "20e68e5bd7aaae2aeb1538d14e4f0e8ce0ef50c6d13274ae1ff9685ed99397ba",
+      "state": "prepared",
+      "attempt": 0,
+      "updated_unix_s": 1796430830,
+      "handle": null,
+      "result": null,
+      "history": []
+    }
+  },
+  "cast": {},
+  "page_plans": {},
+  "book_budget": {
+    "project_id": "demo",
+    "source_sha256_at_registration": null,
+    "policies": [
+      {
+        "revision": 1,
+        "recorded_unix_s": 1796430830,
+        "source_sha256": null,
+        "owner_id": "archive-operator",
+        "reason": "Record an offline historical request for replay.",
+        "budget": {
+          "book_images": 24,
+          "chapter_images": 24,
+          "max_cost_usd": null,
+          "max_image_cost_usd": null,
+          "deadline_unix_s": null,
+          "max_attempts": 3,
+          "max_parallel_images": 1
+        },
+        "chapter_ids": null
+      }
+    ]
+  }
+}

@@ -91,51 +91,55 @@ pub fn rekey_reference(project: &Path, from: &str, to: &str) -> Result<Value> {
         !from.trim().is_empty() && !crate::valid_id(from),
         "Select the exact legacy character ID from reference list"
     );
-    with_ledger(project, false, |ledger, root, _| {
-        let history = root.join("references/history");
-        let revisions = history.join("revisions");
+    let root = project
+        .canonicalize()
+        .context("Cannot find the project directory")?;
+    ensure!(root.is_dir(), "The project must be a directory");
+    let history = root.join("references/history");
+    let revisions = history.join("revisions");
+    ensure!(
+        history.canonicalize()? == history && revisions.canonicalize()? == revisions,
+        "Reference history must stay in the project registry directory"
+    );
+    let (previous, mut entries) = read_registry::<Vec<Value>>(&root)?;
+    ensure!(
+        !entries.iter().any(|entry| entry["character"] == to),
+        "Character ID {to} is already used by a reference"
+    );
+    let mut moved = 0;
+    for record in entries
+        .iter_mut()
+        .filter(|entry| entry["character"] == from)
+    {
+        let entry: Entry = serde_json::from_value(record.clone())
+            .context("Invalid legacy reference registration")?;
         ensure!(
-            history.canonicalize()? == history && revisions.canonicalize()? == revisions,
-            "Reference history must stay in the project registry directory"
+            crate::valid_hash(&entry.sha256),
+            "Invalid legacy reference digest"
         );
-        let (previous, mut entries) = read_registry::<Vec<Value>>(root)?;
+        let path = content(&root, &format!("assets/sha256/{}", entry.sha256))?;
         ensure!(
-            !entries.iter().any(|entry| entry["character"] == to)
-                && !ledger.cast.values().any(|cast| cast.contains_key(to))
+            sha(&bounded(&path, crate::cast::MAX_SHEET_BYTES)?) == entry.sha256,
+            "Legacy reference bytes failed integrity verification"
+        );
+        if entry.locked && entry.role == "identity" {
+            validate_identity_window(entry.valid_from.as_deref(), entry.valid_until.as_deref())?;
+        }
+        record["character"] = json!(to);
+        moved += 1;
+    }
+    ensure!(moved > 0, "No registrations match the legacy character ID");
+    with_ledger(&root, false, |ledger, _, _| {
+        ensure!(
+            !ledger.cast.values().any(|cast| cast.contains_key(to))
                 && !ledger.jobs.values().any(|job| {
                     job.request
                         .cast_ids
                         .as_ref()
                         .is_some_and(|ids| ids.iter().any(|id| id == to))
                 }),
-            "Character ID {to} is already used by a reference, cast sheet or drawing request"
+            "Character ID {to} is already used by a cast sheet or drawing request"
         );
-        let mut moved = 0;
-        for record in entries
-            .iter_mut()
-            .filter(|entry| entry["character"] == from)
-        {
-            let entry: Entry = serde_json::from_value(record.clone())
-                .context("Invalid legacy reference registration")?;
-            ensure!(
-                crate::valid_hash(&entry.sha256),
-                "Invalid legacy reference digest"
-            );
-            let path = content(root, &format!("assets/sha256/{}", entry.sha256))?;
-            ensure!(
-                sha(&bounded(&path, crate::cast::MAX_SHEET_BYTES)?) == entry.sha256,
-                "Legacy reference bytes failed integrity verification"
-            );
-            if entry.locked && entry.role == "identity" {
-                validate_identity_window(
-                    entry.valid_from.as_deref(),
-                    entry.valid_until.as_deref(),
-                )?;
-            }
-            record["character"] = json!(to);
-            moved += 1;
-        }
-        ensure!(moved > 0, "No registrations match the legacy character ID");
         let revision = builder_store::publish(&history, &entries, Some(&previous))?;
         Ok(
             json!({"from":from,"to":to,"moved":moved,"previous_revision":previous,"revision":revision}),

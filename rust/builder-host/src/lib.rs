@@ -79,6 +79,27 @@ impl fmt::Display for PromptTooLong {
 
 impl std::error::Error for PromptTooLong {}
 
+fn check_prompt_size(prompt: &str) -> Result<()> {
+    if prompt.len() > MAX_PROMPT_BYTES {
+        return Err(PromptTooLong(prompt.len()).into());
+    }
+    Ok(())
+}
+
+fn check_reference(reference: &types::Reference, root: &Path) -> Result<()> {
+    ensure!(
+        valid_id(&reference.role) && valid_hash(&reference.sha256),
+        "Invalid reference binding"
+    );
+    let path = content(root, &reference.path)?;
+    ensure!(
+        sha(&bounded(&path, 128 << 20)?) == reference.sha256,
+        "Reference bytes changed for {}",
+        reference.path
+    );
+    Ok(())
+}
+
 fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     for s in [
         &req.job_id,
@@ -105,9 +126,7 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     );
     ensure!(req.revision > 0, "Revision must be positive");
     ensure!(!req.prompt.trim().is_empty(), "Drawing prompt is required");
-    if req.prompt.len() > MAX_PROMPT_BYTES {
-        return Err(PromptTooLong(req.prompt.len()).into());
-    }
+    check_prompt_size(&req.prompt)?;
     ensure!(
         !req.route_model_id.trim().is_empty() && req.route_model_id.len() <= 256,
         "Missing or invalid route model"
@@ -147,16 +166,7 @@ fn check_request(req: &RenderJobRequest, root: &Path) -> Result<()> {
     );
     ensure!(req.references.len() <= 64, "Too many reference bindings");
     for r in &req.references {
-        ensure!(
-            valid_id(&r.role) && valid_hash(&r.sha256),
-            "Invalid reference binding"
-        );
-        let path = content(root, &r.path)?;
-        ensure!(
-            sha(&bounded(&path, 128 << 20)?) == r.sha256,
-            "Reference bytes changed for {}",
-            r.path
-        );
+        check_reference(r, root)?;
     }
     Ok(())
 }
@@ -212,7 +222,12 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
         );
         if req.intent.is_some() || req.cast_ids.is_some() {
             check_request(&req, root)?;
-            cast_gate::instructions(&req, l, root)?;
+            if matches!(job.state, State::Prepared | State::Failed) {
+                upstream::effective_prompt(&req, l, root)?;
+            } else {
+                // Replaying an already reserved or closed attempt only returns its saved state.
+                cast_gate::instructions(&req, l, root)?;
+            }
         }
         authority::require_current(job, l, root)?;
         return current(l, &req.job_id);
@@ -220,7 +235,7 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
     check_request(&req, root)?;
     quota::check_identity(l, &req)?;
     provider::check_transport(&req, root)?;
-    cast_gate::instructions(&req, l, root)?;
+    upstream::effective_prompt(&req, l, root)?;
     let identity_authority = authority::resolve(&req, l, root)?;
     quota::bind(l, root, &req)?;
     let job = Job {
@@ -242,8 +257,10 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
 
 pub fn prepare(project: &Path, request_json: &Path) -> Result<Value> {
     let req: RenderJobRequest = document(request_json)?;
-    with_ledger(project, true, |l, root, _| {
-        Ok(serde_json::to_value(prepare_request(req, l, root)?)?)
+    update_ledger(project, |l, root, _| {
+        let is_new = !l.jobs.contains_key(&req.job_id);
+        let job = prepare_request(req, l, root)?;
+        Ok((serde_json::to_value(job)?, is_new))
     })
 }
 
@@ -300,7 +317,7 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
                 (Prepared | Failed, SubmissionIntent) => {
                     check_request(&job.request, root)?;
                     provider::check_submission(&job.request, root)?;
-                    cast_gate::instructions(&job.request, l, root)?;
+                    upstream::effective_prompt(&job.request, l, root)?;
                     authority::require_current(&job, l, root)?;
                     quota::reserve(l, &job, root)?;
                 }

@@ -7,6 +7,34 @@ use std::{
 };
 use tempfile::tempdir;
 
+#[test]
+fn failed_reference_migration_leaves_unmanaged_directories_untouched() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    assert!(builder_host::rekey_reference(root, "旅人", "traveller").is_err());
+    assert_eq!(fs::read_dir(root)?.count(), 0);
+    let history = root.join("references/history");
+    fs::create_dir_all(history.join("revisions"))?;
+    fs::write(history.join("current.json"), b"incomplete backup")?;
+    assert!(builder_host::rekey_reference(root, "旅人", "traveller").is_err());
+    assert!(!root.join("jobs").exists());
+    assert_eq!(
+        fs::read(history.join("current.json"))?,
+        b"incomplete backup"
+    );
+    let registered = tempdir()?;
+    let root = registered.path();
+    let revision = lock_registry(root, &json!([]))?;
+    let failure = builder_host::rekey_reference(root, "旅人", "traveller").unwrap_err();
+    assert!(failure.to_string().contains("No registrations match"));
+    assert!(!root.join("jobs").exists());
+    assert_eq!(
+        builder_store::current::<Value>(&root.join("references/history"))?.0,
+        revision
+    );
+    Ok(())
+}
+
 fn write(root: &Path, name: &str, value: &Value) -> Result<PathBuf> {
     let path = root.join(name);
     fs::write(&path, serde_json::to_vec(value)?)?;
