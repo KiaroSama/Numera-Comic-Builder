@@ -2,11 +2,11 @@
 mod archive;
 mod pdf;
 use anyhow::{Context, Result, bail, ensure};
-use builder_render::{Book, ComposedPage, raster::file_sha, safe_asset};
+use builder_render::{Book, ComposedPage, raster::verified_reader, safe_asset};
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::Path,
 };
 #[derive(Clone, Copy)]
 enum Edition {
@@ -34,19 +34,19 @@ struct Input<'a> {
     data: &'a Book,
 }
 impl Input<'_> {
-    fn asset(&self, p: &ComposedPage, e: Edition) -> Result<PathBuf> {
+    fn asset(&self, p: &ComposedPage, e: Edition) -> Result<tempfile::SpooledTempFile> {
         let (name, digest) = match e {
             Edition::Clean => (&p.clean, &p.clean_sha256),
             Edition::Lettered => (&p.lettered, &p.lettered_sha256),
         };
         let path = safe_asset(self.root, name)?;
-        ensure!(
-            file_sha(&path)? == *digest,
-            "Stored {} page {} failed SHA-256 verification",
-            e.label(),
-            p.id
-        );
-        Ok(path)
+        verified_reader(&path, digest).with_context(|| {
+            format!(
+                "Stored {} page {} failed SHA-256 verification",
+                e.label(),
+                p.id
+            )
+        })
     }
 }
 pub fn export(
@@ -110,7 +110,7 @@ pub fn export(
         let mut need = 65536u64;
         for page in &book.data.pages {
             let file = book.asset(page, ed)?;
-            let reader = png::Decoder::new(io::BufReader::new(File::open(file)?)).read_info()?;
+            let reader = png::Decoder::new(io::BufReader::new(file)).read_info()?;
             let n = reader.info();
             let bytes = n.color_type.samples() as u64 * (n.bit_depth as u64).div_ceil(8);
             let size = u64::from(n.width)
@@ -137,10 +137,7 @@ pub fn export(
                 book.data.pages.len() == 1,
                 "Use a ZIP bundle for multiple PNG pages"
             );
-            io::copy(
-                &mut File::open(book.asset(&book.data.pages[0], ed)?)?,
-                tmp.as_file_mut(),
-            )?;
+            io::copy(&mut book.asset(&book.data.pages[0], ed)?, tmp.as_file_mut())?;
         }
         _ => bail!("Choose .pdf, .png, .cbz, .epub, .zip or .webtoon.zip"),
     }

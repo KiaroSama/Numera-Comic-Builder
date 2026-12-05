@@ -35,7 +35,10 @@ pub(crate) fn validated<T>(result: Result<T>) -> Result<T> {
 
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::open(path).with_context(|| format!("Open {}", path.display()))?;
-    serde_json::from_reader(file)
+    read_json_from(file, path)
+}
+pub(crate) fn read_json_from<T: DeserializeOwned>(input: impl Read, path: &Path) -> Result<T> {
+    serde_json::from_reader(input)
         .map_err(|error| {
             if error.is_io() {
                 anyhow::Error::from(io::Error::from(error))

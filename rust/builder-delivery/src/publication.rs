@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use builder_render::{raster::file_sha, safe_asset};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -413,6 +413,19 @@ impl PublicationApproval {
         self.plans.get(name).map(String::as_str)
     }
 
+    pub(crate) fn read_approved_map<T: DeserializeOwned>(
+        &self,
+        page: &builder_render::ComposedPage,
+    ) -> Result<T> {
+        let expected = self
+            .plans
+            .get(&page.text_map)
+            .context("Approved text map is missing")?;
+        let path = self.snapshot.path(&page.text_map)?;
+        let bytes = builder_render::raster::verified_reader(&path, expected)?;
+        model::read_json_from(std::io::BufReader::new(bytes), &path)
+    }
+
     /// Deliver the omitted region's native rectangle while verifying a publication derivative.
     pub fn visit_omitted_text(
         &self,
@@ -430,16 +443,17 @@ impl PublicationApproval {
             .pages
             .get(page_index)
             .context("Unknown publication page")?;
-        let expected = self
-            .plans
-            .get(&page.text_map)
-            .context("Approved text map is missing")?;
-        model::match_hash(&self.snapshot, &page.text_map, expected)?;
-        crate::verify::visit_omitted_text(&self.snapshot, page, visit)
+        let map = self.read_approved_map(page)?;
+        crate::verify::visit_omitted_text(&self.snapshot, page, &map, visit)
     }
 
     pub fn check_current(&self) -> Result<()> {
         self.snapshot.finish()?;
+        // An approval covers both editions, including pages an export has already written.
+        for page in &self.snapshot.book.pages {
+            model::match_hash(&self.snapshot, &page.clean, &page.clean_sha256)?;
+            model::match_hash(&self.snapshot, &page.lettered, &page.lettered_sha256)?;
+        }
         let deps = dependencies(&self.project, &self.snapshot)?;
         ensure!(
             digest(&deps)? == self.dependency_sha256

@@ -2,8 +2,7 @@ use super::{Edition, Input};
 use anyhow::{Context, Result};
 use std::{
     fs::File,
-    io::{self, Write},
-    path::Path,
+    io::{self, Seek, SeekFrom, Write},
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 fn escape(s: &str) -> String {
@@ -27,9 +26,14 @@ fn put(zip: &mut ZipWriter<&mut File>, name: &str, bytes: &[u8]) -> Result<()> {
     zip.write_all(bytes)?;
     Ok(())
 }
-fn file(zip: &mut ZipWriter<&mut File>, name: &str, path: &Path) -> Result<()> {
-    let mut f = File::open(path)?;
-    entry(zip, name, f.metadata()?.len())?;
+fn file(
+    zip: &mut ZipWriter<&mut File>,
+    name: &str,
+    mut f: tempfile::SpooledTempFile,
+) -> Result<()> {
+    let size = f.seek(SeekFrom::End(0))?;
+    f.rewind()?;
+    entry(zip, name, size)?;
     io::copy(&mut f, zip)?;
     Ok(())
 }
@@ -39,7 +43,7 @@ pub fn cbz(out: &mut File, book: &Input<'_>, edition: Edition) -> Result<()> {
         file(
             &mut z,
             &format!("{:06}.png", i + 1),
-            &book.asset(page, edition)?,
+            book.asset(page, edition)?,
         )?;
     }
     let meta = format!(
@@ -78,7 +82,7 @@ pub fn epub(
             escape(&page.title)
         };
         let asset = book.asset(page, edition)?;
-        file(&mut z, &format!("EPUB/images/{tag}.png"), &asset)?;
+        file(&mut z, &format!("EPUB/images/{tag}.png"), asset)?;
         let html = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en"><head><title>{name}</title><meta name="viewport" content="width={}, height={}"/><style>html,body{{padding:0;margin:0}}img{{display:block;width:100%;height:100%}}</style></head><body><img src="../images/{tag}.png" alt="{name}"/></body></html>"#,
             page.width, page.height

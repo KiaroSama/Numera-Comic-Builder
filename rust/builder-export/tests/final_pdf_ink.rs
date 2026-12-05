@@ -172,3 +172,33 @@ fn recomposing_a_restored_book_preserves_exports_from_its_earlier_approval() -> 
     assert_eq!((image.info.width, image.info.height), (32, 8));
     Ok(())
 }
+
+#[test]
+fn an_approved_pdf_uses_the_recorded_clean_page_for_lettering() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    book(root, false, true, 15, 24)?;
+    let dir = root.join("book");
+    let approval = support::approve(root, &dir)?;
+    let clean = dir.join(&approval.book_index().pages[0].clean);
+    let original = fs::read(&clean)?;
+    let output = root.join("reader.pdf");
+    export(&approval, &output, "lettered", "high")?;
+    let previous = fs::read(&output)?;
+
+    let mut revised = Raster::load(&clean)?;
+    *revised.pixels.last_mut().unwrap() = 101;
+    revised.save(&clean)?;
+    for quality in ["low", "medium", "high", "max", "lossless"] {
+        let error = export(&approval, &output, "lettered", quality).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("SHA-256 mismatch"),
+            "{quality}: {error:#}"
+        );
+        assert_eq!(fs::read(&output)?, previous);
+    }
+    fs::write(&clean, original)?;
+    export(&approval, &output, "lettered", "high")?;
+    assert_eq!(fs::read(&output)?, previous);
+    Ok(())
+}

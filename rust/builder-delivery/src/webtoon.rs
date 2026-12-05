@@ -1,25 +1,30 @@
 use crate::{
     archive::Packet,
-    model::{self, Bounds, Map, Snapshot},
+    model::{self, Bounds},
 };
 use anyhow::{Context, Result, ensure};
 use builder_render::raster::{self, Raster};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    io::{BufReader, Seek},
+    path::Path,
+};
 
 // A logical source page can produce several independently decodable reader slices.
 const MAX_SLICE_HEIGHT: u32 = 2048;
 
-fn protected_spans(map: &Map) -> Vec<(u32, u32)> {
-    map.regions
+fn protected_spans(regions: &[Value]) -> Result<Vec<(u32, u32)>> {
+    regions
         .iter()
         .map(|r| {
-            let b = r.bounds_px;
-            let support = r.raster_support_px.unwrap_or(b);
+            let b = Bounds::deserialize(&r["bounds_px"])?;
+            let support = Option::<Bounds>::deserialize(&r["raster_support_px"])?.unwrap_or(b);
+            let tail = Option::<[u32; 2]>::deserialize(&r["tail"])?;
             let y0 = b.y.min(support.y);
             let bottom = (b.y + b.height).max(support.y + support.height);
-            r.tail
-                .map_or((y0, bottom), |[_, y]| (y0.min(y), bottom.max(y + 1)))
+            Ok(tail.map_or((y0, bottom), |[_, y]| (y0.min(y), bottom.max(y + 1))))
         })
         .collect()
 }
@@ -153,22 +158,28 @@ fn write_slice(
     let f = tempfile::NamedTempFile::new_in(staging)?;
     slice.save(f.path())?;
     drop(slice);
+    let mut encoded_file = f.into_file();
+    encoded_file.rewind()?;
     ensure!(
-        Raster::load(f.path())?.pixel_sha() == digest,
+        Raster::read_png(BufReader::new(&mut encoded_file))?.pixel_sha() == digest,
         "Webtoon slice readback differs"
     );
-    let encoded = raster::file_sha(f.path())?;
-    z.file(name, f.path())?;
+    let encoded = z.input(name, encoded_file)?;
     Ok(json!({"path":name,"file_sha256":encoded,"pixel_sha256":digest}))
 }
-pub(crate) fn write(s: &Snapshot, z: &mut Packet<'_>, staging: &Path) -> Result<()> {
+pub(crate) fn write(
+    approval: &crate::PublicationApproval,
+    z: &mut Packet<'_>,
+    staging: &Path,
+) -> Result<()> {
+    let s = approval.snapshot();
     let mut manifest = Vec::new();
     let mut sequence = 0usize;
     for page in &s.book.pages {
-        let map = s.map(page)?;
-        let full: Value = model::read_json(&s.path(&page.text_map)?)?;
-        let clean = Raster::load(&s.path(&page.clean)?)?;
-        let lettered = Raster::load(&s.path(&page.lettered)?)?;
+        let full: Value = approval.read_approved_map(page)?;
+        let regions = full["regions"].as_array().context("Missing regions")?;
+        let clean = Raster::load_verified(&s.path(&page.clean)?, &page.clean_sha256)?;
+        let lettered = Raster::load_verified(&s.path(&page.lettered)?, &page.lettered_sha256)?;
         let mut approved = BTreeSet::new();
         if let Some(rows) = full.get("safe_cuts_y") {
             for row in rows
@@ -180,7 +191,12 @@ pub(crate) fn write(s: &Snapshot, z: &mut Packet<'_>, staging: &Path) -> Result<
                 approved.insert(y);
             }
         }
-        for (top, bottom) in cuts(&clean, &protected_spans(&map), &approved, MAX_SLICE_HEIGHT)? {
+        for (top, bottom) in cuts(
+            &clean,
+            &protected_spans(regions)?,
+            &approved,
+            MAX_SLICE_HEIGHT,
+        )? {
             sequence += 1;
             let id = format!("s{sequence:06}");
             let dir = format!("slices/{id}");
@@ -194,23 +210,26 @@ pub(crate) fn write(s: &Snapshot, z: &mut Packet<'_>, staging: &Path) -> Result<
                 &format!("{dir}/lettered.png"),
                 staging,
             )?;
-            let mut regions = Vec::new();
-            for r in full["regions"].as_array().context("Missing regions")? {
+            let mut local_regions = Vec::new();
+            for r in regions {
                 if let Some(mut local) = region_in_slice(r, top, bottom)? {
                     if let Some(asset) = r["occlusion_asset"].as_str() {
                         let mask_path = format!("{}/{asset}", model::revision_dir(page));
-                        let mask = Raster::load(&s.path(&mask_path)?)?;
+                        let mask = Raster::load_verified(
+                            &s.path(&mask_path)?,
+                            model::field(r, "occlusion_sha256")?,
+                        )?;
                         let receipt =
                             write_slice(z, &mask, top, bottom, &format!("{dir}/{asset}"), staging)?;
                         local["occlusion_sha256"] = receipt["file_sha256"].clone();
                     }
-                    regions.push(local);
+                    local_regions.push(local);
                 }
             }
             let map_path = format!("{dir}/text-map.json");
             z.json(&map_path,&json!({"schema_version":1,"slice_id":id,"source_page_id":page.id,"source_revision":page.revision,
                 "source_pages":page.source_pages,"width":page.width,"height":bottom-top,"origin":"top-left","bounds":"half-open",
-                "source_offset_y":top,"source_to_slice":[1,0,0,1,0,-i64::from(top)],"regions":regions,
+                "source_offset_y":top,"source_to_slice":[1,0,0,1,0,-i64::from(top)],"regions":local_regions,
                 "clean":clean_record,"lettered":lettered_record}))?;
             manifest.push(json!({"order":sequence,"id":id,"page_id":page.id,"source_offset_y":top,"width":page.width,"height":bottom-top,
                 "clean":clean_record,"lettered":lettered_record,"text_map":map_path}));

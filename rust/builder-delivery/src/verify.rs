@@ -214,8 +214,7 @@ fn replay_mapped(
             "Invalid occlusion asset"
         );
         let path = format!("{prefix}/{asset}");
-        model::match_hash(s, &path, hash)?;
-        Some(Raster::load(&s.path(&path)?)?)
+        Some(Raster::load_verified(&s.path(&path)?, hash)?)
     } else {
         None
     };
@@ -227,12 +226,12 @@ fn replay_mapped(
 pub(crate) fn visit_omitted_text(
     snapshot: &Snapshot,
     page: &ComposedPage,
+    map: &Map,
     visit: impl FnMut(&str, InkBounds, &Raster, [u32; 2]) -> Result<()>,
 ) -> Result<()> {
-    let map = snapshot.map(page)?;
-    let clean = Raster::load(&snapshot.path(&page.clean)?)?;
+    let clean = Raster::load_verified(&snapshot.path(&page.clean)?, &page.clean_sha256)?;
     let mut fonts = Fonts::new();
-    load_fonts(snapshot, &map, &mut fonts)?;
+    load_fonts(snapshot, map, &mut fonts)?;
     let mut layers = Vec::with_capacity(map.regions.len());
     for r in &map.regions {
         let extent = if let Some(b) = r.raster_support_px {
@@ -325,15 +324,14 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Manifest belongs to a different revision or canvas"
     );
     let mask_path = format!("{prefix}/{}", map.text_support);
-    for (path, key, expected) in [
-        (&p.clean, "clean_sha256", &p.clean_sha256),
-        (&p.lettered, "lettered_sha256", &p.lettered_sha256),
+    for (key, expected) in [
+        ("clean_sha256", &p.clean_sha256),
+        ("lettered_sha256", &p.lettered_sha256),
     ] {
         ensure!(
             model::field(&manifest, key)? == expected,
             "Manifest has a stale {key}"
         );
-        model::match_hash(s, path, expected)?;
     }
     ensure!(
         map.clean_sha256 == p.clean_sha256
@@ -342,8 +340,6 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         "Text map has stale asset digests"
     );
     let art_path = format!("{prefix}/art.png");
-    model::match_hash(s, &art_path, &map.art_sha256)?;
-    model::match_hash(s, &mask_path, model::field(&manifest, "mask_sha256")?)?;
     for (suffix, digest_key) in [
         ("text-map.json", "text_map_sha256"),
         ("text-map.md", "text_map_md_sha256"),
@@ -356,7 +352,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         }
     }
     load_fonts(s, &map, fonts)?;
-    let mut canvas = Raster::load(&s.path(&art_path)?)?;
+    let mut canvas = Raster::load_verified(&s.path(&art_path)?, &map.art_sha256)?;
     ensure!(
         (canvas.info.width, canvas.info.height) == (p.width, p.height),
         "Original artwork dimensions differ"
@@ -379,12 +375,15 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         );
         paint_shell(&mut canvas, &r.editable());
     }
-    let clean = Raster::load(&s.path(&p.clean)?)?;
+    let clean = Raster::load_verified(&s.path(&p.clean)?, &p.clean_sha256)?;
     ensure!(
         canvas.pixel_sha() == map.clean_pixel_sha256 && clean.pixel_sha() == map.clean_pixel_sha256,
         "Disabling text does not reproduce the accepted clean page"
     );
-    let mask = Raster::load(&s.path(&mask_path)?)?;
+    let mask = Raster::load_verified(
+        &s.path(&mask_path)?,
+        model::field(&manifest, "mask_sha256")?,
+    )?;
     ensure!(
         (mask.info.width, mask.info.height) == (p.width, p.height)
             && mask.info.color_type == png::ColorType::Grayscale
@@ -427,7 +426,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
         }
     }
     drop(clean);
-    let lettered = Raster::load(&s.path(&p.lettered)?)?;
+    let lettered = Raster::load_verified(&s.path(&p.lettered)?, &p.lettered_sha256)?;
     ensure!(
         canvas.pixel_sha() == map.lettered_pixel_sha256
             && lettered.pixel_sha() == map.lettered_pixel_sha256,

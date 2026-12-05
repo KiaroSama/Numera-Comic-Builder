@@ -236,8 +236,8 @@ pub fn write(
     )?;
     let mut children = String::new();
     for (index, entry) in book.data.pages.iter().enumerate() {
-        let path = book.asset(entry, edition)?;
-        let image = Raster::load(&path)?;
+        let asset = book.asset(entry, edition)?;
+        let image = Raster::read_png(std::io::BufReader::new(asset))?;
         ensure!(
             entry.width == image.info.width && entry.height == image.info.height,
             "Page {} dimensions changed",
