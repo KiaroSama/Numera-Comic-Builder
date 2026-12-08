@@ -13,4 +13,4 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 
 [dev-dependencies]
 tempfile = "3"
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
