@@ -315,6 +315,7 @@ pub fn letter(
     font: &Typeface,
     order: usize,
     occlusion: Option<&Raster>,
+    renderer: crate::EffectRenderer,
 ) -> Result<(Value, Option<InkBounds>)> {
     ensure!(
         r.balloon_shape.is_none() || !naked(&r.kind),
@@ -379,7 +380,8 @@ pub fn letter(
     }
     if let (Some(effect), Some(raw)) = (&r.effect, base) {
         ensure!(naked(&r.kind), "Warped text requires an on-art text region");
-        if let Some(b) = crate::effects::paint_into(page, r, effect, raw, occlusion)? {
+        if let Some(b) = crate::effects::paint_versioned(page, r, effect, raw, occlusion, renderer)?
+        {
             bounds = (b[0], b[1], b[2], b[3]);
             painted = true;
         }

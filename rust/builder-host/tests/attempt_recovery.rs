@@ -202,7 +202,7 @@ fn a_completed_historical_prompt_can_replay_while_a_new_attempt_must_fit() -> Re
         accept(root, "direct-limit", &receipt, &art)?,
         completed["result"]
     );
-    assert_eq!(fs::read(original)?, fs::read(&art)?);
+    assert_eq!(fs::read(&original)?, fs::read(&art)?);
 
     let mut fresh = completed["request"].clone();
     fresh["job_id"] = json!("fresh-limit");
@@ -213,6 +213,33 @@ fn a_completed_historical_prompt_can_replay_while_a_new_attempt_must_fit() -> Re
     assert_eq!(pending["state"], "prepared");
     let error = observe(root, pending, "submission_intent", Some(1), None).unwrap_err();
     assert!(format!("{error:#}").contains("64000 UTF-8 bytes"));
-    assert_eq!(fs::read(path)?, saved.as_bytes());
+    assert_eq!(fs::read(&path)?, saved.as_bytes());
+
+    let mut revision = pending["request"].clone();
+    revision["job_id"] = json!("revision-two");
+    revision["revision"] = json!(2);
+    revision["prompt"] = json!("Draw the courtyard.");
+    fs::write(&file, serde_json::to_vec(&revision)?)?;
+    let current = prepare(root, &file)?;
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    fs::write(&file, serde_json::to_vec(&pending["request"])?)?;
+    for (state, attempts) in [("prepared", 0), ("failed", 1)] {
+        ledger["jobs"]["unsent-limit"]["state"] = json!(state);
+        ledger["jobs"]["unsent-limit"]["attempt"] = json!(attempts);
+        let prior = serde_json::to_vec(&ledger)?;
+        fs::write(&path, &prior)?;
+        let replay = prepare(root, &file).unwrap_err();
+        let retry =
+            observe(root, pending, "submission_intent", Some(attempts + 1), None).unwrap_err();
+        for error in [replay, retry] {
+            assert!(format!("{error:#}").contains("superseded"));
+        }
+        assert_eq!(fs::read(&path)?, prior);
+        assert_eq!(fs::read(&original)?, fs::read(&art)?);
+    }
+    assert_eq!(
+        observe(root, &current, "submission_intent", Some(1), None)?["attempt"],
+        1
+    );
     Ok(())
 }

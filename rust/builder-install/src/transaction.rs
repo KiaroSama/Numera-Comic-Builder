@@ -1,36 +1,35 @@
-use super::{RECEIPT, allowed, digest, target};
+use super::{RECEIPT, allowed, digest, target, work};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Write, copy};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use tempfile::{Builder, NamedTempFile};
 
 pub(crate) const JOURNAL: &str = ".numera-transaction.json";
 pub(crate) const LOCK: &str = ".numera-installer.lock";
-#[derive(Serialize, Deserialize)]
+const WRITING: &str = "writing";
+
+#[derive(Serialize, Deserialize, Eq, PartialEq)]
 pub(crate) struct Change {
     pub path: String,
     pub old: Option<String>,
     pub new: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
-struct Journal {
-    stage: String,
-    changes: Vec<Change>,
-}
 
-#[derive(Clone, Copy)]
-pub(crate) enum Recovery {
-    Check,
-    Apply,
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Journal {
+    pub(super) stage: String,
+    changes: Vec<Change>,
+    // Older transactions have only the root stage and no allocated target-local copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy_id: Option<String>,
 }
 
 pub(crate) fn lock(root: &Path) -> Result<File> {
     let p = target(root, LOCK)?;
     ensure!(!p.try_exists()? || p.is_file(), "Invalid installation lock");
-    let f = OpenOptions::new()
+    let f = work::private_options()
         .create(true)
         .truncate(false)
         .read(true)
@@ -39,6 +38,7 @@ pub(crate) fn lock(root: &Path) -> Result<File> {
     f.lock()?;
     Ok(f)
 }
+
 fn current(p: &Path) -> Result<Option<String>> {
     if p.try_exists()? {
         Ok(Some(digest(p)?))
@@ -46,47 +46,66 @@ fn current(p: &Path) -> Result<Option<String>> {
         Ok(None)
     }
 }
-fn replacement(dst: &Path, src: Option<(&Path, &str)>) -> Result<()> {
-    if let Some((src, expected)) = src {
-        let parent = dst.parent().context("Missing parent directory")?;
-        fs::create_dir_all(parent)?;
-        let mut temp = NamedTempFile::new_in(parent)?;
-        let mut f = File::open(src)?;
-        copy(&mut f, &mut temp)?;
-        temp.as_file()
-            .set_permissions(f.metadata()?.permissions())?;
-        temp.as_file().sync_all()?;
-        ensure!(
-            digest(temp.path())? == expected,
-            "Staged bytes changed during installation"
-        );
-        temp.persist(dst)?;
-    } else if dst.try_exists()? {
-        fs::remove_file(dst)?;
-    }
-    Ok(())
-}
 
-fn recover_files(root: &Path, stage: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
-    for (idx, e) in j.changes.iter().enumerate().rev() {
+impl Journal {
+    fn validate(&self) -> Result<()> {
         ensure!(
-            allowed(&e.path) || e.path == RECEIPT,
-            "Invalid recovery target"
+            self.stage.starts_with(".numera-stage-")
+                && self.stage.len() > 14
+                && self
+                    .stage
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
+            "Invalid staging directory"
         );
-        let dst = target(root, &e.path)?;
-        let live = current(&dst)?;
-        if live == e.old {
-            continue;
+        ensure!(
+            self.copy_id.as_deref().is_none_or(work::valid_id),
+            "Invalid installer workspace identifier"
+        );
+        ensure!(!self.changes.is_empty(), "Empty installation journal");
+        let mut paths = BTreeSet::new();
+        for change in &self.changes {
+            ensure!(
+                (allowed(&change.path) || change.path == RECEIPT) && paths.insert(&change.path),
+                "Invalid recovery target"
+            );
         }
-        ensure!(
-            live == e.new,
-            "A file changed outside the installer: {}",
-            e.path
-        );
-        let backup = target(stage, &format!("old-{idx}"))?;
-        match recovery {
-            Recovery::Check => {
+        Ok(())
+    }
+
+    pub(super) fn id(&self) -> Result<&str> {
+        self.copy_id
+            .as_deref()
+            .context("Missing installer workspace identifier")
+    }
+
+    fn reserve_copies(&mut self, root: &Path, id: String) -> Result<()> {
+        for (i, change) in self.changes.iter().enumerate() {
+            ensure!(
+                !work::copy_at(root, &change.path, &id, i)?.try_exists()?,
+                "Installer working path already exists"
+            );
+        }
+        self.copy_id = Some(id);
+        Ok(())
+    }
+
+    fn preflight(&self, root: &Path, private_stage: bool) -> Result<()> {
+        self.validate()?;
+        let stage = target(root, &self.stage)?;
+        ensure!(stage.is_dir(), "Missing rollback data");
+        // Validate every completed private snapshot before changing the first live target.
+        self.staged_files(root, private_stage)?;
+        for (i, e) in self.changes.iter().enumerate() {
+            let live = current(&target(root, &e.path)?)?;
+            if live != e.old {
+                ensure!(
+                    live == e.new,
+                    "A file changed outside the installer: {}",
+                    e.path
+                );
                 if let Some(expected) = &e.old {
+                    let backup = target(&stage, &format!("old-{i}"))?;
                     ensure!(
                         backup.is_file() && digest(&backup)? == *expected,
                         "Missing or damaged rollback data for {}",
@@ -94,119 +113,268 @@ fn recover_files(root: &Path, stage: &Path, j: &Journal, recovery: Recovery) -> 
                     );
                 }
             }
-            Recovery::Apply => {
-                replacement(&dst, e.old.as_deref().map(|s| (backup.as_path(), s)))?;
+            if let Some(id) = &self.copy_id {
+                let copy = work::copy_at(root, &e.path, id, i)?;
+                if copy.try_exists()? {
+                    let mut matches = false;
+                    for (prefix, expected) in [("old", &e.old), ("new", &e.new)] {
+                        if let Some(expected) = expected {
+                            let snapshot = target(&stage, &format!("{prefix}-{i}"))?;
+                            if snapshot.is_file()
+                                && digest(&snapshot)? == *expected
+                                && work::same_prefix(&copy, &snapshot)?
+                            {
+                                matches = true;
+                                break;
+                            }
+                        }
+                    }
+                    ensure!(
+                        matches,
+                        "An installer working copy was modified: {}",
+                        e.path
+                    );
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
+
+    fn replace(&self, root: &Path, i: usize, prefix: &str, hash: Option<&str>) -> Result<()> {
+        let path = &self.changes[i].path;
+        let dst = target(root, path)?;
+        if let Some(expected) = hash {
+            let source = target(&target(root, &self.stage)?, &format!("{prefix}-{i}"))?;
+            fs::create_dir_all(dst.parent().context("Missing parent directory")?)?;
+            let copy = work::copy_at(root, path, self.id()?, i)?;
+            work::copy_verified(&source, &copy, expected)?;
+            // The final rename stays on the destination's filesystem even for mounted subdirectories.
+            fs::rename(copy, dst)?;
+        } else if dst.try_exists()? {
+            fs::remove_file(dst)?;
+        }
+        Ok(())
+    }
+
+    fn staged_files(&self, root: &Path, private_stage: bool) -> Result<Vec<PathBuf>> {
+        let stage = target(root, &self.stage)?;
+        if !stage.try_exists()? {
+            return Ok(Vec::new());
+        }
+        let mut owned = Vec::new();
+        for (i, change) in self.changes.iter().enumerate() {
+            for (prefix, hash) in [("old", &change.old), ("new", &change.new)] {
+                if let Some(hash) = hash {
+                    let p = target(&stage, &format!("{prefix}-{i}"))?;
+                    if p.try_exists()? {
+                        if digest(&p)? == *hash {
+                            owned.push(p);
+                        } else {
+                            ensure!(
+                                !private_stage,
+                                "A staged snapshot was modified: {}",
+                                change.path
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if private_stage {
+            // This generation reserved the scratch file used before publishing immutable snapshots.
+            let writing = target(&stage, WRITING)?;
+            if writing.try_exists()? {
+                ensure!(writing.is_file(), "Invalid installer staging file");
+                owned.push(writing);
+            }
+        }
+        Ok(owned)
+    }
+
+    fn retire_stage(&self, root: &Path, private_stage: bool) -> Result<()> {
+        let stage = target(root, &self.stage)?;
+        if !stage.try_exists()? {
+            return Ok(());
+        }
+        for file in self.staged_files(root, private_stage)? {
+            fs::remove_file(file)?;
+        }
+        if fs::read_dir(&stage)?.next().is_none() {
+            fs::remove_dir(stage)?;
+        }
+        Ok(())
+    }
 }
 
-fn rollback(root: &Path, j: &Journal, recovery: Recovery) -> Result<()> {
-    ensure!(
-        j.stage.starts_with(".numera-stage-")
-            && j.stage.len() > 14
-            && j.stage
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
-        "Invalid staging directory"
-    );
-    let stage = target(root, &j.stage)?;
-    ensure!(stage.is_dir(), "Missing rollback data");
-    // A conflict or missing backup anywhere in the transaction must leave the
-    // operator's entire interrupted snapshot available for inspection.
-    recover_files(root, &stage, j, Recovery::Check)?;
-    if matches!(recovery, Recovery::Check) {
-        return Ok(());
+fn published(root: &Path) -> Result<Option<Journal>> {
+    let path = target(root, JOURNAL)?;
+    if !path.try_exists()? {
+        return Ok(None);
     }
-    recover_files(root, &stage, j, Recovery::Apply)?;
-    fs::remove_file(target(root, JOURNAL)?)?;
-    // A recovery journal can share its directory with manually saved user files.
-    // Delete only snapshots whose bytes still match the recorded package hashes.
-    for (i, change) in j.changes.iter().enumerate() {
-        for (prefix, hash) in [("old", &change.old), ("new", &change.new)] {
-            let snapshot = target(&stage, &format!("{prefix}-{i}"))?;
-            if hash.is_some() && current(&snapshot)? == *hash {
-                fs::remove_file(snapshot)?;
+    ensure!(path.is_file(), "Invalid installation journal");
+    Ok(Some(serde_json::from_reader(File::open(path)?)?))
+}
+
+pub(crate) fn check(root: &Path) -> Result<bool> {
+    if let Some(j) = published(root)? {
+        j.preflight(root, false)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+pub(crate) fn pending(root: &Path) -> Result<bool> {
+    if target(root, JOURNAL)?.try_exists()? {
+        return Ok(true);
+    }
+    let path = target(root, LOCK)?;
+    if path.try_exists()? {
+        return Ok(work::Reservation::find(root, &mut File::open(path)?)?.is_some());
+    }
+    Ok(false)
+}
+
+pub(crate) fn recover(root: &Path, lock: &mut File) -> Result<()> {
+    let active = published(root)?;
+    let record = match work::Reservation::find(root, lock)? {
+        Some(work::Reservation::Draft(dir, id)) => {
+            if let Some(journal) = &active {
+                ensure!(
+                    journal.copy_id.is_none(),
+                    "Published transaction is missing its workspace record"
+                );
+                journal.preflight(root, false)?;
             }
+            work::Reservation::clear_draft(&dir, &id)?;
+            None
+        }
+        Some(work::Reservation::Ready(record)) => Some(record),
+        None => None,
+    };
+    let Some(mut journal) = active else {
+        if let Some(record) = record {
+            record.journal.validate()?;
+            for e in &record.journal.changes {
+                let live = current(&target(root, &e.path)?)?;
+                ensure!(
+                    live == e.old || live == e.new,
+                    "A file changed outside the installer: {}",
+                    e.path
+                );
+            }
+            record
+                .journal
+                .retire_stage(root, record.private_stage(root))?;
+            record.clear()?;
+        }
+        return Ok(());
+    };
+    journal.validate()?;
+    let record = if let Some(record) = record {
+        ensure!(
+            record.journal.stage == journal.stage
+                && record.journal.changes == journal.changes
+                && (journal.copy_id.is_none() || record.journal.copy_id == journal.copy_id),
+            "Installation journal differs from its workspace record"
+        );
+        record.journal.preflight(root, record.private_stage(root))?;
+        record
+    } else {
+        ensure!(
+            journal.copy_id.is_none(),
+            "Published transaction is missing its workspace record"
+        );
+        journal.preflight(root, false)?;
+        journal.reserve_copies(root, work::new_id())?;
+        work::Record::save(root, lock, journal)?
+    };
+    let journal = &record.journal;
+    for (i, e) in journal.changes.iter().enumerate().rev() {
+        let live = current(&target(root, &e.path)?)?;
+        ensure!(
+            live == e.old || live == e.new,
+            "A file changed outside the installer: {}",
+            e.path
+        );
+        work::retire_copy(&work::copy_at(root, &e.path, journal.id()?, i)?)?;
+        if live != e.old {
+            journal.replace(root, i, "old", e.old.as_deref())?;
         }
     }
-    if fs::read_dir(&stage)?.next().is_none() {
-        fs::remove_dir(stage)?;
-    }
-    Ok(())
+    fs::remove_file(target(root, JOURNAL)?)?;
+    journal.retire_stage(root, record.private_stage(root))?;
+    record.clear()
 }
-pub(crate) fn recover(root: &Path, recovery: Recovery) -> Result<bool> {
-    let p = target(root, JOURNAL)?;
-    if !p.try_exists()? {
-        return Ok(false);
-    }
-    ensure!(p.is_file(), "Invalid installation journal");
-    let journal: Journal = serde_json::from_slice(&fs::read(&p)?)?;
-    ensure!(!journal.changes.is_empty(), "Empty installation journal");
-    rollback(root, &journal, recovery)?;
-    Ok(true)
-}
+
 pub(crate) fn commit(
     root: &Path,
+    lock: &mut File,
     new: &BTreeMap<String, PathBuf>,
+    receipt: Option<&[u8]>,
     edits: Vec<Change>,
 ) -> Result<()> {
-    let temp = Builder::new().prefix(".numera-stage-").tempdir_in(root)?;
-    for (index, change) in edits.iter().enumerate() {
-        if let Some(old) = &change.old {
-            let src = target(root, &change.path)?;
-            replacement(&temp.path().join(format!("old-{index}")), Some((&src, old)))?;
-        }
-        if let Some(expected) = &change.new {
-            let src = new
-                .get(&change.path)
-                .context("Missing source for staged package file")?;
-            replacement(
-                &temp.path().join(format!("new-{index}")),
-                Some((src, expected)),
-            )?;
-        }
-    }
-    let stage_name = temp
-        .path()
-        .file_name()
-        .and_then(|v| v.to_str())
-        .context("Invalid staging name")?
-        .to_owned();
-    let journal = Journal {
-        stage: stage_name,
+    let id = work::new_id();
+    let mut journal = Journal {
+        stage: work::stage_name(lock, &id)?,
         changes: edits,
+        copy_id: None,
     };
-    let mut file = NamedTempFile::new_in(root)?;
-    serde_json::to_writer(&mut file, &journal)?;
-    file.flush()?;
-    file.as_file().sync_all()?;
-    let p = target(root, JOURNAL)?;
-    // Preserve both snapshots across process death as soon as the journal becomes visible.
-    let stage = temp.keep();
-    if let Err(e) = file.persist_noclobber(&p) {
-        fs::remove_dir_all(&stage)?;
-        return Err(e.into());
-    }
+    let stage = target(root, &journal.stage)?;
+    ensure!(
+        !stage.try_exists()?,
+        "Installer staging directory already exists"
+    );
+    journal.reserve_copies(root, id)?;
+    let record = work::Record::save(root, lock, journal)?;
     let apply = (|| -> Result<()> {
+        let journal = &record.journal;
+        let writing = stage.join(WRITING);
         for (i, e) in journal.changes.iter().enumerate() {
-            let dst = target(root, &e.path)?;
+            if let Some(expected) = &e.old {
+                work::copy_verified(&target(root, &e.path)?, &writing, expected)?;
+                fs::rename(&writing, stage.join(format!("old-{i}")))?;
+            }
+            if let Some(expected) = &e.new {
+                if e.path == RECEIPT {
+                    let mut output = work::private_file(&writing)?;
+                    output.write_all(receipt.context("Missing installation receipt")?)?;
+                    output.sync_all()?;
+                } else {
+                    let src = new
+                        .get(&e.path)
+                        .context("Missing source for staged package file")?;
+                    work::copy_verified(src, &writing, expected)?;
+                }
+                fs::rename(&writing, stage.join(format!("new-{i}")))?;
+            }
+        }
+        let mut file = work::private_file(&writing)?;
+        serde_json::to_writer(&mut file, journal)?;
+        file.sync_all()?;
+        drop(file);
+        tempfile::TempPath::try_from_path(writing)?.persist_noclobber(target(root, JOURNAL)?)?;
+        for (i, e) in journal.changes.iter().enumerate() {
             ensure!(
-                current(&dst)? == e.old,
+                current(&target(root, &e.path)?)? == e.old,
                 "A target changed after the installation plan: {}",
                 e.path
             );
-            let staged = stage.join(format!("new-{i}"));
-            replacement(&dst, e.new.as_deref().map(|h| (staged.as_path(), h)))?;
+            journal.replace(root, i, "new", e.new.as_deref())?;
         }
+        fs::remove_file(target(root, JOURNAL)?)?;
         Ok(())
     })();
-    if let Err(e) = apply {
-        rollback(root, &journal, Recovery::Apply).context("Recovery needed; backups retained")?;
-        return Err(e);
+    if let Err(error) = apply {
+        recover(root, lock).context("Recovery needed; backups retained")?;
+        return Err(error);
     }
-    fs::remove_file(p)?;
-    fs::remove_dir_all(stage)?;
-    Ok(())
+    record
+        .journal
+        .retire_stage(root, record.private_stage(root))?;
+    record.clear()
 }
+
+#[cfg(test)]
+#[path = "transaction_tests.rs"]
+mod tests;

@@ -81,8 +81,23 @@ fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_
         fs::read(root.join(first))?,
         fs::read(root.join("view-0.png"))?
     );
+    let accepted = fs::read(root.join(first))?;
     fs::write(root.join(first), b"damaged bytes")?;
     assert!(page_assets(root, id).is_err());
+    fs::write(root.join(first), &accepted)?;
+    assert_eq!(page_assets(root, id)?, assets);
+    spec["base"]["revision"] = json!(2);
+    spec["base"]["job_id"] = json!("new-page");
+    page_prepare(root, &write(root, "new-page.json", &spec)?)?;
+    let superseded = page_assets(root, id).unwrap_err();
+    assert!(format!("{superseded:#}").contains("Page plan superseded"));
+    for part in assets["parts"].as_array().context("Missing parts")? {
+        let bytes = fs::read(root.join(part["path"].as_str().context("Missing original")?))?;
+        assert_eq!(
+            hex::encode(Sha256::digest(bytes)),
+            part["sha256"].as_str().context("Missing original digest")?
+        );
+    }
     Ok(())
 }
 

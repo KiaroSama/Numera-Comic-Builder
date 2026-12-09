@@ -104,3 +104,10 @@ numera-comic-builder --project BOOK --json jobs art-review --job JOB --receipt r
 ```
 
 The receipt binds the reviewer’s notes to the exact original and request. The CLI validates hashes, matching observations and bounds. The reviewer judges the image. The native job assembly and continuity anchor routes require the receipt when either new check is planned, and assembly records its digest with the art. Legacy jobs keep their existing behavior.
+
+
+### Projective lettering revisions
+
+New warped pages include `effect_renderer: "normalized-projective-v1"` in the immutable text map. Their page revision ID includes this renderer identity. Pages without a text effect retain their existing IDs.
+
+Earlier releases saved both original and normalized projection arithmetic under the same ID. When reading or recomposing an existing revision, the builder replays its complete mask, region bounds and lettered pixels against the saved evidence. Publication uses the matching projection when checking text on the final PDF. Recomposition keeps a matching historical revision and approval. An unchanged editable archive carries the source revision, both edition images and their hashes. Composing its `composition.json` into an empty directory reproduces that edition, including the bytes of its book index. Editing the composition or its artwork creates a new revision for each changed page. A different book location or changed publication evidence requires its own review.

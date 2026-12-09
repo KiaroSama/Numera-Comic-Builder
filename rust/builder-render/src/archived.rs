@@ -1,0 +1,217 @@
+//! Recover unchanged page revisions from an editable package's verified contents.
+use crate::{
+    Book, ComposedPage, CompositionInput, EffectRenderer, PageInput, output::Directory, raster,
+    safe_asset,
+};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+struct Packet {
+    schema_version: u32,
+    kind: String,
+    book: String,
+    editable_input: String,
+    snapshot_sha256: String,
+    asset_sha256: BTreeMap<String, String>,
+}
+
+pub(crate) struct Archive {
+    root: PathBuf,
+    packet: Packet,
+    book: Book,
+    book_bytes: Vec<u8>,
+    input_unchanged: bool,
+}
+
+impl Archive {
+    pub fn open(
+        manifest: &Path,
+        base: &Path,
+        input: &CompositionInput,
+        raw: &Value,
+    ) -> Result<Option<Self>> {
+        if manifest.file_name().and_then(|s| s.to_str()) != Some("composition.json")
+            || !input.pages.iter().any(|p| {
+                p.art.starts_with("pages/") && p.regions.iter().any(|r| r.effect.is_some())
+            })
+            || !base.join("bundle.json").try_exists()?
+        {
+            return Ok(None);
+        }
+        let packet: Packet =
+            serde_json::from_reader(fs::File::open(safe_asset(base, "bundle.json")?)?)?;
+        ensure!(
+            packet.schema_version == 1
+                && matches!(packet.kind.as_str(), "editable" | "png")
+                && packet.book == "book.json"
+                && packet.editable_input == "composition.json",
+            "Invalid editable package index"
+        );
+        let book_bytes = fs::read(safe_asset(base, "book.json")?)?;
+        ensure!(
+            packet.asset_sha256.get("book.json") == Some(&packet.snapshot_sha256)
+                && raster::sha(&book_bytes) == packet.snapshot_sha256,
+            "Editable package book digest mismatch"
+        );
+        let book: Book = serde_json::from_slice(&book_bytes)?;
+        ensure!(book.schema_version == 1, "Unsupported archived book format");
+        let input_unchanged = packet.asset_sha256.get("composition.json")
+            == Some(&raster::file_sha(manifest)?)
+            && book.composition.as_ref().is_none_or(|v| v == raw)
+            && book.title == input.title
+            && book.reading_direction == input.reading_direction
+            && book.dpi == input.dpi
+            && book.publication_mode == input.publication_mode;
+        Ok(Some(Self {
+            root: base.to_owned(),
+            packet,
+            book,
+            book_bytes,
+            input_unchanged,
+        }))
+    }
+
+    pub fn page<'a>(
+        &'a self,
+        index: usize,
+        page: &PageInput,
+        raw: &Value,
+    ) -> Result<Option<ArchivedPage<'a>>> {
+        let Some(entry) = self
+            .book
+            .pages
+            .get(index)
+            .filter(|p| p.id == page.id)
+            .or_else(|| self.book.pages.iter().find(|p| p.id == page.id))
+        else {
+            return Ok(None);
+        };
+        let prefix = format!("pages/{}/revisions/{}", page.id, entry.revision);
+        if page.art != format!("{prefix}/art.png") {
+            return Ok(None);
+        }
+        ensure!(
+            entry.revision.len() == 64
+                && entry
+                    .revision
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "Invalid archived revision identity"
+        );
+        if !self.input_unchanged {
+            let matches_page = self
+                .book
+                .composition
+                .as_ref()
+                .and_then(|v| v["pages"].as_array())
+                .is_some_and(|pages| {
+                    pages.get(index) == Some(raw) || pages.iter().any(|old| old == raw)
+                });
+            if !matches_page {
+                return Ok(None);
+            }
+        }
+        // Editing artwork or an occlusion mask creates a new revision.
+        for input in std::iter::once(page.art.as_str()).chain(
+            page.regions
+                .iter()
+                .filter_map(|r| r.effect.as_ref()?.occlusion.as_deref()),
+        ) {
+            let hash = raster::file_sha(&safe_asset(&self.root, input)?)?;
+            if self.packet.asset_sha256.get(input) != Some(&hash) {
+                return Ok(None);
+            }
+        }
+        let map_name = format!("{prefix}/text-map.json");
+        let expected = self
+            .packet
+            .asset_sha256
+            .get(&map_name)
+            .context("Missing archived text map digest")?;
+        let map: Value = serde_json::from_reader(raster::verified_reader(
+            &safe_asset(&self.root, &map_name)?,
+            expected,
+        )?)?;
+        let marker = map
+            .get("effect_renderer")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+        Ok(Some(ArchivedPage {
+            entry,
+            dir: Directory::existing(&safe_asset(&self.root, &prefix)?)?,
+            prefix,
+            marker,
+            hashes: &self.packet.asset_sha256,
+        }))
+    }
+
+    pub fn exact_index(&self, entries: &[ComposedPage]) -> Option<&[u8]> {
+        (self.input_unchanged && entries == self.book.pages.as_slice())
+            .then_some(self.book_bytes.as_slice())
+    }
+}
+
+pub(crate) struct ArchivedPage<'a> {
+    pub entry: &'a ComposedPage,
+    pub dir: Directory,
+    pub marker: Option<EffectRenderer>,
+    prefix: String,
+    hashes: &'a BTreeMap<String, String>,
+}
+
+impl ArchivedPage<'_> {
+    pub fn copy_verified(&self, target: &Directory, page: &PageInput) -> Result<()> {
+        let layers = self
+            .dir
+            .open_dir("layers")?
+            .context("Missing archived layers")?;
+        let target_layers = target.make_dir("layers")?;
+        let file = |source: &Directory, dest: &Directory, sub: &str, name: &str| -> Result<()> {
+            let path = format!("{}/{sub}{name}", self.prefix);
+            let expected = self
+                .hashes
+                .get(&path)
+                .with_context(|| format!("Missing archived digest for {path}"))?;
+            let mut input = source.read(name)?;
+            let mut output = dest.create_file(name)?;
+            let found = raster::copy_hash(&mut input, &mut output)?;
+            ensure!(&found == expected, "Archived bytes differ for {path}");
+            output.flush()?;
+            output.sync_all()?;
+            Ok(())
+        };
+        for name in [
+            "art.png",
+            "clean.png",
+            "lettered.png",
+            "text-map.json",
+            "text-map.csv",
+            "text-map.md",
+            "manifest.json",
+            "index-entry.json",
+        ] {
+            file(&self.dir, target, "", name)?;
+        }
+        file(&layers, &target_layers, "layers/", "text-mask.png")?;
+        for r in &page.regions {
+            if r.effect.as_ref().is_some_and(|e| e.occlusion.is_some()) {
+                file(
+                    &layers,
+                    &target_layers,
+                    "layers/",
+                    &format!("{}-occlusion.png", r.id),
+                )?;
+            }
+        }
+        target_layers.ensure_attached()?;
+        Ok(())
+    }
+}

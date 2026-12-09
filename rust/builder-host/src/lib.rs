@@ -220,6 +220,7 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
             job.request_sha256 == hash,
             "Job ID already binds a different request"
         );
+        let job = current(l, &req.job_id)?;
         if req.intent.is_some() || req.cast_ids.is_some() {
             check_request(&req, root)?;
             if matches!(job.state, State::Prepared | State::Failed) {
@@ -229,8 +230,8 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
                 cast_gate::instructions(&req, l, root)?;
             }
         }
-        authority::require_current(job, l, root)?;
-        return current(l, &req.job_id);
+        authority::require_current(&job, l, root)?;
+        return Ok(job);
     }
     check_request(&req, root)?;
     quota::check_identity(l, &req)?;

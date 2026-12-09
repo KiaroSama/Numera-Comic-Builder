@@ -171,6 +171,7 @@ impl Bounds {
 }
 #[derive(Deserialize)]
 pub(crate) struct Map {
+    pub effect_renderer: Option<builder_render::EffectRenderer>,
     pub schema_version: u32,
     pub page_id: String,
     pub revision: String,

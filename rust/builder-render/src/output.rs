@@ -17,6 +17,10 @@ struct OpenedDirectory {
 }
 
 impl Directory {
+    pub(crate) fn existing(path: &Path) -> Result<Self> {
+        Self::open(path.to_owned(), None)
+    }
+
     pub(crate) fn output(path: &Path) -> Result<Self> {
         let absolute = std::path::absolute(path)?;
         let mut prefix = PathBuf::new();

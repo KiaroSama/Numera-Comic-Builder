@@ -6,10 +6,10 @@ use crate::{
         active_repairs, book_scope, has_observations, read_history, recorded_approval,
         reviewed_evidence,
     },
-    verify::verify_snapshot,
+    verify::verify_with_renderers,
 };
 use anyhow::{Context, Result, ensure};
-use builder_render::{raster::file_sha, safe_asset};
+use builder_render::{EffectRenderer, raster::file_sha, safe_asset};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -256,21 +256,21 @@ pub fn publication_status(project: &Path, book: &Path) -> Result<Value> {
     let project = scoped(project, &snapshot.root)?;
     let current = status(&project, &dependencies(&project, &snapshot)?)?;
     if current["status"] == "approved" {
-        let proof = verify_complete(&snapshot)?;
+        let (proof, _) = verify_complete(&snapshot)?;
         check_publication(&project, &snapshot, &proof)?;
     }
     Ok(current)
 }
 
-fn verify_complete(snapshot: &Snapshot) -> Result<Value> {
-    let proof = verify_snapshot(snapshot)?;
+fn verify_complete(snapshot: &Snapshot) -> Result<(Value, Vec<EffectRenderer>)> {
+    let (proof, renderers) = verify_with_renderers(snapshot)?;
     ensure!(
         proof["pages"].as_array().is_some_and(|pages| pages
             .iter()
             .all(|page| page["page_pointer"] != "differs_from_published_book")),
         "A page repair differs from the published book revision"
     );
-    Ok(proof)
+    Ok((proof, renderers))
 }
 
 fn check_publication(project: &Path, snapshot: &Snapshot, proof: &Value) -> Result<()> {
@@ -332,7 +332,7 @@ pub fn record_review(
     let snapshot = Snapshot::open(book)?;
     let project = scoped(project, &snapshot.root)?;
     let deps = dependencies(&project, &snapshot)?;
-    let structural = verify_complete(&snapshot)?;
+    let (structural, _) = verify_complete(&snapshot)?;
     let dependency_sha256 = digest(&deps)?;
     let document: Value = serde_json::from_slice(evidence)?;
     ensure!(
@@ -387,6 +387,7 @@ pub fn record_review(
 pub struct PublicationApproval {
     project: PathBuf,
     snapshot: Snapshot,
+    renderers: Vec<EffectRenderer>,
     dependency_sha256: String,
     plans: BTreeMap<String, String>,
 }
@@ -444,7 +445,13 @@ impl PublicationApproval {
             .get(page_index)
             .context("Unknown publication page")?;
         let map = self.read_approved_map(page)?;
-        crate::verify::visit_omitted_text(&self.snapshot, page, &map, visit)
+        crate::verify::visit_omitted_text(
+            &self.snapshot,
+            page,
+            &map,
+            self.renderers[page_index],
+            visit,
+        )
     }
 
     pub fn check_current(&self) -> Result<()> {
@@ -474,12 +481,13 @@ pub fn require_publication_approval(project: &Path, book: &Path) -> Result<Publi
         "Final publication requires current editorial approval ({})",
         state["status"]
     );
-    let proof = verify_complete(&snapshot)?;
+    let (proof, renderers) = verify_complete(&snapshot)?;
     check_publication(&project, &snapshot, &proof)?;
     let dependency_sha256 = digest(&deps)?;
     Ok(PublicationApproval {
         project,
         snapshot,
+        renderers,
         dependency_sha256,
         plans: deps.plans,
     })

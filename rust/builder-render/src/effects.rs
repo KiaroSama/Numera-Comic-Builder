@@ -4,6 +4,59 @@ use super::{InkBounds, InkCanvas, Region, raster::Raster};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+/// Projection arithmetic used to produce an immutable text layer.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub enum EffectRenderer {
+    /// Only inferred by replaying the complete evidence of an unmarked revision.
+    #[serde(skip)]
+    Original,
+    #[serde(rename = "normalized-projective-v1")]
+    Normalized,
+}
+
+impl EffectRenderer {
+    /// Old books share one revision identity across two renderers. Only the complete
+    /// immutable output of a successful replay can identify their arithmetic.
+    pub fn verify_recorded<T>(
+        declared: Option<Self>,
+        mut verify: impl FnMut(Self) -> Result<T>,
+    ) -> Result<(T, Self)> {
+        let first = declared.unwrap_or(Self::Normalized);
+        match verify(first) {
+            Ok(value) => Ok((value, first)),
+            Err(error)
+                if declared.is_none() && !error.chain().any(|e| e.is::<std::io::Error>()) =>
+            {
+                match verify(Self::Original) {
+                    Ok(value) => Ok((value, Self::Original)),
+                    Err(legacy) if legacy.chain().any(|e| e.is::<std::io::Error>()) => Err(legacy),
+                    Err(legacy) => Err(error.context(format!(
+                        "Original projection replay also failed: {legacy:#}"
+                    ))),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn matrix(self, coefficients: [f64; 9]) -> Result<[f64; 9]> {
+        match self {
+            Self::Original => Ok(coefficients),
+            Self::Normalized => {
+                // A homography is unchanged by multiplication by any nonzero scalar.
+                let scale = coefficients[6..]
+                    .iter()
+                    .copied()
+                    .map(f64::abs)
+                    .fold(0.0_f64, f64::max)
+                    .copysign(coefficients[8]);
+                ensure!(scale != 0.0, "Text homography is singular");
+                Ok(coefficients.map(|value| value / scale))
+            }
+        }
+    }
+}
+
 fn identity() -> [f64; 9] {
     [1., 0., 0., 0., 1., 0., 0., 0., 1.]
 }
@@ -33,7 +86,7 @@ fn project(m: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
         (m[3] * x + m[4] * y + m[5]) / d,
     ))
 }
-fn inverse(m: &[f64; 9]) -> Result<[f64; 9]> {
+fn inverse(m: &[f64; 9], renderer: EffectRenderer) -> Result<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = *m;
     let inv = [
         e * i - f * h,
@@ -47,10 +100,14 @@ fn inverse(m: &[f64; 9]) -> Result<[f64; 9]> {
         a * e - b * d,
     ];
     let det = a * inv[0] + b * inv[3] + c * inv[6];
+    let epsilon = match renderer {
+        EffectRenderer::Original => 1e-10,
+        EffectRenderer::Normalized => {
+            f64::EPSILON * ((a * inv[0]).abs() + (b * inv[3]).abs() + (c * inv[6]).abs())
+        }
+    };
     ensure!(
-        det.is_finite()
-            && det.abs()
-                > f64::EPSILON * ((a * inv[0]).abs() + (b * inv[3]).abs() + (c * inv[6]).abs()),
+        det.is_finite() && det.abs() > epsilon,
         "Text homography is singular"
     );
     Ok(inv.map(|v| v / det))
@@ -95,8 +152,19 @@ pub fn paint_into(
     page: &mut InkCanvas<'_>,
     r: &Region,
     effect: &TextEffect,
+    base: Vec<u8>,
+    occlusion: Option<&Raster>,
+) -> Result<Option<InkBounds>> {
+    paint_versioned(page, r, effect, base, occlusion, EffectRenderer::Normalized)
+}
+
+pub fn paint_versioned(
+    page: &mut InkCanvas<'_>,
+    r: &Region,
+    effect: &TextEffect,
     mut base: Vec<u8>,
     occlusion: Option<&Raster>,
+    renderer: EffectRenderer,
 ) -> Result<Option<InkBounds>> {
     ensure!(
         effect.matrix.iter().all(|x| x.is_finite())
@@ -114,17 +182,8 @@ pub fn paint_into(
             "Occlusion requires an 8-bit grayscale mask matching the page"
         );
     }
-    // A projective matrix and any nonzero scalar multiple describe the same mapping.
-    // Normalize the denominator row around the region's origin before horizon checks.
-    let scale = effect.matrix[6..]
-        .iter()
-        .copied()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max)
-        .copysign(effect.matrix[8]);
-    ensure!(scale != 0.0, "Text homography is singular");
-    let matrix = effect.matrix.map(|coefficient| coefficient / scale);
-    let inv = inverse(&matrix)?;
+    let matrix = renderer.matrix(effect.matrix)?;
+    let inv = inverse(&matrix, renderer)?;
     let rad = usize::from(effect.outline_px);
     let pad = rad + 1;
     let width = r.w as usize + 2 * pad;

@@ -1,8 +1,8 @@
 use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
 use anyhow::{Context, Result, ensure};
 use builder_render::{
-    ComposedPage, FontFace, InkBounds, InkCanvas, ReaderTextEvidence, paint_shell, raster::Raster,
-    require_visible_ink,
+    ComposedPage, EffectRenderer, FontFace, InkBounds, InkCanvas, ReaderTextEvidence, paint_shell,
+    raster::Raster, require_visible_ink,
 };
 use fontdue::{Font, FontSettings};
 use serde_json::{Value, json};
@@ -88,6 +88,7 @@ fn replay_region(
     font: &Typeface,
     painted: &mut InkCanvas<'_>,
     occlusion: Option<&Raster>,
+    renderer: EffectRenderer,
 ) -> Result<Option<InkBounds>> {
     let bounds = r.bounds_px;
     ensure!(
@@ -171,9 +172,10 @@ fn replay_region(
         }
     }
     if let (Some(raw), Some(effect)) = (base, &editable.effect) {
-        extent =
-            builder_render::paint_text_effect_into(painted, &editable, effect, raw, occlusion)?
-                .map(|[x, y, right, bottom]| (x, y, right, bottom));
+        extent = builder_render::paint_versioned_text_effect(
+            painted, &editable, effect, raw, occlusion, renderer,
+        )?
+        .map(|[x, y, right, bottom]| (x, y, right, bottom));
     }
     if !painted.records_support() {
         return Ok(None);
@@ -202,6 +204,7 @@ fn replay_mapped(
     fonts: &Fonts,
     r: &MappedRegion,
     painted: &mut InkCanvas<'_>,
+    renderer: EffectRenderer,
 ) -> Result<Option<InkBounds>> {
     let font = fonts.get(&r.font_sha256).context("Missing region font")?;
     ensure!(
@@ -218,7 +221,7 @@ fn replay_mapped(
     } else {
         None
     };
-    replay_region(r, font, painted, occlusion.as_ref())
+    replay_region(r, font, painted, occlusion.as_ref(), renderer)
         .with_context(|| format!("Region {}", r.region_id))
 }
 
@@ -227,6 +230,7 @@ pub(crate) fn visit_omitted_text(
     snapshot: &Snapshot,
     page: &ComposedPage,
     map: &Map,
+    renderer: EffectRenderer,
     visit: impl FnMut(&str, InkBounds, &Raster, [u32; 2]) -> Result<()>,
 ) -> Result<()> {
     let clean = Raster::load_verified(&snapshot.path(&page.clean)?, &page.clean_sha256)?;
@@ -251,7 +255,15 @@ pub(crate) fn visit_omitted_text(
         &clean,
         &layers,
         |index, target| {
-            replay_mapped(snapshot, &prefix, &fonts, &map.regions[index], target).map(|_| ())
+            replay_mapped(
+                snapshot,
+                &prefix,
+                &fonts,
+                &map.regions[index],
+                target,
+                renderer,
+            )
+            .map(|_| ())
         },
         visit,
     )
@@ -292,9 +304,34 @@ fn reader_language(map: &Map) -> Result<Value> {
     Ok(json!({"status":status,"script_conflicts":conflicts,"missing_evidence":missing_evidence}))
 }
 
-fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value> {
-    let prefix = model::revision_dir(p);
+fn check_page(
+    s: &Snapshot,
+    p: &ComposedPage,
+    fonts: &mut Fonts,
+) -> Result<(Value, EffectRenderer)> {
     let map = s.map(p)?;
+    let has_effects = map
+        .regions
+        .iter()
+        .any(|r| matches!(r.transform, model::Transform::Effect { .. }));
+    let declared = if has_effects {
+        map.effect_renderer
+    } else {
+        Some(EffectRenderer::Normalized)
+    };
+    EffectRenderer::verify_recorded(declared, |renderer| {
+        check_page_with(s, p, &map, fonts, renderer)
+    })
+}
+
+fn check_page_with(
+    s: &Snapshot,
+    p: &ComposedPage,
+    map: &Map,
+    fonts: &mut Fonts,
+    renderer: EffectRenderer,
+) -> Result<Value> {
+    let prefix = model::revision_dir(p);
     ensure!(
         map.schema_version == 1
             && map.page_id == p.id
@@ -351,7 +388,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
             model::match_hash(s, &name, model::field(&manifest, digest_key)?)?;
         }
     }
-    load_fonts(s, &map, fonts)?;
+    load_fonts(s, map, fonts)?;
     let mut canvas = Raster::load_verified(&s.path(&art_path)?, &map.art_sha256)?;
     ensure!(
         (canvas.info.width, canvas.info.height) == (p.width, p.height),
@@ -359,7 +396,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
     );
     let mut ids = HashSet::new();
     let mut ink_at_canvas_edge = Vec::new();
-    let language = reader_language(&map)?;
+    let language = reader_language(map)?;
     for (i, r) in map.regions.iter().enumerate() {
         ensure!(
             model::valid_id(&r.region_id) && ids.insert(&r.region_id),
@@ -392,7 +429,7 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
     );
     let mut support = vec![0; mask.pixels.len()];
     let replay = |r: &MappedRegion, painted: &mut InkCanvas<'_>| {
-        replay_mapped(s, &prefix, fonts, r, painted)
+        replay_mapped(s, &prefix, fonts, r, painted, renderer)
     };
     let mut ink_layers = Vec::with_capacity(map.regions.len());
     let mut painted = InkCanvas::full(&mut canvas, &mut support);
@@ -457,8 +494,12 @@ fn check_page(s: &Snapshot, p: &ComposedPage, fonts: &mut Fonts) -> Result<Value
 }
 
 pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
+    Ok(verify_with_renderers(s)?.0)
+}
+
+pub(crate) fn verify_with_renderers(s: &Snapshot) -> Result<(Value, Vec<EffectRenderer>)> {
     let mut fonts = Fonts::new();
-    let pages = s
+    let (pages, renderers): (Vec<_>, Vec<_>) = s
         .book
         .pages
         .iter()
@@ -467,7 +508,9 @@ pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
                 check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)),
             )
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .unzip();
     model::validated(s.finish())?;
     let language = if pages
         .iter()
@@ -482,11 +525,12 @@ pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
     } else {
         "screened"
     };
-    Ok(
+    Ok((
         json!({"schema_version":1,"status":"verified","book_sha256":builder_render::raster::sha(&s.book_bytes),
         "page_count":pages.len(),"pages":pages,
         "reader_language":{"status":language,"target_language":ReaderTextEvidence::TARGET_LANGUAGE}}),
-    )
+        renderers,
+    ))
 }
 pub fn verify(book_dir: &Path) -> Result<Value> {
     verify_snapshot(&Snapshot::open(book_dir)?)

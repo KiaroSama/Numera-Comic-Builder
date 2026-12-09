@@ -1,5 +1,5 @@
 use crate::{
-    ComposedPage, FontFace, InkBounds, InkCanvas, PageEvidence, PageInput,
+    ComposedPage, EffectRenderer, FontFace, InkBounds, InkCanvas, PageEvidence, PageInput,
     fonts::FontSet,
     lettering,
     output::Directory,
@@ -27,6 +27,7 @@ struct Revision<'a> {
     occlusions: Vec<Option<(PathBuf, String)>>,
     face_record: Vec<Value>,
     id: String,
+    versioned_effects: bool,
 }
 
 pub(crate) fn render_one(
@@ -36,6 +37,7 @@ pub(crate) fn render_one(
     p: &PageInput,
     fonts: &FontSet,
     evidence: &PageEvidence,
+    archived: Option<&crate::archived::ArchivedPage<'_>>,
 ) -> Result<ComposedPage> {
     let input = safe_asset(base, &p.art)?;
     let art_hash = file_sha(&input)?;
@@ -63,7 +65,7 @@ pub(crate) fn render_one(
         .regions
         .iter()
         .any(|region| !region.text.trim().is_empty());
-    let id = if p.regions.iter().any(|r| r.font_face.is_some()) {
+    let mut id = if p.regions.iter().any(|r| r.font_face.is_some()) {
         let renderer = if has_reader_text {
             "renderer-6-styled-reader-text"
         } else {
@@ -93,6 +95,23 @@ pub(crate) fn render_one(
             &fonts.get(FontFace::BarlowSemiboldItalic).hash,
         ))?)
     };
+    let parent = page_dir.make_dir("revisions")?;
+    let has_effects = p.regions.iter().any(|r| r.effect.is_some());
+    let mut saved;
+    let versioned_effects;
+    if let Some(source) = archived {
+        id = source.entry.revision.clone();
+        saved = parent.open_dir(&id)?;
+        versioned_effects = source.marker.is_some();
+    } else {
+        saved = parent.open_dir(&id)?;
+        // A saved unmarked revision must match the full output of a historical renderer.
+        versioned_effects = has_effects && saved.is_none();
+        if versioned_effects {
+            id = sha(&serde_json::to_vec(&(EffectRenderer::Normalized, &id))?);
+            saved = parent.open_dir(&id)?;
+        }
+    }
     let revision = Revision {
         page: p,
         fonts,
@@ -101,12 +120,31 @@ pub(crate) fn render_one(
         occlusions,
         face_record,
         id,
+        versioned_effects,
     };
-    let parent = page_dir.make_dir("revisions")?;
-    if let Some(dir) = parent.open_dir(&revision.id)? {
+    let declared = (versioned_effects || !has_effects).then_some(EffectRenderer::Normalized);
+    if let Some(dir) = saved {
         return (|| -> Result<ComposedPage> {
             fonts.verify_page(font_dir, p)?;
-            let entry = revision.check(&dir, false)?;
+            let renderer = if let Some(source) = archived {
+                let (entry, mode) = EffectRenderer::verify_recorded(declared, |mode| {
+                    revision.check(&source.dir, false, mode)
+                })?;
+                ensure!(
+                    &entry == source.entry,
+                    "Archived page differs from the book index"
+                );
+                Some(mode)
+            } else {
+                declared
+            };
+            let (entry, _) = EffectRenderer::verify_recorded(renderer, |mode| {
+                revision.check(&dir, false, mode)
+            })?;
+            ensure!(
+                archived.is_none_or(|source| &entry == source.entry),
+                "Destination contains a different archived edition"
+            );
             dir.ensure_attached()?;
             Ok(entry)
         })()
@@ -116,7 +154,19 @@ pub(crate) fn render_one(
     let stage = tempfile::tempdir_in(parent.path())?;
     let stage_name = stage.path().file_name().context("Missing stage name")?;
     let stage_dir = parent.open_dir(stage_name)?.context("Missing page stage")?;
-    let entry = revision.check(&stage_dir, true)?;
+    let entry = if let Some(source) = archived {
+        source.copy_verified(&stage_dir, p)?;
+        let (entry, _) = EffectRenderer::verify_recorded(declared, |mode| {
+            revision.check(&stage_dir, false, mode)
+        })?;
+        ensure!(
+            &entry == source.entry,
+            "Restored page differs from the book index"
+        );
+        entry
+    } else {
+        revision.check(&stage_dir, true, EffectRenderer::Normalized)?
+    };
     stage_dir.ensure_attached()?;
     drop(stage_dir);
     parent.publish_revision(stage.path(), &revision.id)?;
@@ -294,7 +344,12 @@ fn check_mask(dir: &Directory, w: u32, h: u32, mask: &[u8], stage: bool) -> Resu
 }
 
 impl Revision<'_> {
-    fn check(&self, dir: &Directory, stage: bool) -> Result<ComposedPage> {
+    fn check(
+        &self,
+        dir: &Directory,
+        stage: bool,
+        renderer: EffectRenderer,
+    ) -> Result<ComposedPage> {
         let p = self.page;
         let evidence = self.evidence;
         let revision = &self.id;
@@ -326,7 +381,7 @@ impl Revision<'_> {
                     .map(|asset| read_original(&layers, &occlusion_name, asset, stage))
                     .transpose()?;
                 let font = self.fonts.get(FontFace::for_region(r));
-                lettering::letter(target, r, font, n, occlusion.as_ref())
+                lettering::letter(target, r, font, n, occlusion.as_ref(), renderer)
             };
         let mut ink_layers = Vec::with_capacity(p.regions.len());
         let mut target = InkCanvas::full(&mut page, &mut mask);
@@ -365,10 +420,13 @@ impl Revision<'_> {
         let (_, lettered_sha256, lettered_pixels) =
             check_edition(dir, "lettered.png", &page, stage)?;
         let mask_sha = check_mask(&layers, w, h, &mask, stage)?;
-        let map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
+        let mut map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
             "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,
             "art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
             "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png","fonts":face_record});
+        if self.versioned_effects {
+            map["effect_renderer"] = json!(EffectRenderer::Normalized);
+        }
         let map_sha = check_json(dir, "text-map.json", &map, stage)?;
         let [csv_sha, md_sha] = check_sheets(dir, p, &map, stage)?;
         check_json(

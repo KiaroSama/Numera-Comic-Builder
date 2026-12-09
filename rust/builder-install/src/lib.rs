@@ -1,6 +1,7 @@
 //! Install and update product-owned files within an explicitly selected directory.
 mod manifests;
 mod transaction;
+mod work;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub use manifests::verify_plugins;
@@ -255,14 +256,13 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         if !locked_path_exists && (exists || mode != "install") {
             // Validate an unclaimed location before creating its persistent lock. If
             // another installer claimed it meanwhile, wait and rebuild the plan below.
-            let preflight = transaction::recover(destination, transaction::Recovery::Check)
-                .and_then(|pending| {
-                    if pending {
-                        Ok(())
-                    } else {
-                        plan_changes(destination, mode, &new_files).map(drop)
-                    }
-                });
+            let preflight = transaction::check(destination).and_then(|pending| {
+                if pending {
+                    Ok(())
+                } else {
+                    plan_changes(destination, mode, &new_files).map(drop)
+                }
+            });
             if let Err(error) = preflight
                 && !lock.try_exists()?
             {
@@ -273,48 +273,48 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
             fs::create_dir_all(destination)?;
         }
     }
-    let _lock = if !dry_run {
+    let mut lock = if !dry_run {
         Some(transaction::lock(destination)?)
     } else {
         None
     };
     if dry_run {
         ensure!(
-            !destination.join(transaction::JOURNAL).exists(),
+            !transaction::pending(destination)?,
             "Recovery required before dry run"
         );
     } else {
-        transaction::recover(destination, transaction::Recovery::Apply)?;
+        transaction::recover(
+            destination,
+            lock.as_mut().context("Missing installation lock")?,
+        )?;
     }
     let mut edits = plan_changes(destination, mode, &new_files)?;
     let result = json!({"operation":mode,"dry_run":dry_run,"changed_files":edits.iter().map(|e|e.path.to_owned()).collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION")});
     if dry_run {
         return Ok(result);
     }
-    let mut receipt_source = None;
-    if source.is_some() {
+    let receipt = if source.is_some() {
         let state = Installation {
             package: PACKAGE.into(),
             version: env!("CARGO_PKG_VERSION").into(),
             files: new_files,
         };
-        let mut file = tempfile::NamedTempFile::new_in(destination)?;
-        serde_json::to_writer_pretty(&mut file, &state)?;
-        file.write_all(b"\n")?;
-        file.flush()?;
-        payload.insert(RECEIPT.into(), file.path().to_path_buf());
-        receipt_source = Some(file);
-    }
+        let mut bytes = serde_json::to_vec_pretty(&state)?;
+        bytes.push(b'\n');
+        Some(bytes)
+    } else {
+        None
+    };
     let marker = target(destination, RECEIPT)?;
     let old_marker = if marker.is_file() {
         Some(digest(&marker)?)
     } else {
         None
     };
-    let new_marker = receipt_source
+    let new_marker = receipt
         .as_ref()
-        .map(|f| digest(f.path()))
-        .transpose()?;
+        .map(|bytes| hex::encode(Sha256::digest(bytes)));
     if old_marker != new_marker {
         edits.push(transaction::Change {
             path: RECEIPT.into(),
@@ -323,7 +323,14 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         });
     }
     if !edits.is_empty() {
-        transaction::commit(destination, &payload, edits).context("Package transaction failed")?;
+        transaction::commit(
+            destination,
+            lock.as_mut().context("Missing installation lock")?,
+            &payload,
+            receipt.as_deref(),
+            edits,
+        )
+        .context("Package transaction failed")?;
     }
     Ok(result)
 }

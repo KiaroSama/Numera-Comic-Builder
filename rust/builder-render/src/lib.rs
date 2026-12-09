@@ -1,4 +1,5 @@
 //! Render both editions from one immutable art page and atomically publish their index.
+mod archived;
 mod effects;
 mod fonts;
 use fonts::FontSet;
@@ -14,7 +15,10 @@ mod reader_text;
 pub use reader_text::ReaderTextEvidence;
 mod revision;
 mod text_sheets;
-pub use effects::{TextEffect, paint_into as paint_text_effect_into, render as paint_text_effect};
+pub use effects::{
+    EffectRenderer, TextEffect, paint_into as paint_text_effect_into,
+    paint_versioned as paint_versioned_text_effect, render as paint_text_effect,
+};
 pub use layout::{
     assemble_page_assets, lock_layout, lock_layout_after, prepare_layout, prepare_reference_source,
 };
@@ -117,7 +121,7 @@ struct PageEvidence {
     #[serde(default)]
     beat_ids: Vec<String>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct ComposedPage {
     pub id: String,
     pub title: String,
@@ -167,11 +171,22 @@ fn valid_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 fn atomic_json(dir: &Directory, name: &str, value: &impl Serialize) -> Result<()> {
+    atomic_write(dir, name, |file| {
+        serde_json::to_writer_pretty(&mut *file, value)?;
+        writeln!(file)?;
+        Ok(())
+    })
+}
+
+fn atomic_write(
+    dir: &Directory,
+    name: &str,
+    write: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<()> {
     dir.ensure_attached()?;
     dir.regular_file_exists(name)?;
     let mut f = tempfile::NamedTempFile::new_in(dir.path())?;
-    serde_json::to_writer_pretty(&mut f, value)?;
-    writeln!(f)?;
+    write(f.as_file_mut())?;
     f.as_file().sync_all()?;
     dir.ensure_attached()?;
     f.persist(dir.path().join(name))?;
@@ -199,6 +214,7 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
         ensure!(ids.insert(&p.id), "Duplicate page id {}", p.id);
     }
+    let source_archive = archived::Archive::open(&path, base, &input, &raw)?;
     let out = Directory::output(out)?;
     let _lock = out.lock()?;
     let pages = out.make_dir("pages")?;
@@ -209,9 +225,22 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     for (i, p) in input.pages.iter().enumerate() {
         let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
         let page_dir = pages.make_dir(&p.id)?;
+        let archived = source_archive
+            .as_ref()
+            .map(|a| a.page(i, p, &raw["pages"][i]))
+            .transpose()?
+            .flatten();
         entries.push(
-            revision::render_one(base, &page_dir, &font_dir, p, &fonts, &evidence)
-                .with_context(|| format!("Compose page {}", p.id))?,
+            revision::render_one(
+                base,
+                &page_dir,
+                &font_dir,
+                p,
+                &fonts,
+                &evidence,
+                archived.as_ref(),
+            )
+            .with_context(|| format!("Compose page {}", p.id))?,
         );
     }
     for e in &entries {
@@ -226,6 +255,16 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
             .context("Missing composed page revision")?;
         atomic_json(&page_dir, "current.json", &json!({"revision":e.revision}))?;
         revision.ensure_attached()?;
+    }
+    if let Some(archive) = &source_archive
+        && let Some(bytes) = archive.exact_index(&entries)
+    {
+        font_dir.ensure_attached()?;
+        pages.ensure_attached()?;
+        return atomic_write(&out, "book.json", |f| {
+            f.write_all(bytes)?;
+            Ok(())
+        });
     }
     let mut editable = Vec::with_capacity(entries.len());
     for (i, (source, page)) in input.pages.iter().zip(&entries).enumerate() {

@@ -238,3 +238,5 @@ jobs:
           "$cli" --project "$work" --json import --input "$work/illustrated.html"
           "$cli" --project "$work" --json inspect |
             jq -e '.source.pages[0] | any(.spans[]; .transcription == "Chapter seven") and (.review_regions | length == 1)'
+      - name: Verify interrupted installs and a destination on two filesystems
+        run: bash .github/scripts/test-interrupted-install.sh --mounted-bin
