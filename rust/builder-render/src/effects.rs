@@ -115,6 +115,10 @@ fn inverse(m: &[f64; 9], renderer: EffectRenderer) -> Result<[f64; 9]> {
 fn sample(mask: &[u8], width: usize, height: usize, x: f64, y: f64) -> u8 {
     let x = x - 0.5;
     let y = y - 0.5;
+    // The neighboring pixel can still contribute when the floor is one pixel outside.
+    if !(-1.0..width as f64).contains(&x) || !(-1.0..height as f64).contains(&y) {
+        return 0;
+    }
     let ix = x.floor() as i64;
     let iy = y.floor() as i64;
     let dx = x - ix as f64;
@@ -297,4 +301,37 @@ pub fn paint_versioned(
         r.id
     );
     Ok(any.then_some(coverage))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample;
+
+    #[test]
+    fn bilinear_sampling_preserves_border_weights_and_ignores_outside_points() {
+        let mask = [200; 4];
+        for (x, y, expected) in [
+            (0.5, 0.5, 200),
+            (-0.25, 0.5, 50),
+            (2.25, 0.5, 50),
+            (0.5, -0.25, 50),
+            (0.5, 2.25, 50),
+            (0.0, 0.0, 50),
+            (2.0, 2.0, 50),
+        ] {
+            assert_eq!(sample(&mask, 2, 2, x, y), expected, "({x}, {y})");
+        }
+        for outside in [
+            -0.5,
+            2.5,
+            -f64::MAX,
+            f64::MAX,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(sample(&mask, 2, 2, outside, 0.5), 0);
+            assert_eq!(sample(&mask, 2, 2, 0.5, outside), 0);
+        }
+    }
 }

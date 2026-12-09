@@ -9,7 +9,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -40,7 +39,10 @@ impl Archive {
     ) -> Result<Option<Self>> {
         if manifest.file_name().and_then(|s| s.to_str()) != Some("composition.json")
             || !input.pages.iter().any(|p| {
-                p.art.starts_with("pages/") && p.regions.iter().any(|r| r.effect.is_some())
+                p.art
+                    .strip_prefix(&format!("pages/{}/revisions/", p.id))
+                    .and_then(|path| path.strip_suffix("/art.png"))
+                    .is_some_and(|revision| !revision.is_empty() && !revision.contains('/'))
             })
             || !base.join("bundle.json").try_exists()?
         {
@@ -174,26 +176,31 @@ pub(crate) struct ArchivedPage<'a> {
 }
 
 impl ArchivedPage<'_> {
-    pub fn copy_verified(&self, target: &Directory, page: &PageInput) -> Result<()> {
+    pub fn verify_files(&self, page: &PageInput, target: Option<&Directory>) -> Result<()> {
         let layers = self
             .dir
             .open_dir("layers")?
             .context("Missing archived layers")?;
-        let target_layers = target.make_dir("layers")?;
-        let file = |source: &Directory, dest: &Directory, sub: &str, name: &str| -> Result<()> {
-            let path = format!("{}/{sub}{name}", self.prefix);
-            let expected = self
-                .hashes
-                .get(&path)
-                .with_context(|| format!("Missing archived digest for {path}"))?;
-            let mut input = source.read(name)?;
-            let mut output = dest.create_file(name)?;
-            let found = raster::copy_hash(&mut input, &mut output)?;
-            ensure!(&found == expected, "Archived bytes differ for {path}");
-            output.flush()?;
-            output.sync_all()?;
-            Ok(())
-        };
+        let target_layers = target.map(|dir| dir.make_dir("layers")).transpose()?;
+        let file =
+            |source: &Directory, dest: Option<&Directory>, sub: &str, name: &str| -> Result<()> {
+                let path = format!("{}/{sub}{name}", self.prefix);
+                let expected = self
+                    .hashes
+                    .get(&path)
+                    .with_context(|| format!("Missing archived digest for {path}"))?;
+                let input = source.read(name)?;
+                let found = if let Some(dest) = dest {
+                    let mut output = dest.create_file(name)?;
+                    let digest = raster::copy_hash(input, &mut output)?;
+                    output.sync_all()?;
+                    digest
+                } else {
+                    raster::reader_sha(input)?
+                };
+                ensure!(&found == expected, "Archived bytes differ for {path}");
+                Ok(())
+            };
         for name in [
             "art.png",
             "clean.png",
@@ -206,18 +213,20 @@ impl ArchivedPage<'_> {
         ] {
             file(&self.dir, target, "", name)?;
         }
-        file(&layers, &target_layers, "layers/", "text-mask.png")?;
+        file(&layers, target_layers.as_ref(), "layers/", "text-mask.png")?;
         for r in &page.regions {
             if r.effect.as_ref().is_some_and(|e| e.occlusion.is_some()) {
                 file(
                     &layers,
-                    &target_layers,
+                    target_layers.as_ref(),
                     "layers/",
                     &format!("{}-occlusion.png", r.id),
                 )?;
             }
         }
-        target_layers.ensure_attached()?;
-        Ok(())
+        if let Some(target_layers) = target_layers {
+            target_layers.ensure_attached()?;
+        }
+        layers.ensure_attached()
     }
 }

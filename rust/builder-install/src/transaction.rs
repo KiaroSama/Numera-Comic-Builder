@@ -6,6 +6,16 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[path = "working_copy.rs"]
+mod copies;
+use copies::WorkingCopy;
+
+#[derive(Default)]
+struct Preflight {
+    restore_bytes: bool,
+    copies: BTreeMap<usize, String>,
+}
+
 pub(crate) const JOURNAL: &str = ".numera-transaction.json";
 pub(crate) const LOCK: &str = ".numera-installer.lock";
 const WRITING: &str = "writing";
@@ -17,7 +27,7 @@ pub(crate) struct Change {
     pub new: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Eq, PartialEq)]
 pub(crate) struct Journal {
     pub(super) stage: String,
     changes: Vec<Change>,
@@ -82,7 +92,7 @@ impl Journal {
     fn reserve_copies(&mut self, root: &Path, id: String) -> Result<()> {
         for (i, change) in self.changes.iter().enumerate() {
             ensure!(
-                !work::copy_at(root, &change.path, &id, i)?.try_exists()?,
+                WorkingCopy::at(root, &change.path, &id, i)?.unallocated()?,
                 "Installer working path already exists"
             );
         }
@@ -90,7 +100,8 @@ impl Journal {
         Ok(())
     }
 
-    fn preflight(&self, root: &Path, private_stage: bool) -> Result<()> {
+    fn preflight(&self, root: &Path, private_stage: bool) -> Result<Preflight> {
+        let mut result = Preflight::default();
         self.validate()?;
         let stage = target(root, &self.stage)?;
         ensure!(stage.is_dir(), "Missing rollback data");
@@ -105,6 +116,7 @@ impl Journal {
                     e.path
                 );
                 if let Some(expected) = &e.old {
+                    result.restore_bytes = true;
                     let backup = target(&stage, &format!("old-{i}"))?;
                     ensure!(
                         backup.is_file() && digest(&backup)? == *expected,
@@ -113,31 +125,49 @@ impl Journal {
                     );
                 }
             }
-            if let Some(id) = &self.copy_id {
-                let copy = work::copy_at(root, &e.path, id, i)?;
-                if copy.try_exists()? {
-                    let mut matches = false;
-                    for (prefix, expected) in [("old", &e.old), ("new", &e.new)] {
-                        if let Some(expected) = expected {
-                            let snapshot = target(&stage, &format!("{prefix}-{i}"))?;
-                            if snapshot.is_file()
-                                && digest(&snapshot)? == *expected
-                                && work::same_prefix(&copy, &snapshot)?
-                            {
-                                matches = true;
-                                break;
-                            }
-                        }
-                    }
-                    ensure!(
-                        matches,
-                        "An installer working copy was modified: {}",
-                        e.path
-                    );
-                }
+            if let Some(id) = &self.copy_id
+                && let Some(hash) = WorkingCopy::at(root, &e.path, id, i)?.observe(&stage, i, e)?
+            {
+                result.copies.insert(i, hash);
             }
         }
-        Ok(())
+        Ok(result)
+    }
+
+    fn finish_rollback(
+        &self,
+        root: &Path,
+        private_stage: bool,
+        preflight: &Preflight,
+    ) -> Result<()> {
+        if let Some(id) = &self.copy_id {
+            let copies = self
+                .changes
+                .iter()
+                .enumerate()
+                .map(|(i, e)| WorkingCopy::at(root, &e.path, id, i))
+                .collect::<Result<Vec<_>>>()?;
+            // Complete every claim before destroying evidence or changing a live target.
+            for (i, copy) in copies.iter().enumerate() {
+                copy.claim(preflight.copies.get(&i).map(String::as_str))?;
+            }
+            for (i, copy) in copies.iter().enumerate() {
+                copy.retire(preflight.copies.get(&i).map(String::as_str))?;
+            }
+        }
+        for (i, e) in self.changes.iter().enumerate().rev() {
+            let live = current(&target(root, &e.path)?)?;
+            ensure!(
+                live == e.old || live == e.new,
+                "A file changed outside the installer: {}",
+                e.path
+            );
+            if live != e.old {
+                self.replace(root, i, "old", e.old.as_deref())?;
+            }
+        }
+        fs::remove_file(target(root, JOURNAL)?)?;
+        self.retire_stage(root, private_stage)
     }
 
     fn replace(&self, root: &Path, i: usize, prefix: &str, hash: Option<&str>) -> Result<()> {
@@ -236,6 +266,14 @@ pub(crate) fn pending(root: &Path) -> Result<bool> {
 }
 
 pub(crate) fn recover(root: &Path, lock: &mut File) -> Result<()> {
+    recover_with(root, lock, work::Record::save)
+}
+
+fn recover_with(
+    root: &Path,
+    lock: &mut File,
+    reserve: impl FnOnce(&Path, &mut File, Journal) -> Result<work::Record>,
+) -> Result<()> {
     let active = published(root)?;
     let record = match work::Reservation::find(root, lock)? {
         Some(work::Reservation::Draft(dir, id)) => {
@@ -255,14 +293,6 @@ pub(crate) fn recover(root: &Path, lock: &mut File) -> Result<()> {
     let Some(mut journal) = active else {
         if let Some(record) = record {
             record.journal.validate()?;
-            for e in &record.journal.changes {
-                let live = current(&target(root, &e.path)?)?;
-                ensure!(
-                    live == e.old || live == e.new,
-                    "A file changed outside the installer: {}",
-                    e.path
-                );
-            }
             record
                 .journal
                 .retire_stage(root, record.private_stage(root))?;
@@ -271,39 +301,31 @@ pub(crate) fn recover(root: &Path, lock: &mut File) -> Result<()> {
         return Ok(());
     };
     journal.validate()?;
-    let record = if let Some(record) = record {
+    let (record, preflight) = if let Some(record) = record {
         ensure!(
             record.journal.stage == journal.stage
                 && record.journal.changes == journal.changes
                 && (journal.copy_id.is_none() || record.journal.copy_id == journal.copy_id),
             "Installation journal differs from its workspace record"
         );
-        record.journal.preflight(root, record.private_stage(root))?;
-        record
+        let preflight = record.journal.preflight(root, record.private_stage(root))?;
+        (record, preflight)
     } else {
         ensure!(
             journal.copy_id.is_none(),
             "Published transaction is missing its workspace record"
         );
-        journal.preflight(root, false)?;
-        journal.reserve_copies(root, work::new_id())?;
-        work::Record::save(root, lock, journal)?
-    };
-    let journal = &record.journal;
-    for (i, e) in journal.changes.iter().enumerate().rev() {
-        let live = current(&target(root, &e.path)?)?;
-        ensure!(
-            live == e.old || live == e.new,
-            "A file changed outside the installer: {}",
-            e.path
-        );
-        work::retire_copy(&work::copy_at(root, &e.path, journal.id()?, i)?)?;
-        if live != e.old {
-            journal.replace(root, i, "old", e.old.as_deref())?;
+        let preflight = journal.preflight(root, false)?;
+        if !preflight.restore_bytes {
+            // Previous first-install journals can reclaim a full filesystem using only deletions.
+            return journal.finish_rollback(root, false, &preflight);
         }
-    }
-    fs::remove_file(target(root, JOURNAL)?)?;
-    journal.retire_stage(root, record.private_stage(root))?;
+        journal.reserve_copies(root, work::new_id())?;
+        (reserve(root, lock, journal)?, preflight)
+    };
+    record
+        .journal
+        .finish_rollback(root, record.private_stage(root), &preflight)?;
     record.clear()
 }
 

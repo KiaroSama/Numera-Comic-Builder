@@ -122,20 +122,22 @@ pub(crate) fn render_one(
     };
     let declared = (versioned_effects || !has_effects).then_some(EffectRenderer::Normalized);
     if let Some(dir) = saved {
+        let renderer = if let Some(source) = archived {
+            source.verify_files(p, None)?;
+            let (entry, mode) = EffectRenderer::verify_recorded(declared, |mode| {
+                revision.check(&source.dir, false, mode)
+            })
+            .context("Verify archived page against its rendered evidence")?;
+            ensure!(
+                &entry == source.entry,
+                "Archived page differs from the book index"
+            );
+            Some(mode)
+        } else {
+            declared
+        };
         return (|| -> Result<ComposedPage> {
             fonts.verify_page(font_dir, p)?;
-            let renderer = if let Some(source) = archived {
-                let (entry, mode) = EffectRenderer::verify_recorded(declared, |mode| {
-                    revision.check(&source.dir, false, mode)
-                })?;
-                ensure!(
-                    &entry == source.entry,
-                    "Archived page differs from the book index"
-                );
-                Some(mode)
-            } else {
-                declared
-            };
             let (entry, _) = EffectRenderer::verify_recorded(renderer, |mode| {
                 revision.check(&dir, false, mode)
             })?;
@@ -153,7 +155,7 @@ pub(crate) fn render_one(
     let stage_name = stage.path().file_name().context("Missing stage name")?;
     let stage_dir = parent.open_dir(stage_name)?.context("Missing page stage")?;
     let entry = if let Some(source) = archived {
-        source.copy_verified(&stage_dir, p)?;
+        source.verify_files(p, Some(&stage_dir))?;
         let (entry, _) = EffectRenderer::verify_recorded(declared, |mode| {
             revision.check(&stage_dir, false, mode)
         })?;

@@ -137,9 +137,9 @@ fn original_and_normalized_unmarked_books_retain_their_exact_editions() -> Resul
         let proof = verify(&book)?;
         assert_eq!(proof["book_sha256"], sha(&original), "{case}");
         let approved = require_publication_approval(&root, &book)?;
-        let mut visible = 0;
+        let mut visited = Vec::new();
         approved.visit_omitted_text(0, |id, _, raster, origin| {
-            visible += 1;
+            visited.push(id.to_owned());
             if id == "line" && case.ends_with("overlap") {
                 assert_eq!(origin, [0, 0]);
                 assert_eq!(
@@ -150,7 +150,14 @@ fn original_and_normalized_unmarked_books_retain_their_exact_editions() -> Resul
             }
             Ok(())
         })?;
-        assert!(visible > 0);
+        assert!(!visited.is_empty());
+        if case.ends_with("overlap") {
+            assert_eq!(
+                visited.iter().filter(|id| id.as_str() == "line").count(),
+                1,
+                "{case}: {visited:?}"
+            );
+        }
         check_archives(&root, &original, &approved, case)?;
         drop(approved);
         compose(&root.join("plan.json"), &book)?;

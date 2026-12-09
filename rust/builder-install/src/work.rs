@@ -63,17 +63,66 @@ fn frame(journal: &Journal) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+pub(super) fn regular(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.file_type().is_file(),
+                "Expected a regular installer file at {}",
+                path.display()
+            );
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn open_regular(path: &Path) -> Result<File> {
+    ensure!(
+        regular(path)?,
+        "Missing installer file at {}",
+        path.display()
+    );
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        File::from(open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file = File::open(path)?;
+    ensure!(
+        file.metadata()?.file_type().is_file(),
+        "Expected a regular installer file at {}",
+        path.display()
+    );
+    Ok(file)
+}
+
 fn draft_matches(path: &Path, id: &str) -> Result<bool> {
     let header = header(id);
     let mut observed = Vec::new();
-    File::open(path)?
+    open_regular(path)?
         .take(header.len() as u64)
         .read_to_end(&mut observed)?;
     Ok(header.starts_with(&observed))
 }
 
 fn read_frame(path: &Path, id: &str) -> Result<Journal> {
-    let mut file = File::open(path)?;
+    let mut file = open_regular(path)?;
     let len = file
         .metadata()?
         .len()
@@ -123,16 +172,23 @@ impl Reservation {
             {
                 continue;
             }
-            let dir = entry.path();
+            let dir = target(root, name)?;
             let ready = target(&dir, RECORD)?;
             let draft = target(&dir, DRAFT)?;
-            let current = if ready.try_exists()? {
+            let has_ready = regular(&ready)?;
+            let has_draft = regular(&draft)?;
+            ensure!(
+                !(has_ready && has_draft),
+                "Conflicting installer reservation markers in {}",
+                dir.display()
+            );
+            let current = if has_ready {
                 let journal = read_frame(&ready, id)?;
                 Self::Ready(Record {
                     journal,
                     directory: dir,
                 })
-            } else if draft.try_exists()? {
+            } else if has_draft {
                 ensure!(
                     draft_matches(&draft, id)?,
                     "Unrecognized installer reservation content"
@@ -155,7 +211,7 @@ impl Reservation {
 
     pub fn clear_draft(directory: &Path, id: &str) -> Result<()> {
         let draft = target(directory, DRAFT)?;
-        if draft.try_exists()? {
+        if regular(&draft)? {
             ensure!(
                 draft_matches(&draft, id)?,
                 "Unrecognized installer reservation content"
@@ -201,7 +257,13 @@ impl Record {
     }
 
     pub fn clear(self) -> Result<()> {
-        fs::remove_file(target(&self.directory, RECORD)?)?;
+        let ready = target(&self.directory, RECORD)?;
+        ensure!(
+            read_frame(&ready, self.journal.id()?)? == self.journal,
+            "Installer reservation changed before cleanup at {}",
+            ready.display()
+        );
+        fs::remove_file(ready)?;
         remove_empty(&self.directory)
     }
 }
@@ -266,29 +328,30 @@ pub(crate) fn copy_verified(from: &Path, to: &Path, expected: &str) -> Result<()
     Ok(())
 }
 
-pub(crate) fn same_prefix(part: &Path, whole: &Path) -> Result<bool> {
-    let mut part = File::open(part)?;
-    let mut whole = File::open(whole)?;
+pub(super) fn prefix_digest(part: &mut File, complete: &Path) -> Result<Option<String>> {
+    part.seek(SeekFrom::Start(0))?;
+    let mut whole = open_regular(complete)?;
     if part.metadata()?.len() > whole.metadata()?.len() {
-        return Ok(false);
+        return Ok(None);
     }
+    let mut hash = Sha256::new();
     let mut a = [0; 16 * 1024];
     let mut b = [0; 16 * 1024];
     loop {
         let n = part.read(&mut a)?;
         if n == 0 {
-            return Ok(true);
+            return Ok(Some(hex::encode(hash.finalize())));
         }
         whole.read_exact(&mut b[..n])?;
         if a[..n] != b[..n] {
-            return Ok(false);
+            return Ok(None);
         }
+        hash.update(&a[..n]);
     }
 }
 
-pub(crate) fn retire_copy(path: &Path) -> Result<()> {
-    if path.try_exists()? {
-        fs::remove_file(path)?;
-    }
-    Ok(())
+pub(super) fn verified_digest(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    hash_reader(open_regular(path)?, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
 }

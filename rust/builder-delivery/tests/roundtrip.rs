@@ -158,3 +158,95 @@ fn legacy_editable_manifest_restores_relative_assets_manual_mode_and_page_links(
     support::approve(root, &rebuilt)?;
     Ok(())
 }
+
+#[test]
+fn effect_free_editable_books_retain_the_index_and_each_unchanged_page() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let book = fixture(root)?;
+    let input = root.join("composition.json");
+    let mut plan = json_file(&input)?;
+    let mut first = plan["pages"][0].clone();
+    first["regions"].as_array_mut().unwrap().truncate(1);
+    fs::create_dir(root.join("pages"))?;
+    fs::copy(root.join("original.png"), root.join("pages/portrait.png"))?;
+    first["art"] = json!("pages/portrait.png");
+    // An authored composition may sit beside an unrelated bundle index.
+    fs::write(root.join("bundle.json"), b"{}")?;
+    let mut second = first.clone();
+    second["id"] = json!("p2");
+    plan["pages"] = json!([first, second]);
+    fs::write(&input, serde_json::to_vec(&plan)?)?;
+    compose(&input, &book)?;
+    let captured = fs::read(book.join("book.json"))?;
+    let old: Value = serde_json::from_slice(&captured)?;
+    let approval = support::approve(root, &book)?;
+    let archive = root.join("plain.zip");
+    bundle(&approval, &archive, "editable")?;
+    let files = root.join("extracted");
+    zip::ZipArchive::new(File::open(archive)?)?.extract(&files)?;
+    let editable = files.join("composition.json");
+    let restored = root.join("restored");
+    compose(&editable, &restored)?;
+    assert_eq!(fs::read(restored.join("book.json"))?, captured);
+    assert_eq!(verify(&restored)?["page_count"], 2);
+    assert_eq!(
+        builder_delivery::publication_status(root, &restored)?["status"],
+        "needs_review"
+    );
+    let mut revised = json_file(&editable)?;
+    revised["pages"][1]["regions"][0]["text"] = json!("Wait.");
+    fs::write(&editable, serde_json::to_vec(&revised)?)?;
+    compose(&editable, &restored)?;
+    let updated = json_file(&restored.join("book.json"))?;
+    assert_eq!(updated["pages"][0], old["pages"][0]);
+    assert_ne!(updated["pages"][1]["revision"], old["pages"][1]["revision"]);
+    assert_ne!(
+        updated["pages"][1]["lettered_sha256"],
+        old["pages"][1]["lettered_sha256"]
+    );
+    verify(&restored)?;
+    Ok(())
+}
+
+#[test]
+fn existing_revisions_check_the_same_archive_bytes_as_a_fresh_restore() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let book = fixture(root)?;
+    let approval = support::approve(root, &book)?;
+    let archive = root.join("book.zip");
+    bundle(&approval, &archive, "editable")?;
+    let files = root.join("extracted");
+    zip::ZipArchive::new(File::open(archive)?)?.extract(&files)?;
+    let editable = files.join("composition.json");
+    let restored = root.join("restored");
+    compose(&editable, &restored)?;
+    let index = restored.join("book.json");
+    let original = fs::read(&index)?;
+    let model: Value = serde_json::from_slice(&original)?;
+    let map = model["pages"][0]["text_map"].as_str().unwrap();
+    for name in ["manifest.json", "index-entry.json"] {
+        let source = files.join(map).with_file_name(name);
+        let destination = restored.join(map).with_file_name(name);
+        let unchanged = fs::read(&source)?;
+        let mut revised = unchanged.clone();
+        revised.push(b'\n');
+        fs::write(&source, &revised)?;
+        for out in [&restored, &root.join("fresh")] {
+            let error = compose(&editable, out).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("Archived bytes differ"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(fs::read(&index)?, original);
+        assert_eq!(fs::read(&destination)?, unchanged);
+        assert!(!root.join("fresh/book.json").exists());
+        fs::write(&source, &unchanged)?;
+    }
+    compose(&editable, &restored)?;
+    assert_eq!(fs::read(index)?, original);
+    verify(&restored)?;
+    Ok(())
+}
