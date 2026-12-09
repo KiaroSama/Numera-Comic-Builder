@@ -69,11 +69,7 @@ jobs:
         run: bash .github/scripts/test-release-policy.sh
       - name: Parse the Windows signing script
         shell: pwsh
-        run: |
-          $tokens = $null
-          $errors = $null
-          $null = [Management.Automation.Language.Parser]::ParseFile("$env:GITHUB_WORKSPACE/.github/scripts/sign-release-windows.ps1", [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { throw ($errors -join "`n") }
+        run: ./.github/scripts/test-release-syntax.ps1
 
   workspace:
     name: Rust workspace (${{ matrix.platform }})

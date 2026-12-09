@@ -20,4 +20,4 @@ jobs:
       - name: Scan Rust and workflow files
         run: |
           semgrep scan --config p/rust --config p/github-actions \
-            --strict --error --metrics=off --disable-version-check rust .github/workflows
+            --strict --error --verbose --metrics=off --disable-version-check rust .github/workflows
