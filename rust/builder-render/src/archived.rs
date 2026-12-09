@@ -63,8 +63,11 @@ impl Archive {
         );
         let book: Book = serde_json::from_slice(&book_bytes)?;
         ensure!(book.schema_version == 1, "Unsupported archived book format");
-        let input_unchanged = packet.asset_sha256.get("composition.json")
-            == Some(&raster::file_sha(manifest)?)
+        let expected_input = packet
+            .asset_sha256
+            .get("composition.json")
+            .context("Missing archived composition digest")?;
+        let input_unchanged = expected_input == &raster::file_sha(manifest)?
             && book.composition.as_ref().is_none_or(|v| v == raw)
             && book.title == input.title
             && book.reading_direction == input.reading_direction
@@ -79,12 +82,12 @@ impl Archive {
         }))
     }
 
-    pub fn page<'a>(
-        &'a self,
+    pub fn page(
+        &self,
         index: usize,
         page: &PageInput,
         raw: &Value,
-    ) -> Result<Option<ArchivedPage<'a>>> {
+    ) -> Result<Option<ArchivedPage<'_>>> {
         let Some(entry) = self
             .book
             .pages
@@ -112,9 +115,7 @@ impl Archive {
                 .composition
                 .as_ref()
                 .and_then(|v| v["pages"].as_array())
-                .is_some_and(|pages| {
-                    pages.get(index) == Some(raw) || pages.iter().any(|old| old == raw)
-                });
+                .is_some_and(|pages| pages.get(index) == Some(raw) || pages.contains(raw));
             if !matches_page {
                 return Ok(None);
             }
@@ -126,7 +127,12 @@ impl Archive {
                 .filter_map(|r| r.effect.as_ref()?.occlusion.as_deref()),
         ) {
             let hash = raster::file_sha(&safe_asset(&self.root, input)?)?;
-            if self.packet.asset_sha256.get(input) != Some(&hash) {
+            let expected = self
+                .packet
+                .asset_sha256
+                .get(input)
+                .with_context(|| format!("Missing archived digest for {input}"))?;
+            if expected != &hash {
                 return Ok(None);
             }
         }

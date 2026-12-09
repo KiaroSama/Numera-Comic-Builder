@@ -53,6 +53,14 @@ fn check_archives(
         }
     }
     if case == "norm-overlap" {
+        let mut invalid = read(&composition)?;
+        invalid["pages"][0]["regions"][0]["id"] = Value::from("invalid name");
+        fs::write(&composition, serde_json::to_vec_pretty(&invalid)?)?;
+        let output = root.join("invalid-name");
+        let error = compose(&composition, &output).unwrap_err();
+        assert!(format!("{error:#}").contains("Invalid or duplicate region id"));
+        assert!(!output.exists());
+        fs::copy(root.join("previous-composition.json"), &composition)?;
         let mut edited = read(&composition)?;
         edited["pages"][0]["regions"][0]["text"] = Value::from("New line");
         fs::write(&composition, serde_json::to_vec_pretty(&edited)?)?;
@@ -75,13 +83,27 @@ fn check_archives(
         let old_map = index["pages"][0]["text_map"]
             .as_str()
             .context("Missing map")?;
+        let path = extracted.join("bundle.json");
+        let mut partial = read(&path)?;
+        let art = old_map.replace("text-map.json", "art.png");
+        assert!(
+            partial["asset_sha256"]
+                .as_object_mut()
+                .context("Missing digests")?
+                .remove(&art)
+                .is_some()
+        );
+        fs::write(&path, serde_json::to_vec(&partial)?)?;
+        let output = root.join("partial");
+        assert!(compose(&composition, &output).is_err());
+        assert!(!output.join("book.json").exists());
+        fs::copy(root.join("previous-bundle.json"), &path)?;
         let manifest = extracted.join(old_map).with_file_name("manifest.json");
         let mut m = read(&manifest)?;
         m["changed_pixels"] = Value::from(1);
         let bytes = serde_json::to_vec(&m)?;
         fs::write(&manifest, &bytes)?;
         // Rehash the invalid record in the packet. Its rendered proof still fails.
-        let path = extracted.join("bundle.json");
         let mut packet = read(&path)?;
         let key = old_map.replace("text-map.json", "manifest.json");
         packet["asset_sha256"][key] = Value::from(sha(&bytes));

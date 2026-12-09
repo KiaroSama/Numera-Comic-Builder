@@ -6,14 +6,12 @@ use crate::{
     raster::{Raster, file_sha, reader_sha, sha, write_mask},
     require_visible_ink, safe_asset,
     text_sheets::write_text_sheets,
-    valid_id,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
     fs::File,
     io::{self, BufReader, BufWriter, Seek, Write},
     path::{Path, PathBuf},
@@ -174,13 +172,7 @@ pub(crate) fn render_one(
 }
 
 fn validate_regions(p: &PageInput, width: u32, height: u32) -> Result<()> {
-    let mut ids = HashSet::new();
     for r in &p.regions {
-        ensure!(
-            valid_id(&r.id) && ids.insert(&r.id),
-            "Invalid or duplicate region id {}",
-            r.id
-        );
         ensure!(
             r.w > 0
                 && r.h > 0

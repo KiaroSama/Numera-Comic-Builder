@@ -213,6 +213,14 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     for p in &input.pages {
         ensure!(valid_id(&p.id), "Invalid page id {}", p.id);
         ensure!(ids.insert(&p.id), "Duplicate page id {}", p.id);
+        let mut region_ids = HashSet::new();
+        for r in &p.regions {
+            ensure!(
+                valid_id(&r.id) && region_ids.insert(&r.id),
+                "Invalid or duplicate region id {}",
+                r.id
+            );
+        }
     }
     let source_archive = archived::Archive::open(&path, base, &input, &raw)?;
     let out = Directory::output(out)?;
