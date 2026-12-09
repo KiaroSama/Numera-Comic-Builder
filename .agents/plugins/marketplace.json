@@ -16,7 +16,7 @@
       },
       "category": "Productivity",
       "description": "Build English comics from novels with a CLI, source-backed characters, varied manga layouts, visual art review, color openings and editable lettering.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     }
   ]
 }

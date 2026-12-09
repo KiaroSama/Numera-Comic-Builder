@@ -42,7 +42,17 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             let gpu = builder_gpu::doctor();
             #[cfg(not(feature = "gpu"))]
             let gpu = json!({"status":"feature_disabled","selected":"cpu"});
-            json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"device":gpu,"host":{"planning":"requires_host","ocr":"requires_host","image_generation":"requires_host","live_model_identity":"unknown"},"editions":["lettered","clean"]})
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "publisher": env!("CARGO_PKG_AUTHORS"),
+                "source_repository": env!("CARGO_PKG_REPOSITORY"),
+                "source_commit": option_env!("NUMERA_SOURCE_COMMIT"),
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "device": gpu,
+                "host": {"planning":"requires_host","ocr":"requires_host","image_generation":"requires_host","live_model_identity":"unknown"},
+                "editions": ["lettered", "clean"]
+            })
         }
         Command::Cast { action } => match action {
             args::CastAction::ReferencePlan { manifest } => {

@@ -191,6 +191,7 @@ pub enum Command {
 }
 #[derive(Subcommand)]
 pub enum RefAction {
+    /// Register an original character image for a role and story range.
     Add {
         #[arg(long)]
         character: String,
@@ -221,6 +222,7 @@ pub enum RefAction {
         #[arg(long)]
         reason: String,
     },
+    /// List the original character image references registered in this project.
     List,
 }
 #[derive(Subcommand)]
@@ -263,6 +265,7 @@ pub enum Job {
         #[arg(long)]
         plan: String,
     },
+    /// Validate an image request and reserve its job.
     Prepare {
         #[arg(long)]
         request: PathBuf,
@@ -274,17 +277,21 @@ pub enum Job {
     },
     /// Show the registered book, budget revision and accounted attempts.
     BudgetStatus,
+    /// List the recorded image jobs and their current states.
     List,
+    /// Write the prepared provider request for an image job.
     Payload {
         #[arg(long)]
         job: String,
     },
+    /// Record a provider observation for the matching image attempt.
     Reconcile {
         #[arg(long)]
         job: String,
         #[arg(long)]
         observation: PathBuf,
     },
+    /// Verify a delivery receipt and retain the original image for this job.
     Accept {
         #[arg(long)]
         job: String,
@@ -300,6 +307,7 @@ pub enum Job {
         #[arg(long)]
         receipt: PathBuf,
     },
+    /// Submit a prepared image job to the configured local endpoint.
     SubmitLocal {
         #[arg(long)]
         job: String,
@@ -309,6 +317,7 @@ pub enum Job {
 }
 #[derive(Subcommand)]
 pub enum TextAction {
+    /// Replace the text in one lettering region.
     Set {
         #[arg(long)]
         manifest: PathBuf,
@@ -319,6 +328,7 @@ pub enum TextAction {
         #[arg(long)]
         text: String,
     },
+    /// Apply a batch of lettering changes from a JSON file.
     Import {
         #[arg(long)]
         manifest: PathBuf,
@@ -354,13 +364,38 @@ pub enum CastAction {
         #[arg(long)]
         receipt: PathBuf,
     },
+    /// Register a character sheet for a cast member.
     Register {
         #[arg(long)]
         sheet: PathBuf,
     },
+    /// Record the review of a registered cast sheet.
     Review {
         #[arg(long)]
         receipt: PathBuf,
     },
+    /// List the cast members and their registered sheets.
     List,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::{Command, CommandFactory};
+
+    #[test]
+    fn public_commands_explain_their_actions_in_help() {
+        fn check_children(command: &Command) {
+            for child in command.get_subcommands() {
+                assert!(
+                    child.get_about().is_some(),
+                    "Missing help for {} {}",
+                    command.get_name(),
+                    child.get_name()
+                );
+                check_children(child);
+            }
+        }
+        check_children(&Cli::command());
+    }
 }

@@ -65,6 +65,15 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo run --locked --package xtask -- verify-release
+      - name: Test release upload recovery and evidence gates
+        run: bash .github/scripts/test-release-policy.sh
+      - name: Parse the Windows signing script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile("$env:GITHUB_WORKSPACE/.github/scripts/sign-release-windows.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors -join "`n") }
 
   workspace:
     name: Rust workspace (${{ matrix.platform }})
@@ -172,6 +181,8 @@ jobs:
         shell: pwsh
         run: rustup target add $env:MATRIX_TARGET
       - name: Build the portable executable
+        env:
+          NUMERA_SOURCE_COMMIT: ${{ github.sha }}
         shell: pwsh
         run: cargo build --release --locked -p numera-comic-builder --features gpu --target $env:MATRIX_TARGET
       - name: Stage and run the canonical binary

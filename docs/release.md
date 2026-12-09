@@ -2,6 +2,8 @@
 
 The unsigned trial uses tag `v0.1.0`. The first stable release may use `v0.1.1` or `v1.0.0` after the package and all host manifests carry that version. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 
+The `0.1.1` update preserves existing files during portable recovery. Every edition uses the source bytes approved for publication. Image-job planning checks the finished prompt and verified reference images against the provider’s limits.
+
 ## Choose and verify a download
 
 | System | Target suffix | Archive |
@@ -13,7 +15,7 @@ The unsigned trial uses tag `v0.1.0`. The first stable release may use `v0.1.1` 
 
 Each archive contains one native binary in `bin/`, the five host packaging formats, the skill, the shared configuration and eight command guides. Font and ICC notices travel with the installer. The SPDX inventory and Rust dependency notices are under `notices/`. The inventory includes optional and target-specific packages from the locked source tree. The four archives use the same product version. Release artifacts contain no source books, generated pages, model weights or credentials.
 
-Check the SHA-256 of your download against its line in `SHA256SUMS`. For a signed release, obtain the expected certificate fingerprint from the publisher through a trusted channel. The published certificate, detached signatures and GitHub attestations let you verify an archive before opening it. Replace the archive name and fingerprint below. OpenSSL and GitHub CLI are used here for verification.
+Check the SHA-256 of your download against its line in `SHA256SUMS`. For a signed release, obtain the expected certificate fingerprint from the publisher through a trusted channel. The signed checksum list covers the public `publisher.json`, which identifies the publisher, certificate fingerprint, tag, commit and CI build. The published certificate, detached signatures and GitHub attestations let you verify an archive before opening it. Replace the archive name and fingerprint below. OpenSSL and GitHub CLI are used here for verification.
 
 ```sh
 archive=numera-comic-builder-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
@@ -30,15 +32,19 @@ After unpacking, use the same detached-signature command on `bin/numera-comic-bu
 
 ## Build and publication evidence
 
-The release workflow accepts a dispatch on an existing tag. Supply the successful CI run ID for the exact commit on the default branch. CI runs on dispatch and the release workflow also accepts older push runs for the same commit. Gitleaks must have passed on the push to that commit. The release workflow checks each downloaded artifact's digest and executable architecture, then stages the files in `install/skill-files.txt`. GitHub Actions runs the Rust packaging commands.
+The release workflow accepts a dispatch on an existing tag. Supply the successful CI run ID for the exact commit on the default branch. CI runs on dispatch and the release workflow also accepts older push runs for the same commit. The workflow waits for separate successful Gitleaks push jobs for the default branch and the tag at that commit. A stable release also requires all 16 CI jobs, including the native workspace tests and executable builds for every target. The release workflow checks each downloaded artifact's digest and executable architecture, then stages the files in `install/skill-files.txt`. GitHub Actions runs the Rust packaging commands.
 
 Dispatch after CI has uploaded all four `binary-<target>` artifacts. Each contains the single executable at its root. Use the real run ID returned by GitHub.
 
 ```powershell
-gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref v0.1.0 -f ci_run_id=RUN_ID
+gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref v0.1.1 -f ci_run_id=RUN_ID
 ```
 
-The trial publishes as a prerelease. Stable signing requires the existing protected environment `numera-signing`, an assigned reviewer, exact deployment tag policies for the chosen stable tag, and the package version on that tag. Stable jobs extract the PKCS#12 identity only on the ephemeral signing runner. The workflow checks its pinned certificate hash, signs the PE executables with a SHA-256 RFC 3161 timestamp, and verifies the signed files. It signs every executable, archive and the checksum list with detached SHA-256 signatures. A modified checksum list must fail verification. The release is published from a draft after all four target bundles pass. A failed publish may leave a draft. Inspect its CI run and assets before removing a draft and dispatching again.
+The trial publishes as a prerelease. Stable signing requires the existing protected environment `numera-signing`, an assigned reviewer, exact deployment tag policies for the chosen stable tag, and the package version on that tag. Both signing jobs use the protected environment and may request separate approvals. The Windows job checks the pinned certificate and uses the Windows SDK `signtool.exe` to sign both executables with an RFC 3161 timestamp. The packaging job verifies detached SHA-256 signatures for every executable, each archive and the checksum list. It also checks that a modified checksum list fails verification.
+
+A stable release publishes 14 files. It includes four archives and their four signatures, the SPDX inventory, the publisher identity JSON, its certificate and public key, and the checksum list and its signature. The original `v0.1.0` tag retains its historical workflow and its six published prerelease files.
+
+If publication is interrupted, rerun the failed GitHub Actions job within the artifact retention period. A new dispatch for the same tag, commit and CI build can recover the same draft from its original packaged artifact for seven days. The publisher verifies previously uploaded files, retries missing uploads and checks all public digests before marking the release complete. A retry of an already published release verifies its assets without replacing them. If a draft belongs to another operation, its bytes differ or its original artifact has expired, inspect the draft and prior run before making any changes.
 
 The repository's release data does not establish a user-approved logo. The workflow makes no binary-logo verification claim.
 
