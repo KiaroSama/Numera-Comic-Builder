@@ -40,6 +40,10 @@ fn dark_pages_split_at_reviewed_rows_in_both_editions_and_reopen() -> Result<()>
     manifest(root, json!([]))?;
     compose(&source, &book)?;
     let original = read(&book.join("book.json"))?;
+    assert_eq!(
+        builder_delivery::publication_status(root, &book)?["status"],
+        "needs_review"
+    );
     let web = root.join("reading.zip");
     {
         let approval = support::approve(root, &book)?;
@@ -53,8 +57,9 @@ fn dark_pages_split_at_reviewed_rows_in_both_editions_and_reopen() -> Result<()>
     assert_ne!(original["pages"][0]["revision"], page["revision"]);
     assert_eq!(
         builder_delivery::publication_status(root, &book)?["status"],
-        "needs_review"
+        "stale"
     );
+    assert!(builder_delivery::require_publication_approval(root, &book).is_err());
     let approval = support::approve(root, &book)?;
     bundle(&approval, &web, "webtoon")?;
     let slices = root.join("sliced");
