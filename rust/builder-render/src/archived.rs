@@ -69,7 +69,9 @@ impl Archive {
             .asset_sha256
             .get("composition.json")
             .context("Missing archived composition digest")?;
-        let input_unchanged = expected_input == &raster::file_sha(manifest)?
+        // An editor can change JSON indentation without changing the approved input.
+        let input_unchanged = (expected_input == &raster::file_sha(manifest)?
+            || expected_input == &raster::sha(&serde_json::to_vec_pretty(raw)?))
             && book.composition.as_ref().is_none_or(|v| v == raw)
             && book.title == input.title
             && book.reading_direction == input.reading_direction
@@ -111,16 +113,31 @@ impl Archive {
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "Invalid archived revision identity"
         );
-        if !self.input_unchanged {
-            let matches_page = self
-                .book
-                .composition
-                .as_ref()
-                .and_then(|v| v["pages"].as_array())
+        if !self.input_unchanged
+            && let Some(composition) = &self.book.composition
+        {
+            let matches = composition["pages"]
+                .as_array()
                 .is_some_and(|pages| pages.get(index) == Some(raw) || pages.contains(raw));
-            if !matches_page {
+            if !matches {
                 return Ok(None);
             }
+        }
+        let map_name = format!("{prefix}/text-map.json");
+        let expected = self
+            .packet
+            .asset_sha256
+            .get(&map_name)
+            .context("Missing archived text map digest")?;
+        let map: crate::text_map::Map = serde_json::from_reader(raster::verified_reader(
+            &safe_asset(&self.root, &map_name)?,
+            expected,
+        )?)?;
+        if !self.input_unchanged
+            && self.book.composition.is_none()
+            && map.editable_page(entry) != *raw
+        {
+            return Ok(None);
         }
         // Editing artwork or an occlusion mask creates a new revision.
         for input in std::iter::once(page.art.as_str()).chain(
@@ -138,20 +155,7 @@ impl Archive {
                 return Ok(None);
             }
         }
-        let map_name = format!("{prefix}/text-map.json");
-        let expected = self
-            .packet
-            .asset_sha256
-            .get(&map_name)
-            .context("Missing archived text map digest")?;
-        let map: Value = serde_json::from_reader(raster::verified_reader(
-            &safe_asset(&self.root, &map_name)?,
-            expected,
-        )?)?;
-        let marker = map
-            .get("effect_renderer")
-            .map(|v| serde_json::from_value(v.clone()))
-            .transpose()?;
+        let marker = map.effect_renderer;
         Ok(Some(ArchivedPage {
             entry,
             dir: Directory::existing(&safe_asset(&self.root, &prefix)?)?,

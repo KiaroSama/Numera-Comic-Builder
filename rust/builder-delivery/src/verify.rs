@@ -306,10 +306,22 @@ fn reader_language(map: &Map) -> Result<Value> {
 
 fn check_page(
     s: &Snapshot,
+    index: usize,
     p: &ComposedPage,
     fonts: &mut Fonts,
 ) -> Result<(Value, EffectRenderer)> {
     let map = s.map(p)?;
+    if let Some(input) = &s.book.composition {
+        let rows = input["pages"][index].get("safe_cuts_y");
+        ensure!(
+            rows.map_or_else(
+                || map.safe_cuts_y.is_empty(),
+                |v| *v == json!(map.safe_cuts_y)
+            ),
+            "Reviewed cuts differ from the page map"
+        );
+    }
+    map.validate_cuts()?;
     let has_effects = map
         .regions
         .iter()
@@ -503,9 +515,11 @@ pub(crate) fn verify_with_renderers(s: &Snapshot) -> Result<(Value, Vec<EffectRe
         .book
         .pages
         .iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(index, p)| {
             model::validated(
-                check_page(s, p, &mut fonts).with_context(|| format!("Verify page {}", p.id)),
+                check_page(s, index, p, &mut fonts)
+                    .with_context(|| format!("Verify page {}", p.id)),
             )
         })
         .collect::<Result<Vec<_>>>()?

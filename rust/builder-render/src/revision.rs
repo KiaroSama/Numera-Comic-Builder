@@ -414,10 +414,17 @@ impl Revision<'_> {
         let (_, lettered_sha256, lettered_pixels) =
             check_edition(dir, "lettered.png", &page, stage)?;
         let mask_sha = check_mask(&layers, w, h, &mask, stage)?;
+        if !p.safe_cuts_y.is_empty() {
+            let spans = crate::text_map::protected_spans(&regions)?;
+            crate::text_map::validate_cuts(&p.safe_cuts_y, h, &spans)?;
+        }
         let mut map = json!({"schema_version":1,"page_id":p.id,"revision":revision,"width":w,"height":h,"origin":"top-left","bounds":"half-open",
             "source_pages":p.source_pages,"source_span_ids":evidence.source_span_ids,"beat_ids":evidence.beat_ids,"title":p.title,
             "art_sha256":art_hash,"clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,
             "clean_pixel_sha256":clean_pixels,"lettered_pixel_sha256":lettered_pixels,"regions":regions,"text_support":"layers/text-mask.png","fonts":face_record});
+        if !p.safe_cuts_y.is_empty() {
+            map["safe_cuts_y"] = json!(p.safe_cuts_y);
+        }
         if self.versioned_effects {
             map["effect_renderer"] = json!(EffectRenderer::Normalized);
         }

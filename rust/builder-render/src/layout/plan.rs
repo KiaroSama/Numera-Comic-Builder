@@ -29,6 +29,8 @@ pub(super) struct Page {
     #[serde(default)]
     pub(super) source_pages: Vec<u32>,
     #[serde(default)]
+    pub(super) safe_cuts_y: Vec<u32>,
+    #[serde(default)]
     pub(super) source_span_ids: Vec<String>,
     #[serde(default)]
     pub(super) beat_ids: Vec<String>,

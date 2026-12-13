@@ -144,6 +144,7 @@ pub enum Command {
         edition: String,
         #[arg(long, default_value = "max")]
         quality: String,
+        /// Pick editable, png or webtoon for ZIP bundles. Omit for PDF, CBZ and EPUB.
         #[arg(long)]
         kind: Option<String>,
     },

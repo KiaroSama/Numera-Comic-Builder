@@ -1,3 +1,4 @@
+mod support;
 use anyhow::{Context, Result};
 use builder_delivery::{
     PublicationApproval, bundle, publication_status, require_publication_approval, verify,
@@ -193,6 +194,56 @@ fn original_and_normalized_unmarked_books_retain_their_exact_editions() -> Resul
             assert!(compose(&root.join("plan.json"), &book).is_err());
             assert_eq!(fs::read(&index)?, original);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn renaming_a_legacy_book_does_not_reproject_unedited_lettering() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let archive = include_bytes!("fixtures/projective-replay.zip");
+    zip::ZipArchive::new(Cursor::new(archive.as_slice()))?.extract(tmp.path())?;
+    for name in ["raw-horizon", "raw-overlap", "norm-sign", "norm-overlap"] {
+        let root = tmp.path().join(name);
+        let book = root.join("book");
+        for face in [FontFace::BarlowSemibold, FontFace::BarlowSemiboldItalic] {
+            let font = face.bytes();
+            fs::write(
+                book.join("assets/fonts").join(format!("{}.ttf", sha(font))),
+                font,
+            )?;
+        }
+        let file = book.join("book.json");
+        let mut old = read(&file)?;
+        old.as_object_mut().unwrap().remove("composition");
+        fs::write(&file, serde_json::to_vec(&old)?)?;
+        let approval = support::approve(&root, &book)?;
+        let zip = root.join("old.zip");
+        bundle(&approval, &zip, "editable")?;
+        let packet = root.join("packet");
+        zip::ZipArchive::new(fs::File::open(zip)?)?.extract(&packet)?;
+        let input = packet.join("composition.json");
+        let mut plan = read(&input)?;
+        fs::write(&input, serde_json::to_vec(&plan)?)?;
+        let formatted = root.join("formatted");
+        compose(&input, &formatted)?;
+        assert_eq!(
+            fs::read(formatted.join("book.json"))?,
+            fs::read(file)?,
+            "{name}"
+        );
+        plan["title"] = Value::from("A new title");
+        fs::write(&input, serde_json::to_vec(&plan)?)?;
+        let edited = root.join("retitled");
+        compose(&input, &edited)?;
+        verify(&edited)?;
+        let new = read(&edited.join("book.json"))?;
+        assert_eq!(new["title"], plan["title"]);
+        assert_eq!(new["pages"], old["pages"], "{name}");
+        assert_eq!(
+            publication_status(&root, &edited)?["status"],
+            "needs_review"
+        );
     }
     Ok(())
 }

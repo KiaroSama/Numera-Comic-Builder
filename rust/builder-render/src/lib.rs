@@ -14,6 +14,7 @@ mod output;
 mod reader_text;
 pub use reader_text::ReaderTextEvidence;
 mod revision;
+pub mod text_map;
 mod text_sheets;
 pub use effects::{
     EffectRenderer, TextEffect, paint_into as paint_text_effect_into,
@@ -86,6 +87,8 @@ pub struct PageInput {
     #[serde(default)]
     pub title: String,
     pub art: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub safe_cuts_y: Vec<u32>,
     #[serde(default)]
     pub source_pages: Vec<u32>,
     #[serde(default)]

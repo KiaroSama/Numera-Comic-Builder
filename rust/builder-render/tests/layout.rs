@@ -28,7 +28,7 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
     let r = d.path();
     let hash = sample(r)?;
     let out = r.join("result");
-    let mut plan = json!({"title":"Fixture","trim":[12,16],"margin":1,"pages":[{"id":"p","source_pages":[3],"header":2,"footer":1,"rows":[{"caption_height":3,"panels":[
+    let mut plan = json!({"title":"Fixture","trim":[12,16],"margin":1,"pages":[{"id":"p","safe_cuts_y":[13],"source_pages":[3],"header":2,"footer":1,"rows":[{"caption_height":3,"panels":[
         {"id":"right","art":"fixture.png","sha256":hash,"crop":[2,0,4,4],"regions":[{"id":"r","kind":"speech","text":"Hi","source_pages":[3],"font_face":"dejavu_sans_bold_oblique","balloon_shape":"oval","space":"caption","rect":[0.25,0.0,0.50,1.0],"tail":[0.5,1.0],"tail_space":"art"}]},
         {"id":"left","art":"fixture.png","sha256":hash,"crop":[0,0,2,4]}]}]}]});
     let path = r.join("plan.json");
@@ -39,6 +39,7 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
     assert_eq!(prepared["sha256"], file_sha(&manifest)?);
     let data: Value = serde_json::from_slice(&before)?;
     let pg = &data["pages"][0];
+    assert_eq!(pg["safe_cuts_y"], json!([13]));
     let region = &pg["regions"][0];
     assert_eq!(region["font_face"], "dejavu_sans_bold_oblique");
     assert_eq!(region["balloon_shape"], "oval");

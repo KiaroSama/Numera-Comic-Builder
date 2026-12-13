@@ -101,9 +101,10 @@ fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &st
             "Revision entry differs from published book"
         );
         z.input(&name, entry)?;
-        let mut regions = Vec::with_capacity(map.regions.len());
+        if s.book.composition.is_none() {
+            inputs.push(map.editable_page(page));
+        }
         for r in &map.regions {
-            let mut editable = r.editable();
             if let Some(asset) = &r.occlusion_asset {
                 let name = format!("{dir}/{asset}");
                 let expected = r
@@ -111,11 +112,7 @@ fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &st
                     .as_deref()
                     .context("Missing approved occlusion digest")?;
                 z.file(&name, &s.path(&name)?, expected)?;
-                if let Some(effect) = &mut editable.effect {
-                    effect.occlusion = Some(name);
-                }
             }
-            regions.push(editable);
         }
         for f in map.fonts {
             notices.extend(f.notices().iter().copied());
@@ -125,8 +122,6 @@ fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &st
             &format!("pages/{}/current.json", page.id),
             &json!({"revision":page.revision}),
         )?;
-        inputs.push(json!({"id":page.id,"title":page.title,"art":format!("{dir}/art.png"),
-            "source_pages":page.source_pages,"source_span_ids":map.source_span_ids,"beat_ids":map.beat_ids,"regions":regions}));
     }
     for hash in fonts {
         let n = format!("assets/fonts/{hash}.ttf");

@@ -248,4 +248,12 @@ numera-comic-builder --project book export --edition clean --quality lossless --
 numera-comic-builder --project book export --kind editable --output delivery/editable.zip
 ```
 
-For uncompressed PDF image samples, choose `--quality max`. A `.webtoon.zip` filename selects the safe-cut webtoon exporter and retains translated text maps. [Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)
+Choose `--quality max` for uncompressed PDF image samples. For PDF, CBZ and EPUB, choose the file extension and omit `--kind`. The three ZIP bundle kinds are `editable`, `png` and `webtoon`.
+
+### Split a tall page for webtoon readers
+
+An output name ending in `.webtoon.zip` selects slices up to 2,048 pixels high. The exporter looks for two adjacent blank rows. If the artwork has no white or transparent gutter, inspect both editions and put `"safe_cuts_y": [1500]` on the page in the layout or composition. On a 3,000-pixel page this allows a split just before zero-based row 1500. The exporter takes the last safe boundary within each slice.
+
+List distinct rows in increasing order, strictly inside the final page. No cut can cross a text box, visible ink or a balloon tail. Compose again and review the new revision. Each slice has a local text map and the same source offset for both editions.
+
+[Recovery](recovery.md) · [Formats and acceptance evidence](requirements.md)

@@ -21,9 +21,7 @@ pub(super) fn unicode(bytes: &[u8]) -> Result<(String, &'static str)> {
         ))
     } else {
         Ok((
-            std::str::from_utf8(bytes)?
-                .trim_start_matches('\u{feff}')
-                .to_owned(),
+            std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?.to_owned(),
             "UTF-8",
         ))
     }
@@ -113,10 +111,13 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
         match bytes[i] {
             b'{' => {
                 ensure!(stack.len() < 256, "RTF nesting limit exceeded");
+                // An unescaped group delimiter ends a Unicode fallback, even if short.
+                skip_chars = 0;
                 stack.push(state.clone());
                 i += 1;
             }
             b'}' => {
+                skip_chars = 0;
                 state = stack.pop().context("Unbalanced RTF group")?;
                 i += 1;
             }
@@ -129,7 +130,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                 i += 1;
                 if !c.is_ascii_alphabetic() {
                     match c {
-                        b'*' => state.star = true,
+                        b'*' if skip_chars == 0 => state.star = true,
                         b'\'' => {
                             let hex = bytes.get(i..i + 2).context("Truncated RTF hex escape")?;
                             let byte = u8::from_str_radix(std::str::from_utf8(hex)?, 16)?;
@@ -185,9 +186,16 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     let size = usize::try_from(num.context("RTF bin requires a length")?)?;
                     ensure!(size <= bytes.len() - i, "Truncated RTF binary");
                     i += size;
-                    if !state.skip {
+                    if skip_chars > 0 {
+                        skip_chars -= 1;
+                    } else if !state.skip {
                         page.warnings.push("Unsupported binary RTF object".into());
                     }
+                    continue;
+                }
+                // A control word and its delimiter count as one fallback character.
+                if skip_chars > 0 {
+                    skip_chars -= 1;
                     continue;
                 }
                 if state.star
@@ -199,7 +207,17 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                             | "info"
                             | "object"
                             | "header"
+                            | "headerl"
+                            | "headerr"
+                            | "headerf"
                             | "footer"
+                            | "footerl"
+                            | "footerr"
+                            | "footerf"
+                            | "annotation"
+                            | "atnauthor"
+                            | "atnid"
+                            | "atndate"
                             | "fldinst"
                             | "filetbl"
                             | "datastore"

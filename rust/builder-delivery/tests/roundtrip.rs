@@ -156,6 +156,23 @@ fn legacy_editable_manifest_restores_relative_assets_manual_mode_and_page_links(
         assert_eq!(index["pages"][0][key], next["pages"][0][key]);
     }
     support::approve(root, &rebuilt)?;
+    let mut renamed = manifest;
+    renamed["title"] = json!("The Pier");
+    fs::write(&recovered, serde_json::to_vec(&renamed)?)?;
+    compose(&recovered, &rebuilt)?;
+    assert_eq!(
+        json_file(&rebuilt.join("book.json"))?["pages"],
+        index["pages"]
+    );
+    renamed["pages"][0]["regions"][0]["text"] = json!("Run!");
+    fs::write(&recovered, serde_json::to_vec(&renamed)?)?;
+    compose(&recovered, &rebuilt)?;
+    verify(&rebuilt)?;
+    let edited = json_file(&rebuilt.join("book.json"))?;
+    assert_ne!(
+        edited["pages"][0]["lettered_sha256"],
+        index["pages"][0]["lettered_sha256"]
+    );
     Ok(())
 }
 

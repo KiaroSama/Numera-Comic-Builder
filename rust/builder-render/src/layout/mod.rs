@@ -244,6 +244,7 @@ fn render(
     Ok((
         PageInput {
             id: page.id.clone(),
+            safe_cuts_y: page.safe_cuts_y.clone(),
             title: page.title.clone(),
             source_pages: page.source_pages.clone(),
             art,

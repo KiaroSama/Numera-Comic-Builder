@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use builder_render::raster::{self, Raster};
-use serde::Deserialize;
+use builder_render::text_map::{protected_spans, validate_cuts};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -15,19 +15,6 @@ use std::{
 // A logical source page can produce several independently decodable reader slices.
 const MAX_SLICE_HEIGHT: u32 = 2048;
 
-fn protected_spans(regions: &[Value]) -> Result<Vec<(u32, u32)>> {
-    regions
-        .iter()
-        .map(|r| {
-            let b = Bounds::deserialize(&r["bounds_px"])?;
-            let support = Option::<Bounds>::deserialize(&r["raster_support_px"])?.unwrap_or(b);
-            let tail = Option::<[u32; 2]>::deserialize(&r["tail"])?;
-            let y0 = b.y.min(support.y);
-            let bottom = (b.y + b.height).max(support.y + support.height);
-            Ok(tail.map_or((y0, bottom), |[_, y]| (y0.min(y), bottom.max(y + 1))))
-        })
-        .collect()
-}
 fn blank_row(page: &Raster, y: u32) -> bool {
     let width = page.info.width as usize;
     let channels = page.channels();
@@ -180,23 +167,15 @@ pub(crate) fn write(
         let regions = full["regions"].as_array().context("Missing regions")?;
         let clean = Raster::load_verified(&s.path(&page.clean)?, &page.clean_sha256)?;
         let lettered = Raster::load_verified(&s.path(&page.lettered)?, &page.lettered_sha256)?;
-        let mut approved = BTreeSet::new();
-        if let Some(rows) = full.get("safe_cuts_y") {
-            for row in rows
-                .as_array()
-                .context("Invalid declared slice boundaries")?
-            {
-                let y = u32::try_from(row.as_u64().context("Invalid slice row")?)?;
-                ensure!(y > 0 && y < page.height, "Declared cut outside source page");
-                approved.insert(y);
-            }
-        }
-        for (top, bottom) in cuts(
-            &clean,
-            &protected_spans(regions)?,
-            &approved,
-            MAX_SLICE_HEIGHT,
-        )? {
+        let rows = full
+            .get("safe_cuts_y")
+            .map(|value| serde_json::from_value::<Vec<u32>>(value.clone()))
+            .transpose()?
+            .unwrap_or_default();
+        let spans = protected_spans(regions)?;
+        validate_cuts(&rows, page.height, &spans)?;
+        let approved = rows.into_iter().collect();
+        for (top, bottom) in cuts(&clean, &spans, &approved, MAX_SLICE_HEIGHT)? {
             sequence += 1;
             let id = format!("s{sequence:06}");
             let dir = format!("slices/{id}");
