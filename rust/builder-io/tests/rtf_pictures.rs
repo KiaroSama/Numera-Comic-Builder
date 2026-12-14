@@ -45,15 +45,22 @@ fn nested_picture_properties_keep_the_scan_and_its_review_in_reading_order() -> 
     );
     assert_eq!(page.review_regions.len(), 1);
     let receipt = dir.path().join("decision.json");
-    fs::write(
-        &receipt,
-        serde_json::to_vec(&json!({
-            "source_digest":first.source_digest,
-            "region_id":page.review_regions[0].id,
-            "reviewer":"Test editor", "method":"Visual reading",
-            "disposition":"transcribed", "transcription":"Chapter 1.\nShe opened the gate.\nThe warning bell rang twice."
-        }))?,
-    )?;
+    let mut reading = json!({
+        "source_digest":first.source_digest,
+        "region_id":page.review_regions[0].id,
+        "reviewer":"Test editor", "method":"Visual reading",
+        "disposition":"transcribed", "transcription":"Chapter 1.\nShe opened the gate.\nThe warning bell rang twice."
+    });
+    fs::write(&receipt, serde_json::to_vec(&reading)?)?;
+    let error = apply_ocr(&project, &receipt).unwrap_err();
+    assert!(error.to_string().contains("independent text"));
+    assert!(
+        inspect(&project)?.pages[0].review_regions[0]
+            .resolution
+            .is_none()
+    );
+    reading["additional_text"] = json!(true);
+    fs::write(&receipt, serde_json::to_vec(&reading)?)?;
     apply_ocr(&project, &receipt)?;
     import(&file, &project, 2, Some(2))?;
     import(&file, &project, 1, None)?;
@@ -220,5 +227,31 @@ fn a_word_picture_prefers_the_supported_original_over_a_different_copy() -> Resu
             .join(builder_store::digest(SCAN))
             .exists()
     );
+    Ok(())
+}
+
+#[test]
+fn paired_picture_separators_keep_literal_spaces_but_ignore_file_line_breaks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("word.rtf");
+    let png = hex_picture();
+    for (n, (separator, after)) in [(" ", " B"), ("  \r\n ", "   B"), ("\r\n", "B")]
+        .into_iter()
+        .enumerate()
+    {
+        let project = dir.path().join(format!("book-{n}"));
+        let input = format!(r"{{\rtf1 A{{\*\shppict{png}}}{separator}{{\nonshppict{png}}}B}}");
+        fs::write(&file, &input)?;
+        import(&file, &project, 1, None)?;
+        let index = inspect(&project)?;
+        let page = &index.pages[0];
+        assert_eq!(page.illustrations.len(), 1);
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(page.spans.len(), 2);
+        assert_eq!(page.spans[0].transcription, "A");
+        assert_eq!(page.spans[1].transcription, after);
+        let offset = page.spans[1].locator["byte_range"][0].as_u64().unwrap() as usize;
+        assert_eq!(input.as_bytes()[offset], after.as_bytes()[0]);
+    }
     Ok(())
 }

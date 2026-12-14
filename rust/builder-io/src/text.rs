@@ -254,7 +254,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     }
                     "pict" | "shppict" => {
                         let selected = sel.contains(total);
-                        let (picture, end) =
+                        let picture =
                             groups::picture(bytes, i, stack.len(), word == "shppict", selected)?;
                         flush_units(&mut utf16, &mut para)?;
                         paragraphs.text(
@@ -266,8 +266,9 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                         );
                         para.clear();
                         if selected {
-                            let locator = json!({"byte_range":[picture.start,picture.end]});
-                            if let Some(data) = picture.image {
+                            let locator =
+                                json!({"byte_range":[picture.body.start,picture.body.end]});
+                            if let Some(data) = picture.body.image {
                                 documents::inline_image(&mut page, out, &data, locator)?;
                             } else {
                                 document_order::review_image(
@@ -277,8 +278,14 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                                 );
                             }
                         }
-                        start = end + 1;
-                        i = end;
+                        start = picture.end + 1;
+                        for offset in picture.separator {
+                            if !matches!(bytes[offset], b'\r' | b'\n') {
+                                start = start.min(offset);
+                                para.push(char::from(bytes[offset]));
+                            }
+                        }
+                        i = picture.end;
                     }
                     "line" | "tab" | "emdash" | "endash" | "bullet" | "lquote" | "rquote"
                     | "ldblquote" | "rdblquote" => {

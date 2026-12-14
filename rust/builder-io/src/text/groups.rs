@@ -1,7 +1,7 @@
 //! RTF destinations share the text reader's escape and byte-count rules.
 use crate::media;
 use anyhow::{Context, Result, bail, ensure};
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 pub(super) const MAX_DEPTH: usize = 256;
 
@@ -178,33 +178,46 @@ fn wrapped(bytes: &[u8], pos: usize, depth: usize, collect: bool) -> Result<(Gro
     Ok((wrapper, end))
 }
 
-/// Return the selected picture's source range and the end of the entire occurrence.
+pub(super) struct Picture<'a> {
+    pub body: Group<'a>,
+    pub end: usize,
+    // A separator belongs to the narration, outside the two picture groups.
+    pub separator: Range<usize>,
+}
+
 pub(super) fn picture(
     bytes: &[u8],
     pos: usize,
     depth: usize,
     shape: bool,
     collect: bool,
-) -> Result<(Group<'_>, usize)> {
-    if !shape {
-        let picture = group(bytes, pos, depth, collect)?;
-        let end = picture.end;
-        return Ok((picture, end));
-    }
-    let (primary, end) = wrapped(bytes, pos, depth, collect)?;
-    let Some(other) = destination(bytes, end + 1, false, "nonshppict")? else {
-        return Ok((primary, end));
-    };
-    // Word emits one fallback for readers that cannot render the first image.
-    let need_copy = collect
-        && primary
-            .image
-            .as_deref()
-            .is_none_or(|data| media::metadata(data).is_err());
-    let (fallback, end) = wrapped(bytes, other, depth, need_copy)?;
-    if fallback.image.is_some() {
-        Ok((fallback, end))
+) -> Result<Picture<'_>> {
+    let (body, end) = if shape {
+        wrapped(bytes, pos, depth, collect)?
     } else {
-        Ok((primary, end))
+        let body = group(bytes, pos, depth, collect)?;
+        let end = body.end;
+        (body, end)
+    };
+    let mut picture = Picture {
+        body,
+        end,
+        separator: end + 1..end + 1,
+    };
+    if shape && let Some(other) = destination(bytes, end + 1, false, "nonshppict")? {
+        // Word emits one fallback for readers that cannot render the first image.
+        let need_copy = collect
+            && picture
+                .body
+                .image
+                .as_deref()
+                .is_none_or(|data| media::metadata(data).is_err());
+        let (fallback, last) = wrapped(bytes, other, depth, need_copy)?;
+        if fallback.image.is_some() {
+            picture.body = fallback;
+        }
+        picture.end = last;
+        picture.separator = end + 1..whitespace(bytes, end + 1);
     }
+    Ok(picture)
 }
