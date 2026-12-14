@@ -174,3 +174,72 @@ fn accepted_epub_ordinal_migrates_only_with_matching_image_evidence() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn a_legacy_replacement_cannot_hide_a_new_passage_at_the_same_ordinal() -> Result<()> {
+    for reflow in [false, true] {
+        let dir = tempdir()?;
+        let input = dir.path().join("chapter.html");
+        chapter(
+            &input,
+            "<dl><dt>A</dt><dd>B</dd></dl><p>C</p><img src='scan.png'>",
+        )?;
+        let book = dir.path().join("book");
+        import(&input, &book, 1, None)?;
+        let path = book.join("sources/extraction");
+        let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &mut old.pages[0];
+        assert_eq!(
+            page.spans
+                .iter()
+                .map(|s| s.transcription.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B", "C"]
+        );
+        // Recreate the previous standalone HTML ID, which covered the image alone.
+        let region = &mut page.review_regions[0];
+        let key = builder_store::digest(&serde_json::to_vec(&(
+            &region.reason,
+            &region.locator,
+            None::<&str>,
+        ))?);
+        region.id = format!("p000001-r0001-{key}");
+        if reflow {
+            page.spans.remove(1);
+            page.spans[0].transcription = "AB".into();
+            page.spans[0].digest = builder_store::digest(b"AB");
+            page.spans[1].id = "p000001-s00002".into();
+            page.image_positions[0].preceding_spans = 2;
+        }
+        let receipt = dir.path().join("review.json");
+        fs::write(
+            &receipt,
+            serde_json::to_vec(&json!({
+                "source_digest":old.source_digest,"region_id":region.id,"reviewer":"Reader",
+                "method":"Compared the corrected caption","disposition":"transcribed",
+                "transcription":"Corrected C","replaces_span_ids":[page.spans.last().unwrap().id]
+            }))?,
+        )?;
+        builder_store::publish(&path, &old, Some(&revision))?;
+        apply_ocr(&book, &receipt)?;
+        import(&input, &book, 1, None)?;
+        let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &current.pages[0];
+        assert_eq!(page.review_regions[0].resolution.is_some(), !reflow);
+        assert_eq!(apply_ocr(&book, &receipt).is_err(), reflow);
+        assert_eq!(
+            before,
+            builder_store::current::<builder_io::SourceIndex>(&path)?.0
+        );
+        let native = page
+            .spans
+            .iter()
+            .filter(|s| s.kind != "reviewed_transcription")
+            .collect::<Vec<_>>();
+        assert_eq!(native[1].transcription, "B");
+        assert!(native[1].reading_text.is_none());
+        assert_eq!(native[2].transcription, "C");
+        assert_eq!(native[2].reading_text.is_none(), reflow);
+    }
+    Ok(())
+}

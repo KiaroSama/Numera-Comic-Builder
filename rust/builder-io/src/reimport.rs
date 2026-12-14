@@ -89,6 +89,11 @@ pub(super) fn retire_superseded_page_reading(page: &mut SourcePage) {
     }
 }
 
+fn markup_ordinal(id: &str) -> Option<&str> {
+    let (ordinal, hash) = id.rsplit_once('-')?;
+    (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(ordinal)
+}
+
 fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     let raw = |span: &SourceSpan| span.kind != "reviewed_transcription";
     let unchanged_text = previous
@@ -118,6 +123,15 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         .filter(|r| r.resolution.is_some())
         .map(|r| (r.id.as_str(), r))
         .collect();
+    // Earlier markup versions used either a bare ordinal or an image-only hash.
+    // These aliases apply only to decisions already stored in this project.
+    let mut by_ordinal = HashMap::new();
+    if unchanged_images {
+        for (&id, &region) in &old_regions {
+            let ordinal = markup_ordinal(id).unwrap_or(id);
+            by_ordinal.insert(ordinal, region);
+        }
+    }
     let reviewed: HashMap<_, _> = previous
         .spans
         .iter()
@@ -149,14 +163,9 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             && region.resolution.is_some()
     });
     for region in &mut fresh.review_regions {
-        let found = old_regions.get(region.id.as_str()).or_else(|| {
-            // Legacy HTML and EPUB receipts used the ordinal alone. Carry an accepted decision
-            // forward only when the original image evidence still agrees.
-            let (ordinal, hash) = region.id.rsplit_once('-')?;
-            (unchanged_images && hash.len() == 64)
-                .then(|| old_regions.get(ordinal))
-                .flatten()
-        });
+        let found = old_regions
+            .get(region.id.as_str())
+            .or_else(|| by_ordinal.get(markup_ordinal(&region.id)?));
         let same_region = found
             .copied()
             .filter(|old| old.reason == region.reason && old.locator == region.locator);

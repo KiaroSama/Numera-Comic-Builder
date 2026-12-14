@@ -38,6 +38,11 @@ pub(super) fn block_element(name: &str) -> bool {
     )
 }
 
+pub(super) fn is_svg(el: ElementRef<'_>) -> bool {
+    let namespace: &str = el.value().name.ns.as_ref();
+    namespace == "http://www.w3.org/2000/svg"
+}
+
 fn inert(el: ElementRef<'_>) -> bool {
     let value = el.value();
     value.attr("hidden").is_some()
@@ -45,7 +50,7 @@ fn inert(el: ElementRef<'_>) -> bool {
             value.name(),
             "script" | "style" | "head" | "template" | "noscript"
         )
-        || (value.name.ns.as_ref() == "http://www.w3.org/2000/svg"
+        || (is_svg(el)
             && matches!(
                 value.name(),
                 "title" | "desc" | "defs" | "metadata" | "symbol"
@@ -77,8 +82,9 @@ pub(super) fn image_link(el: ElementRef<'_>) -> Option<&str> {
                 .attrs
                 .iter()
                 .find(|(key, _)| {
-                    key.ns.as_ref() == "http://www.w3.org/1999/xlink"
-                        && key.local.as_ref() == "href"
+                    let namespace: &str = key.ns.as_ref();
+                    let local: &str = key.local.as_ref();
+                    namespace == "http://www.w3.org/1999/xlink" && local == "href"
                 })
                 .map(|(_, v)| &**v)
         })

@@ -99,6 +99,14 @@ fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
         .collect();
     if !page.review_regions.is_empty() {
         let page_images = digest(&serde_json::to_vec(&(&page.illustrations, linked_regions))?);
+        // Replacement receipts name native spans by ID. Bind the mapping at
+        // extraction time so a stale ID cannot suppress a different passage.
+        let native_spans: Vec<_> = page
+            .spans
+            .iter()
+            .map(|span| (&span.id, &span.digest, &span.locator))
+            .collect();
+        let text_map = digest(&serde_json::to_vec(&native_spans)?);
         let mut renamed = HashMap::new();
         for region in &mut page.review_regions {
             let old_id = region.id.clone();
@@ -107,6 +115,7 @@ fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
                 &region.reason,
                 &region.locator,
                 whole_page,
+                &text_map,
             ))?);
             region.id.push('-');
             region.id.push_str(&evidence);
@@ -188,8 +197,7 @@ where
                 pending.push('\n');
                 continue;
             }
-            let drawing =
-                tag == "use" && el.value().name.ns.as_ref() == "http://www.w3.org/2000/svg";
+            let drawing = tag == "use" && markup::is_svg(el);
             if !matches!(tag, "img" | "image" | "hr") && !drawing {
                 continue;
             }
