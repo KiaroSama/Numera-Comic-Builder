@@ -11,6 +11,22 @@ fn read(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
+// Some JSON editors leave optional fields out when they write a file.
+fn omit_empty_settings(input: &mut Value) {
+    for page in input["pages"].as_array_mut().unwrap() {
+        for region in page["regions"].as_array_mut().unwrap() {
+            let fields = region.as_object_mut().unwrap();
+            fields.retain(|_, value| !value.is_null());
+            if let Some(Value::Object(effect)) = fields.get_mut("effect") {
+                effect.retain(|_, value| !value.is_null());
+                if effect.get("outline_px").and_then(Value::as_u64) == Some(0) {
+                    effect.remove("outline_px");
+                }
+            }
+        }
+    }
+}
+
 fn check_archives(
     root: &Path,
     original: &[u8],
@@ -59,6 +75,16 @@ fn check_archives(
             read(&output.join("book.json"))?["pages"]
         );
         verify(&normalized)?;
+        omit_empty_settings(&mut equivalent);
+        fs::write(&composition, serde_json::to_vec(&equivalent)?)?;
+        let compact = root.join(format!("{variant}-compact"));
+        compose(&composition, &compact)?;
+        assert_eq!(
+            fs::read(compact.join("book.json"))?,
+            original,
+            "{case}/{variant}"
+        );
+        verify(&compact)?;
         fs::write(&composition, bytes)?;
     }
     if case.ends_with("overlap") {
@@ -82,6 +108,7 @@ fn check_archives(
         assert!(!output.exists());
         fs::copy(root.join("previous-composition.json"), &composition)?;
         let mut edited = read(&composition)?;
+        omit_empty_settings(&mut edited);
         edited["pages"][0]["regions"][0]["text"] = Value::from("New line");
         fs::write(&composition, serde_json::to_vec_pretty(&edited)?)?;
         let output = root.join("edited");
@@ -253,6 +280,7 @@ fn renaming_a_legacy_book_does_not_reproject_unedited_lettering() -> Result<()> 
         );
         plan["title"] = Value::from("A new title");
         plan["pages"][0]["safe_cuts_y"] = Value::Array(Vec::new());
+        omit_empty_settings(&mut plan);
         fs::write(&input, serde_json::to_vec(&plan)?)?;
         let edited = root.join("retitled");
         compose(&input, &edited)?;

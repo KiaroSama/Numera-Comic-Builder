@@ -31,41 +31,51 @@ pub(crate) struct Archive {
     canonical: Option<Value>,
 }
 
-// An editor may omit an empty list or write a floating-point field as an integer.
-// Only normalize these known fields. Keep every other key, including source links.
-fn canonical_input(raw: &Value, input: &CompositionInput) -> Value {
+// Restore the exporter's spelling of known fields, including omitted nulls,
+// defaults and floating-point values. Preserve all extra keys at every level.
+// A typed round trip alone would discard page-level source links.
+fn apply_serialized_fields(raw: &mut Value, typed: Value) {
+    match (raw, typed) {
+        (Value::Object(fields), Value::Object(values)) => {
+            for (key, value) in values {
+                apply_serialized_fields(fields.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (Value::Array(items), Value::Array(values)) if items.len() == values.len() => {
+            for (item, value) in items.iter_mut().zip(values) {
+                apply_serialized_fields(item, value);
+            }
+        }
+        (field, value) => *field = value,
+    }
+}
+
+fn canonical_input(raw: &Value, input: &CompositionInput) -> Result<Value> {
     let mut result = raw.clone();
     if raw.get("dpi").is_some() {
         result["dpi"] = Value::from(input.dpi);
     }
     for (i, page) in input.pages.iter().enumerate() {
         let value = &mut result["pages"][i];
+        apply_serialized_fields(value, serde_json::to_value(page)?);
         if page.safe_cuts_y.is_empty()
             && let Some(fields) = value.as_object_mut()
         {
             fields.remove("safe_cuts_y");
         }
+        // These optional fields are omitted by the exporter when unset.
         for (j, region) in page.regions.iter().enumerate() {
-            let target = &mut value["regions"][j];
-            for (key, number) in [
-                ("font_size", region.font_size),
-                ("min_font_size", region.min_font_size),
-            ] {
-                if let Some(number) = number {
-                    target[key] = Value::from(number);
+            if let Some(fields) = value["regions"][j].as_object_mut() {
+                if region.font_face.is_none() {
+                    fields.remove("font_face");
                 }
-            }
-            if let Some(effect) = &region.effect {
-                if target["effect"].get("matrix").is_some() {
-                    target["effect"]["matrix"] = serde_json::json!(effect.matrix);
-                }
-                if target["effect"].get("bend_px").is_some() {
-                    target["effect"]["bend_px"] = Value::from(effect.bend_px);
+                if region.balloon_shape.is_none() {
+                    fields.remove("balloon_shape");
                 }
             }
         }
     }
-    result
+    Ok(result)
 }
 
 impl Archive {
@@ -110,7 +120,9 @@ impl Archive {
         // An editor can change JSON indentation without changing the approved input.
         let same_digest = expected_input == &raster::file_sha(manifest)?
             || expected_input == &raster::sha(&serde_json::to_vec_pretty(raw)?);
-        let canonical = (!same_digest).then(|| canonical_input(raw, input));
+        let canonical = (!same_digest)
+            .then(|| canonical_input(raw, input))
+            .transpose()?;
         let candidate = canonical.as_ref().unwrap_or(raw);
         let input_unchanged = (same_digest
             || expected_input == &raster::sha(&serde_json::to_vec_pretty(candidate)?))
@@ -282,5 +294,35 @@ impl ArchivedPage<'_> {
             target_layers.ensure_attached()?;
         }
         layers.ensure_attached()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn normalizing_editor_defaults_preserves_links_and_unrecognized_fields() -> Result<()> {
+        let raw = json!({"title":"Book","pages":[{
+            "id":"A","art":"art.png","source_span_ids":["s1"],"beat_ids":["b2"],
+            "regions":[{"id":"R","kind":"sfx","x":1,"y":2,"w":16,"h":10,"text":"Bell",
+                        "font_face":null,"balloon_shape":null,"font_size":20,"editor":"keep",
+                        "effect":{"outline_px":2,"custom":3}}]
+        }]});
+        let normalized = canonical_input(&raw, &CompositionInput::deserialize(&raw)?)?;
+        let page = &normalized["pages"][0];
+        let region = &page["regions"][0];
+        assert_eq!(page["source_span_ids"], json!(["s1"]));
+        assert_eq!(page["beat_ids"], json!(["b2"]));
+        assert_eq!(region["editor"], "keep");
+        assert_eq!(region["effect"]["custom"], 3);
+        assert_eq!(region["effect"]["outline_px"], 2);
+        assert_eq!(region["effect"].get("occlusion"), Some(&Value::Null));
+        assert_eq!(region.get("speaker"), Some(&Value::Null));
+        assert!(region.get("font_face").is_none());
+        assert!(region.get("balloon_shape").is_none());
+        assert_eq!(region["font_size"], json!(20.0));
+        Ok(())
     }
 }

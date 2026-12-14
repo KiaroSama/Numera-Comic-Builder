@@ -1,0 +1,224 @@
+use anyhow::Result;
+use builder_io::{apply_ocr, import, inspect};
+use serde_json::json;
+use std::{fmt::Write as _, fs};
+
+const SCAN: &[u8] = include_bytes!("fixtures/reaudit-readable-scan.png");
+
+fn hex_picture() -> String {
+    let mut picture = String::from(
+        r"{\pict{\*\picprop{\sp{\sn description}{\sv A \} mark}}}\pngblip\picw1100\pich450{\*\blipuid 00112233445566778899aabbccddeeff} ",
+    );
+    for byte in SCAN {
+        write!(picture, "{byte:02x}").unwrap();
+    }
+    picture.push('}');
+    picture
+}
+
+#[test]
+fn nested_picture_properties_keep_the_scan_and_its_review_in_reading_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("story.rtf");
+    let project = dir.path().join("book");
+    let input = format!(r"{{\rtf1 Before{}\u8212?After\page Next}}", hex_picture());
+    fs::write(&file, &input)?;
+    import(&file, &project, 1, None)?;
+    let first = inspect(&project)?;
+    assert_eq!(first.total_pages, 2);
+    let page = &first.pages[0];
+    assert_eq!(page.spans.len(), 2);
+    assert_eq!(page.spans[0].transcription, "Before");
+    assert_eq!(page.spans[1].transcription, "—After");
+    assert_eq!(page.illustrations.len(), 1);
+    let scan = &page.illustrations[0];
+    assert_eq!(
+        scan.locator["byte_range"],
+        json!([
+            input.find(r"\pict").unwrap() + 5,
+            input.find(r"}\u8212").unwrap()
+        ])
+    );
+    assert_eq!(
+        fs::read(project.join("assets/sha256").join(&scan.asset))?,
+        SCAN
+    );
+    assert_eq!(page.review_regions.len(), 1);
+    let receipt = dir.path().join("decision.json");
+    fs::write(
+        &receipt,
+        serde_json::to_vec(&json!({
+            "source_digest":first.source_digest,
+            "region_id":page.review_regions[0].id,
+            "reviewer":"Test editor", "method":"Visual reading",
+            "disposition":"transcribed", "transcription":"Chapter 1.\nShe opened the gate.\nThe warning bell rang twice."
+        }))?,
+    )?;
+    apply_ocr(&project, &receipt)?;
+    import(&file, &project, 2, Some(2))?;
+    import(&file, &project, 1, None)?;
+    let replay = inspect(&project)?;
+    let page = &replay.pages[0];
+    assert_eq!(page.spans.len(), 3);
+    assert_eq!(page.spans[0].transcription, "Before");
+    assert_eq!(
+        page.spans[1].transcription,
+        "Chapter 1.\nShe opened the gate.\nThe warning bell rang twice."
+    );
+    assert_eq!(page.spans[2].transcription, "—After");
+    assert_eq!(page.illustrations[0].asset, scan.asset);
+    assert!(page.review_regions[0].resolution.is_some());
+    assert_eq!(replay.pages[1].spans[0].transcription, "Next");
+    Ok(())
+}
+
+#[test]
+fn binary_pictures_use_exact_lengths_and_only_selected_pages_write_assets() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("scan.rtf");
+    let project = dir.path().join("book");
+    let mut input = format!(
+        r"{{\rtf1 Start{{\pict\pngblip{{\*\picprop\bin4 }}\{{x}}\bin{} ",
+        SCAN.len()
+    )
+    .into_bytes();
+    input.extend_from_slice(SCAN);
+    input.extend_from_slice(br"}End\page Second}");
+    fs::write(&file, &input)?;
+    import(&file, &project, 2, Some(2))?;
+    let second = inspect(&project)?;
+    assert_eq!(second.pages[0].spans[0].transcription, "Second");
+    let stored = project
+        .join("assets/sha256")
+        .join(builder_store::digest(SCAN));
+    assert!(!stored.exists());
+    assert_eq!(fs::read(project.join(second.original_path))?, input);
+    import(&file, &project, 1, Some(1))?;
+    let first = inspect(&project)?;
+    let page = &first.pages[0];
+    assert_eq!(fs::read(stored)?, SCAN);
+    assert_eq!(page.illustrations.len(), 1);
+    assert_eq!(page.review_regions.len(), 1);
+    assert_eq!(page.spans.len(), 2);
+    assert_eq!(page.spans[0].transcription, "Start");
+    assert_eq!(page.spans[1].transcription, "End");
+    Ok(())
+}
+
+#[test]
+fn word_picture_and_compatibility_copy_count_as_one_occurrence() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("word.rtf");
+    let png = hex_picture();
+    let emf = r"{\pict\emfblip 010203}";
+    for (n, (primary, fallback)) in [
+        (png.as_str(), String::new()),
+        (png.as_str(), format!(r"{{\nonshppict{emf}}}")),
+        (emf, format!(r"{{\nonshppict{png}}}")),
+        (png.as_str(), format!("\r\n{{\\nonshppict{png}}}")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let project = dir.path().join(format!("book-{n}"));
+        let input =
+            format!(r"{{\rtf1{{\header{{\*\shppict{png}}}}}A{{\*\shppict{primary}}}{fallback}B}}");
+        fs::write(&file, input)?;
+        import(&file, &project, 1, None)?;
+        let index = inspect(&project)?;
+        let page = &index.pages[0];
+        assert_eq!(page.illustrations.len(), 1, "case {n}");
+        assert_eq!(page.illustrations[0].asset, builder_store::digest(SCAN));
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(page.spans.len(), 2);
+        assert_eq!(page.spans[0].transcription, "A");
+        assert_eq!(page.spans[1].transcription, "B");
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_picture_is_one_review_and_truncation_preserves_the_current_index() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("story.rtf");
+    let project = dir.path().join("book");
+    fs::write(
+        &file,
+        br"{\rtf1 A{\pict\wmetafile8{\*\blipuid deadbeef}abc}B\page C}",
+    )?;
+    import(&file, &project, 1, None)?;
+    let index = inspect(&project)?;
+    let page = &index.pages[0];
+    assert_eq!(page.review_regions.len(), 1);
+    assert!(page.illustrations.is_empty());
+    assert_eq!(page.spans.len(), 2);
+    assert_eq!(page.spans[1].transcription, "B");
+    for bad in [
+        r"{\rtf1{\pict\pngblip\bin90 abc}}",
+        r"{\rtf1{\pict\pngblip{\*\picprop\bin-1 x}00}}",
+        r"{\rtf1{\pict\pngblip{\*\picprop x}00}",
+        r"{\rtf1{\pict\pngblip\bin abc}}",
+    ] {
+        fs::write(&file, bad)?;
+        assert!(import(&file, &project, 1, None).is_err(), "{bad}");
+        assert_eq!(inspect(&project)?.source_digest, index.source_digest);
+    }
+    Ok(())
+}
+
+#[test]
+fn plain_hex_images_outside_the_requested_range_stay_in_the_original_only() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("two.rtf");
+    let project = dir.path().join("book");
+    let mut input = String::from(r"{\rtf1 First\page {\pict\pngblip ");
+    for byte in SCAN {
+        write!(input, "{byte:02x}")?;
+    }
+    input.push_str("}}");
+    fs::write(&file, &input)?;
+    import(&file, &project, 1, Some(1))?;
+    let index = inspect(&project)?;
+    let asset = project
+        .join("assets/sha256")
+        .join(builder_store::digest(SCAN));
+    assert_eq!(index.total_pages, 2);
+    assert!(!asset.exists());
+    assert_eq!(
+        fs::read_to_string(project.join(index.original_path))?,
+        input
+    );
+    import(&file, &project, 2, None)?;
+    assert_eq!(fs::read(asset)?, SCAN);
+    Ok(())
+}
+
+#[test]
+fn a_word_picture_prefers_the_supported_original_over_a_different_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("fallback.rtf");
+    let project = dir.path().join("book");
+    let mut jpeg = Vec::new();
+    let scan = image::load_from_memory(SCAN)?.to_rgb8();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&scan)?;
+    let mut input = format!(r"{{\rtf1{{\*\shppict{{\pict\jpegblip\bin{} ", jpeg.len()).into_bytes();
+    input.extend_from_slice(&jpeg);
+    input.extend_from_slice(br"}}{\nonshppict");
+    input.extend_from_slice(hex_picture().as_bytes());
+    input.extend_from_slice(b"}}");
+    fs::write(&file, input)?;
+    import(&file, &project, 1, None)?;
+    let index = inspect(&project)?;
+    assert_eq!(index.pages[0].illustrations.len(), 1);
+    assert_eq!(
+        index.pages[0].illustrations[0].asset,
+        builder_store::digest(&jpeg)
+    );
+    assert!(
+        !project
+            .join("assets/sha256")
+            .join(builder_store::digest(SCAN))
+            .exists()
+    );
+    Ok(())
+}
