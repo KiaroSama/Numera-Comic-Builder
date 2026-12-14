@@ -92,13 +92,21 @@ pub(super) fn image_link(el: ElementRef<'_>) -> Option<&str> {
         .or_else(|| value.attr("src"))
 }
 
-fn visible_annotation(part: ElementRef<'_>) -> String {
-    part.descendants()
-        .filter_map(|n| {
-            let text: &str = n.value().as_text()?;
-            (!n.ancestors().filter_map(ElementRef::wrap).any(inert)).then_some(text)
-        })
-        .collect()
+fn visible_annotation(part: ElementRef<'_>) -> Option<String> {
+    let mut visible = String::new();
+    let mut hidden = false;
+    for node in part.descendants() {
+        let Some(text) = node.value().as_text() else {
+            continue;
+        };
+        if node.ancestors().filter_map(ElementRef::wrap).any(inert) {
+            hidden = true;
+        } else {
+            visible.push_str(text);
+        }
+    }
+    // An explicit empty slot keeps later readings aligned with their bases.
+    (!hidden || !visible.trim().is_empty()).then_some(visible)
 }
 
 pub(super) fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Value> {
@@ -116,22 +124,19 @@ pub(super) fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Valu
             continue;
         }
         match part.value().name() {
-            "rt" => annotations.push(visible_annotation(part)),
-            "rp" => fallback.push(visible_annotation(part)),
+            "rt" => annotations.extend(visible_annotation(part)),
+            "rp" => fallback.extend(visible_annotation(part)),
             "rtc"
                 if !part
                     .descendants()
                     .filter_map(ElementRef::wrap)
                     .any(|nested| nested.value().name() == "rt") =>
             {
-                annotations.push(visible_annotation(part));
+                annotations.extend(visible_annotation(part));
             }
             _ => {}
         }
     }
-    // An annotation whose entire contents are hidden has no reading to review.
-    annotations.retain(|text| !text.trim().is_empty());
-    fallback.retain(|text| !text.trim().is_empty());
     if annotations.is_empty() && fallback.is_empty() {
         return None;
     }

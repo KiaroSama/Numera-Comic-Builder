@@ -362,3 +362,70 @@ fn upgrading_html_keeps_an_independent_review_when_another_image_changes() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn explicit_empty_ruby_slots_stay_aligned_with_their_bases() -> Result<()> {
+    let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <p><ruby><rb>漢</rb><rb>字</rb><rp></rp><rt></rt><rt>じ</rt><rp>)</rp></ruby></p>
+        <p><ruby>京<rt><span hidden="">Old</span></rt><rp><span hidden="">(</span></rp></ruby></p>
+    </body></html>"#;
+    for format in ["html", "epub"] {
+        let dir = tempdir()?;
+        let input = dir.path().join(format!("chapter.{format}"));
+        let book = dir.path().join("book");
+        chapter(&input, markup)?;
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let spans = &index.pages[0].spans;
+        let ruby = &spans[0].locator["ruby"][0];
+        assert_eq!(ruby["base"], "漢字");
+        assert_eq!(ruby["annotations"], json!(["", "じ"]));
+        assert_eq!(ruby["fallback"], json!(["", ")"]));
+        assert_eq!(spans[1].transcription.trim(), "京");
+        assert!(spans[1].locator["ruby"].is_null());
+    }
+    Ok(())
+}
+
+#[test]
+fn changing_an_epub_image_invalidates_reviews_of_the_package() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("chapter.epub");
+    let book = dir.path().join("book");
+    let receipt = dir.path().join("review.json");
+    let write_package = |extra: &[u8]| {
+        archive(&input, &[
+            ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+            ("book.opf", b"<package><manifest><item id='c' href='chapter.xhtml' media-type='application/xhtml+xml'/><item id='i' href='scan.png' media-type='image/png'/><item id='j' href='extra.png' media-type='image/png'/></manifest><spine><itemref idref='c'/></spine></package>"),
+            ("chapter.xhtml", b"<html xmlns='http://www.w3.org/1999/xhtml'><body><p><img src='scan.png'/><img src='extra.png'/></p></body></html>"),
+            ("scan.png", SCAN),
+            ("extra.png", extra),
+        ])
+    };
+    write_package(SCAN)?;
+    import(&input, &book, 1, None)?;
+    let index = inspect(&book)?;
+    let decision = json!({
+        "source_digest":index.source_digest,"region_id":index.pages[0].review_regions[0].id,
+        "reviewer":"Reader","method":"Visual reading","disposition":"transcribed",
+        "transcription":SCAN_TEXT
+    });
+    fs::write(&receipt, serde_json::to_vec(&decision)?)?;
+    apply_ocr(&book, &receipt)?;
+    import(&input, &book, 1, None)?;
+    assert_eq!(inspect(&book)?.pages[0].spans[0].transcription, SCAN_TEXT);
+    let other = dir.path().join("other.png");
+    image::GrayImage::from_pixel(8, 8, image::Luma([64])).save(&other)?;
+    write_package(&fs::read(other)?)?;
+    import(&input, &book, 1, None)?;
+    let changed = inspect(&book)?;
+    assert_ne!(changed.source_digest, index.source_digest);
+    assert_eq!(
+        changed.pages[0].illustrations[0].asset,
+        index.pages[0].illustrations[0].asset
+    );
+    assert!(changed.pages[0].review_regions[0].resolution.is_none());
+    assert!(changed.pages[0].spans.is_empty());
+    assert!(apply_ocr(&book, &receipt).is_err());
+    Ok(())
+}
