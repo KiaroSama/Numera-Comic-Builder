@@ -28,6 +28,44 @@ pub(crate) struct Archive {
     book: Book,
     book_bytes: Vec<u8>,
     input_unchanged: bool,
+    canonical: Option<Value>,
+}
+
+// An editor may omit an empty list or write a floating-point field as an integer.
+// Only normalize these known fields. Keep every other key, including source links.
+fn canonical_input(raw: &Value, input: &CompositionInput) -> Value {
+    let mut result = raw.clone();
+    if raw.get("dpi").is_some() {
+        result["dpi"] = Value::from(input.dpi);
+    }
+    for (i, page) in input.pages.iter().enumerate() {
+        let value = &mut result["pages"][i];
+        if page.safe_cuts_y.is_empty()
+            && let Some(fields) = value.as_object_mut()
+        {
+            fields.remove("safe_cuts_y");
+        }
+        for (j, region) in page.regions.iter().enumerate() {
+            let target = &mut value["regions"][j];
+            for (key, number) in [
+                ("font_size", region.font_size),
+                ("min_font_size", region.min_font_size),
+            ] {
+                if let Some(number) = number {
+                    target[key] = Value::from(number);
+                }
+            }
+            if let Some(effect) = &region.effect {
+                if target["effect"].get("matrix").is_some() {
+                    target["effect"]["matrix"] = serde_json::json!(effect.matrix);
+                }
+                if target["effect"].get("bend_px").is_some() {
+                    target["effect"]["bend_px"] = Value::from(effect.bend_px);
+                }
+            }
+        }
+    }
+    result
 }
 
 impl Archive {
@@ -70,9 +108,13 @@ impl Archive {
             .get("composition.json")
             .context("Missing archived composition digest")?;
         // An editor can change JSON indentation without changing the approved input.
-        let input_unchanged = (expected_input == &raster::file_sha(manifest)?
-            || expected_input == &raster::sha(&serde_json::to_vec_pretty(raw)?))
-            && book.composition.as_ref().is_none_or(|v| v == raw)
+        let same_digest = expected_input == &raster::file_sha(manifest)?
+            || expected_input == &raster::sha(&serde_json::to_vec_pretty(raw)?);
+        let canonical = (!same_digest).then(|| canonical_input(raw, input));
+        let candidate = canonical.as_ref().unwrap_or(raw);
+        let input_unchanged = (same_digest
+            || expected_input == &raster::sha(&serde_json::to_vec_pretty(candidate)?))
+            && book.composition.as_ref().is_none_or(|v| v == candidate)
             && book.title == input.title
             && book.reading_direction == input.reading_direction
             && book.dpi == input.dpi
@@ -83,6 +125,7 @@ impl Archive {
             book,
             book_bytes,
             input_unchanged,
+            canonical,
         }))
     }
 
@@ -113,12 +156,19 @@ impl Archive {
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "Invalid archived revision identity"
         );
+        let equivalent = |saved: &Value| {
+            saved == raw
+                || self
+                    .canonical
+                    .as_ref()
+                    .is_some_and(|v| saved == &v["pages"][index])
+        };
         if !self.input_unchanged
             && let Some(composition) = &self.book.composition
         {
-            let matches = composition["pages"]
-                .as_array()
-                .is_some_and(|pages| pages.get(index) == Some(raw) || pages.contains(raw));
+            let matches = composition["pages"].as_array().is_some_and(|pages| {
+                pages.get(index).is_some_and(equivalent) || pages.iter().any(equivalent)
+            });
             if !matches {
                 return Ok(None);
             }
@@ -135,7 +185,7 @@ impl Archive {
         )?)?;
         if !self.input_unchanged
             && self.book.composition.is_none()
-            && map.editable_page(entry) != *raw
+            && !equivalent(&map.editable_page(entry))
         {
             return Ok(None);
         }

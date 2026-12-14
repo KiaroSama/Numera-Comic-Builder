@@ -1,0 +1,14 @@
+{
+  "name": "numera-comic-builder-tools",
+  "owner": {
+    "name": "KiaroSama"
+  },
+  "plugins": [
+    {
+      "name": "numera-comic-builder",
+      "version": "0.1.1",
+      "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+      "source": "./"
+    }
+  ]
+}

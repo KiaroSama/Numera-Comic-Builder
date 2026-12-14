@@ -7,6 +7,10 @@ description: Use when a novel, illustrated PDF or other source needs to become a
 
 Start with a book directory, the source file, the selected physical pages or chapters, and the requested style. Use the portable `bin/numera-comic-builder` executable (`.exe` on Windows). Keep originals, briefs and reviews together in the private directory. Confirm that the active host can generate original images with references.
 
+## Check the host
+
+Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 0.1.1 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
+
 ## Start or resume a book
 
 ```sh
@@ -15,6 +19,8 @@ numera-comic-builder --project book import --input novel.pdf --first 1 --last 8
 numera-comic-builder --project book --json inspect
 numera-comic-builder --project book plan
 ```
+
+When reopening an editable archive, keep the verified page assets and maps. After a title change, compare the unchanged page revisions and review the book again. For webtoon delivery, check proposed `safe_cuts_y` in both editions at final size. Keep the last good layout until composition verifies the cuts against actual lettering and effects.
 
 Use the actual requested range. Read the source worklist, check physical-page order against the original, and submit `ocr --receipt` for unresolved text, illustrations and reading order. Keep covers, illustrations and contents in their original positions. For an existing book, start with `inspect` and continue from the current evidence. When invoking the CLI from an agent, pass the project directory explicitly, parse JSON on stdout and check the exit status before advancing.
 

@@ -32,6 +32,6 @@ A SHA-256 digest verifies particular bytes against an expected value. Keep a tru
 
 ## Retitle a book from an older editable ZIP
 
-Keep the extracted packet intact. Change the title in `composition.json` and compose into a new directory. Even when an old book has no embedded composition, the renderer compares each input against its verified page map and restores unchanged editions. A title change needs a new book review. Reformatting the same exported JSON alone preserves the original book index. Keep the original archive until both editions verify.
+Keep the extracted packet intact. Change the title in `composition.json` and compose into a new directory. Even when an old book has no embedded composition, the renderer compares each input against its verified page map and restores unchanged editions. A title change needs a new book review. Reformatting the same exported JSON alone preserves the original book index. Adding an empty `safe_cuts_y` array or writing a font size of `20.0` as `20` also keeps the original page revisions. Actual dialogue, image or cut changes require a new review. Keep the original archive until both editions verify.
 
 For RTF imports, reimport the retained original into a separate project to compare earlier transcriptions. Check running headers, comments and punctuation before carrying forward source-linked work. Recheck selected byte ranges if a UTF-8 file begins with two consecutive byte order marks.

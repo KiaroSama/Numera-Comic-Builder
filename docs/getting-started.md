@@ -252,7 +252,7 @@ Choose `--quality max` for uncompressed PDF image samples. For PDF, CBZ and EPUB
 
 ### Split a tall page for webtoon readers
 
-An output name ending in `.webtoon.zip` selects slices up to 2,048 pixels high. The exporter looks for two adjacent blank rows. If the artwork has no white or transparent gutter, inspect both editions and put `"safe_cuts_y": [1500]` on the page in the layout or composition. On a 3,000-pixel page this allows a split just before zero-based row 1500. The exporter takes the last safe boundary within each slice.
+An output name ending in `.webtoon.zip` selects slices up to 2,048 pixels high. The exporter looks for two adjacent blank rows. If the artwork has no white or transparent gutter, inspect both editions and put `"safe_cuts_y": [1500]` on the page in the layout or composition. On a 3,000-pixel page this allows a split just before zero-based row 1500. The exporter takes the last safe boundary within each slice. Layout rejects unordered, repeated and out-of-range rows and cuts through text boxes or tails before replacing the manifest. Composition checks the rendered ink and effects as well.
 
 List distinct rows in increasing order, strictly inside the final page. No cut can cross a text box, visible ink or a balloon tail. Compose again and review the new revision. Each slice has a local text map and the same source offset for both editions.
 

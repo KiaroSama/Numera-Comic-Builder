@@ -72,11 +72,49 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
     cursor["commands"] = json!("./commands/");
     let mut codex = cursor.clone();
     codex["interface"] = interface;
-    let mut antigravity = base;
+    let mut antigravity = base.clone();
     antigravity["$schema"] = json!("https://antigravity.google/schemas/v1/plugin.json");
     antigravity["displayName"] = json!(meta.title);
     antigravity["suggestedPrompts"] = json!(meta.prompts);
+    let summary = json!({"name":meta.name,"version":meta.version,"description":meta.description});
+    let owner = json!({"name":meta.author});
+    let mut native = base;
+    native["author"] = owner.clone();
+    native
+        .as_object_mut()
+        .context("Expected plugin metadata")?
+        .remove("keywords");
+    let mut directory = native.clone();
+    directory["skills"] = json!("./skills/");
+    let mut listing = summary.clone();
+    listing["source"] = json!("./");
+    let catalog = json!({"name":market_name,"owner":owner,"plugins":[listing]});
+    let mut muse_market = catalog.clone();
+    muse_market["description"] = json!(meta.description);
+    muse_market["plugins"][0]["author"] = owner;
+    let mut muse = summary.clone();
+    muse["schemaVersion"] = json!(1);
+    muse["displayName"] = json!(meta.title);
+    muse["compat"] = json!({"source":"native","manifestDir":".muse-plugin"});
+    muse["capabilities"] =
+        json!({"skills":SKILLS.map(|id| json!({"id":id,"path":format!("skills/{id}/SKILL.md")}))});
+    let mut pi = summary.clone();
+    pi["private"] = json!(true);
+    pi["homepage"] = json!(meta.repository);
+    pi["repository"] = json!(meta.repository);
+    pi["license"] = json!(meta.license);
+    pi["pi"] = json!({"skills":["./skills"]});
+    let opencode = json!({"$schema":"https://opencode.ai/config.json","skills":["./skills"]});
     Ok(BTreeMap::from([
+        (".copilot-plugin/plugin.json".into(), directory.clone()),
+        (".devin-plugin/plugin.json".into(), native),
+        (".kimi-plugin/plugin.json".into(), directory),
+        (".muse-plugin/plugin.json".into(), muse),
+        (".muse-plugin/marketplace.json".into(), muse_market),
+        (".cursor-plugin/marketplace.json".into(), catalog),
+        (".opencode/opencode.json".into(), opencode),
+        ("gemini-extension.json".into(), summary),
+        ("package.json".into(), pi),
         ("plugin.json".into(), agent),
         (".agents/plugins/marketplace.json".into(), market),
         (".claude-plugin/plugin.json".into(), claude),
@@ -132,6 +170,20 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
         );
         ensure!(files.iter().any(|n| n == name), "Unlisted manifest {name}");
     }
+    for guide in [
+        ".hermes-plugin/INSTALL.md",
+        ".opencode/INSTALL.md",
+        ".pi/extensions/INSTALL.md",
+        "dev.kiro/INSTRUCTIONS.md",
+    ] {
+        ensure!(
+            files.contains(guide)
+                && !fs::read_to_string(crate::contained_file(root, guide)?)?
+                    .trim()
+                    .is_empty(),
+            "Missing host instructions: {guide}"
+        );
+    }
     for command in COMMANDS {
         ensure!(
             files.contains(&format!("commands/{command}.md")),
@@ -143,16 +195,34 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
         ensure!(files.contains(&path), "Missing skill resource {path}");
         verify_skill(root, &path, skill)?;
     }
-    for n in [
-        "skills/numera-comic-builder/references/voice/humanizer/SKILL.md",
-        "skills/numera-comic-builder/references/voice/humanizer/LICENSE",
-    ] {
-        ensure!(files.iter().any(|x| x == n), "Missing skill resource {n}");
+    // An edited allowlist must not silently drop a guide or third-party license.
+    for resource in include_str!("../../../install/skill-files.txt")
+        .lines()
+        .filter(|path| path.starts_with("skills/"))
+    {
+        ensure!(
+            files.contains(resource),
+            "Missing skill resource {resource}"
+        );
     }
     for filename in &files {
         crate::contained_file(root, filename)?;
     }
+    let formats = [
+        "agent-plugins",
+        "claude",
+        "codex",
+        "cursor",
+        "antigravity",
+        "copilot",
+        "devin",
+        "kimi",
+        "muse",
+        "opencode",
+        "pi",
+        "gemini",
+    ];
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"families":5,"manifests":manifests.len(),"skills":SKILLS,"listed_files":files.len(),"evidence":"static_manifest_verification"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"families":formats.len(),"formats":formats,"manifests":manifests.len(),"skills":SKILLS,"listed_files":files.len(),"evidence":"static_manifest_verification"}),
     )
 }

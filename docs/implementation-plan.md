@@ -171,17 +171,18 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 - [ ] Run `cargo test -p builder-export --test comic_roundtrip`; require image hashes, order, paths, maps, and a text-only edit after bundle import to survive. This owns A15.
 - [ ] Commit format documentation and a readback report, without claiming unsupported CBR/CB7 exports.
 
-### Task 13: Canonical skill, five plugin packages, and host commands
+### Task 13: Shared skills, plugin formats and host commands
 
-**Files:** `skills/numera-comic-builder/`, `commands/`, `plugin.json`, `.agents/plugins/marketplace.json`, `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.antigravity-plugin/`, `install/skill-files.txt`, `xtask/src/plugins.rs`.
+**Files:** `skills/`, `commands/`, `config/plugin.json`, [host descriptors and marketplaces](specification.md#161-packaging-families), `install/skill-files.txt`, `rust/builder-install/`, `rust/numera-comic-builder-cli/` and [client setup guides](plugin-compatibility.md).
 
-**Consumes:** Working CLI contracts and references. **Produces:** Five packaging families, standalone authoring skills for building, storyboarding, cast research, cast renditions and lettering, command wrappers, and the shared Rust MCP surface.
+**Consumes:** Working CLI contracts and references. **Produces:** Twelve plugin formats, five standalone skills for building, storyboarding, cast research, cast renditions and lettering, eight command shortcuts and one Rust CLI with optional MCP service.
 
-- [ ] Implement one package metadata source and per-host manifest generation/validation, checking current schema differences. The five package families must not become five divergent copies of workflow logic.
+- [ ] Use one package metadata source. Keep each descriptor consistent with the host schema and point every format to the same skills.
 - [ ] Write the six-stage/eight-role workflow, honest capability discovery, direct-file guide fallback, review, recovery, and export instructions.
-- [ ] Expose host commands through the CLI; ensure no wrapper duplicates policy or introduces Python/Node as a required runtime.
-- [ ] Implement `cargo xtask verify-plugins` to check all five manifests, package resources, version synchronization, and nested guide registration. This owns A19.
-- [ ] Smoke-test installation/discovery in available hosts; record host/version and evidence separately from static manifest validation. For an optional stdio MCP server, verify that logs never contaminate protocol stdout.
+- [ ] Use the CLI for host commands. Keep the wrappers free of duplicated policy and Python or Node runtime dependencies.
+- [ ] For A19, exercise `verify-plugins --source .` against all 16 descriptors and marketplace files. Check packaged resources, versions and access to the nested Humanizer guide.
+- [ ] Exercise `install-skills` for each project destination. Check preview, complete copies, identical repeat runs, conflicts, local edits and linked paths. Verify the command leaves account settings and MCP registration alone.
+- [ ] Test discovery in available clients. Record client names, versions and observations separately from static validation. For the optional stdio MCP server, verify that logs never contaminate protocol stdout.
 - [ ] Commit the plugin packages and compatibility matrix.
 
 ### Task 14: Real model adapters, local services, and quality evaluation
@@ -228,7 +229,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 - [ ] The repository builds from a clean checkout with the pinned Rust toolchain and documented platform prerequisites.
 - [ ] First-party product logic and installation tooling are Rust; no required hidden Python/Node/image-engine runtime exists.
-- [ ] All five plugin formats use their supported manifest fields and include the same five authoring skills and Rust runtime. A host loader exposes the five skill IDs as independent choices.
+- [ ] All 12 formats use supported fields and share five authoring skills and one Rust executable. Check that a client lists all five skills independently and that a project copy preserves every reference.
 - [ ] Mandatory source formats preserve originals, order, language evidence, and illustration references.
 - [ ] Full adaptation retains the source coverage ledger; no fixed page cap or budget path silently abridges.
 - [ ] English-only text includes balloons, captions, signs, and on-art SFX; Humanizer preserves source meaning and locked terms.

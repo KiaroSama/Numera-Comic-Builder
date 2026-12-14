@@ -11,7 +11,7 @@ Adapt novels into English manga, comics and webtoons with original artwork, edit
 [![Workspace tests on Windows x64](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520workspace%2520%2528windows-x64%2529%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
 [![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](rust-toolchain.toml)
 [![Windows and Linux, x64 and arm64](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%28x64%20%7C%20arm64%29-0891b2?style=flat-square)](#install)
-[![Five plugin formats and portable CLI](https://img.shields.io/badge/install-5%20plugins%20%7C%20portable%20CLI-4f46e5?style=flat-square)](#install)
+[![Twelve plugin formats and portable CLI](https://img.shields.io/badge/install-12%20formats%20%7C%20portable%20CLI-4f46e5?style=flat-square)](#install)
 [![English documentation](https://img.shields.io/badge/docs-English-0284c7?style=flat-square)](docs/specification.md)
 [![Repository size](https://img.shields.io/github/repo-size/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ca8a04)](#workspace-layout)
 [![Rust and optional wgpu](https://img.shields.io/badge/runtime-Rust%20%7C%20optional%20wgpu-059669?style=flat-square)](#architecture)
@@ -61,7 +61,15 @@ Install the **Numera Comic Builder** package once, then select the skill for the
 | [numera-comic-cast-renditions](skills/numera-comic-cast-renditions/SKILL.md) | Produce and review the color, monochrome and sketch versions of that turnaround. | Three PNGs, their file digests and a separately hashed cast revision that an independent reviewer can approve for story jobs. |
 | [numera-comic-lettering](skills/numera-comic-lettering/SKILL.md) | Place or revise English dialogue, captions and sound effects on accepted art. | Editable text maps, a text mask and matching lettered and empty-balloon pages. |
 
-For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same package has manifests for Agent Plugins, Claude Code, Codex, Cursor and Antigravity. Claude Code and Codex each discovered all five comic skills. The package also includes the English Humanizer guide. [Compatibility and loader tests](docs/plugin-compatibility.md)
+For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same five skills and English Humanizer guide serve Agent Plugins, Claude Code, Codex, Cursor, Antigravity, Copilot CLI, Devin, Kimi Code, Muse, OpenCode, Pi and Gemini CLI. [Choose a loader and check host support](docs/plugin-compatibility.md).
+
+For a project that reads skill folders directly, use one installation route per client. From the 0.1.1 package root, preview the copy into an existing workspace outside the package, then omit `--dry-run` to install. The command preserves local edits and leaves MCP settings alone. [All 13 client names and directories](docs/plugin-compatibility.md#project-skills)
+
+```sh
+./bin/numera-comic-builder install-skills --client copilot --project "/path/to/workspace" --dry-run
+```
+
+To use a marketplace instead, run the commands for your client.
 
 ```sh
 claude plugin marketplace add KiaroSama/Numera-Comic-Builder
@@ -105,6 +113,7 @@ For a commercial manga, plan the color cover and introductions, the monochrome s
 | `compose`, `build`, `resume`, `text set/import` | Compose an edition pair from a manifest, resume composition or revise editable strings. |
 | `verify`, `device-check`, `review`, `repair` | Replay page composition, run the optional device comparison, inspect the book and record findings or decisions. |
 | `export` | Write a PDF, PNG, CBZ, fixed-layout EPUB, sliced webtoon or editable ZIP. |
+| `install-skills` | Preview or copy the five skill directories to a named client workspace. |
 | `mcp serve`, `verify-plugins`, `install/update/uninstall` | Run the stdio MCP service, validate package resources and manage the portable installation. |
 
 Slash-separated command names in the table show alternatives. For example, run `numera-comic-builder jobs accept --help` for the arguments to accept a returned image. Scripts can pass `--project` to select a book and `--json` for compact output. MCP clients can connect to the same project over stdio. [Agent and script setup](docs/getting-started.md#run-from-an-agent-or-script)

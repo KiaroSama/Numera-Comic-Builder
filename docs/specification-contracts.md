@@ -19,6 +19,8 @@ This is the second part of the [design specification](specification.md). The num
 | `review`, `repair` | Checks, review assignments and finding-bound corrections |
 | `export` | Paired formats with output readback |
 | `inspect`, `doctor`, `verify` | State, capabilities, runtime, GPU, integrity and export inspection |
+| `verify-plugins` | Check host descriptors, marketplaces and packaged resources against the source metadata and file list |
+| `install-skills` | Copy five full skill directories from `--source` to the selected `--client` location under `--project`. Support `--dry-run` and preserve existing edits. |
 | `install`, `update`, `uninstall` | Transactional scoped package management |
 | `mcp serve` | Optional stdio interface to the same runtime |
 
@@ -174,7 +176,7 @@ Artwork fixtures cover two distinct characters, costume/location changes, blank 
 | A16 | Stale proposals/receipts are rejected; repair cannot be self-approved |
 | A17 | Interrupted transactions recover complete revisions; source/bible edits invalidate correct dependents |
 | A18 | GPU/CPU final paths meet exactness; fallback is logged and forced GPU failure is explicit |
-| A19 | All five plugin packages reference real packaged resources and pass host-specific validation |
+| A19 | Check all 16 JSON files across 12 formats against their host contracts and packaged resources. Test project skill copies, repeated installs, conflicts and linked targets. Record native client discovery separately. |
 | A20 | Logs have timestamp/level/message and redact credentials, signed URLs and default private source content |
 | A21 | Windows paths, relocation, install/update/rollback/uninstall preserve unrelated files |
 | A22 | Live-model claims require actual original artifacts/evidence; mocks cannot create live-verified status |
@@ -191,7 +193,7 @@ Evaluate cast identity, action, fidelity, spatial continuity, shot variety, read
 
 ## 21. Releases and Documentation
 
-The first complete release needs a working end-to-end host-driven path, mandatory inputs/exports, paired pages/maps, all five packages, install/recovery tools and honest capability reporting. Incremental delivery is appropriate; scaffolding and mocks are not the finished product.
+The first complete release needs a working end-to-end host-driven path, mandatory inputs/exports, paired pages and maps, all 12 formats, installation and recovery tools, and accurate capability reporting. Verify the complete workflow on a real host.
 
 | Document | Required content |
 | --- | --- |
@@ -204,7 +206,7 @@ The first complete release needs a working end-to-end host-driven path, mandator
 | `docs/upstream-provenance.md` | Every adopted reference and licensing evidence |
 | `docs/project-format.md` | Schemas, coordinates, layers, hashes, revisions and migrations |
 | `docs/recovery.md` | Unknown submissions, crashes, stale workers and budgets |
-| `docs/plugin-compatibility.md` | Exact five schemas, versioned validation and install paths |
+| `docs/plugin-compatibility.md` | Twelve formats, client setup, project skill paths and versioned discovery evidence |
 
 CI runs format/lint, meaningful tests, schema/example validation, dependency/license checks, package/version checks and export readback. Use actual Windows runners for Windows paths/install, Linux coverage, and actual macOS builds/smokes before shipping Mac packages. Windows Server headless operation needs evidence too.
 

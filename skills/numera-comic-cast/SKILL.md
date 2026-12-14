@@ -17,7 +17,7 @@ Scenes can share an atlas when its six images still represent the same design. F
 
 ## Start with the user's files
 
-Use `reference add --character ID --input FILE --locked` for each supplied PNG, JPEG or WebP. Keep the original file digest and put its `assets/sha256/DIGEST` path into a reference manifest. Use `cast reference-plan --manifest FILE` to check the six-view inventory. Record measured crops only where the actual image shows that angle. With a complete set or a complete atlas, keep the supplied six views. With one photo or an incomplete set, attach the original evidence and request only the missing views. Show reconstructed rear, costume or proportion details during review. [Reference manifest and modes](../../docs/getting-started.md#reuse-supplied-character-photos)
+Use `reference add --character ID --input FILE --locked` for each supplied PNG, JPEG or WebP. Keep the original file digest and put its `assets/sha256/DIGEST` path into a reference manifest. Use `cast reference-plan --manifest FILE` to check the six-view inventory. Record measured crops only where the actual image shows that angle. With a complete set or a complete atlas, keep the supplied six views. With one photo or an incomplete set, attach the original evidence and request only the missing views. Show reconstructed rear, costume or proportion details during review. [Reference manifest and modes](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/getting-started.md#reuse-supplied-character-photos)
 
 Run the reference plan separately for each appearance. Use only views that fit that outfit, age and condition in its manifest.
 

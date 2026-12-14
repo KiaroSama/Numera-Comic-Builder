@@ -224,7 +224,14 @@ jobs:
           chmod u+x "$cli"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          "$cli" --json verify-plugins | jq -e '.families==5 and (.skills|length)==5'
+          "$cli" --json verify-plugins | jq -e '.families==12 and .manifests==16 and (.skills|length)==5'
+          mkdir "$work/host workspace"
+          host=(install-skills --source . --client copilot --project "$work/host workspace" --json)
+          "$cli" "${host[@]}" --dry-run | jq -e '.changes==5'
+          test ! -e "$work/host workspace/.github"
+          "$cli" "${host[@]}" | jq -e '.changes==5'
+          "$cli" "${host[@]}" | jq -e '.changes==0'
+          cmp skills/numera-comic-builder/SKILL.md "$work/host workspace/.github/skills/numera-comic-builder/SKILL.md"
           "$cli" --project "$work" --json init --title 'Rain gauge'
           printf 'Rain fell.\fThe gauge filled.\n' > "$work/source.txt"
           "$cli" --project "$work" --json import --input "$work/source.txt" --first 1 --last 1 |

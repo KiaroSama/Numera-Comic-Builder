@@ -110,6 +110,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Export { .. } => "export",
         Command::DeviceCheck { .. } => "device-check",
         Command::VerifyPlugins { .. } => "verify-plugins",
+        Command::InstallSkills { .. } => "install-skills",
         Command::Install { .. } => "install",
         Command::Update { .. } => "update",
         Command::Uninstall { .. } => "uninstall",
@@ -163,7 +164,10 @@ impl RunLog {
             row["diagnostic"] = diagnostic.clone();
         }
         let line = row.to_string();
-        if self.root.join("project.json").is_file() && append_log(&self.root, &line).is_err() {
+        if self.command != "install-skills"
+            && self.root.join("project.json").is_file()
+            && append_log(&self.root, &line).is_err()
+        {
             eprintln!("Could not write the project log.");
         }
         if matches!(level, "ERROR" | "WARNING") {

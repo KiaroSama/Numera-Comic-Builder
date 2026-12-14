@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "0.1.1",
-  "description": "Build English comics from novels with a CLI, source-backed characters, varied manga layouts, visual art review, color openings and editable lettering.",
+  "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"
@@ -23,7 +23,7 @@
   "interface": {
     "displayName": "Numera Comic Builder",
     "shortDescription": "Build comics with five authoring skills.",
-    "longDescription": "Build English comics from novels with a CLI, source-backed characters, varied manga layouts, visual art review, color openings and editable lettering.",
+    "longDescription": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
     "developerName": "KiaroSama",
     "category": "Productivity",
     "capabilities": [

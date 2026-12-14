@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 use std::{fs, process::ExitCode};
 
 fn execute(cli: Cli) -> Result<(Value, Status)> {
-    let root = cli.project;
+    if matches!(&cli.cmd, Command::InstallSkills { .. }) && cli.project.is_none() {
+        anyhow::bail!("Pass --project with the host workspace for install-skills");
+    }
+    let root = cli.project.unwrap_or_else(|| ".".into());
     let default_book = root.join("book");
     let value = match cli.cmd {
         Command::Init {
@@ -206,6 +209,11 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             json!({"output":output,"bytes":fs::metadata(&output)?.len(),"edition":edition,"quality":quality})
         }
         Command::VerifyPlugins { source } => builder_install::verify_plugins(&source)?,
+        Command::InstallSkills {
+            source,
+            client,
+            dry_run,
+        } => builder_install::install_skills(&source, &root, &client, dry_run)?,
         Command::Install {
             source,
             destination,
@@ -264,14 +272,18 @@ fn main() -> ExitCode {
             return Status::Complete.exit();
         }
     };
-    let log = RunLog::start(&cli.project, &cli.cmd);
+    let project = cli
+        .project
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let log = RunLog::start(project, &cli.cmd);
     if let Command::Mcp {
         action: args::McpAction::Serve { export_root },
     } = &cli.cmd
     {
         let result = match export_root {
-            Some(path) => builder_mcp::serve_with_exports(&cli.project, path),
-            None => builder_mcp::serve(&cli.project),
+            Some(path) => builder_mcp::serve_with_exports(project, path),
+            None => builder_mcp::serve(project),
         };
         return match result {
             Ok(()) => {

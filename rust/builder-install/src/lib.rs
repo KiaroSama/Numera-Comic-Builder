@@ -1,5 +1,6 @@
 //! Install and update product-owned files within an explicitly selected directory.
 mod manifests;
+mod skills;
 mod transaction;
 mod work;
 
@@ -13,6 +14,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub use manifests::verify_plugins;
+pub use skills::install_skills;
 const RECEIPT: &str = ".numera-owned.json";
 const PACKAGE: &str = "numera-comic-builder";
 
@@ -38,6 +40,19 @@ fn allowed(s: &str) -> bool {
             "LICENSE"
                 | "README.md"
                 | "plugin.json"
+                | ".copilot-plugin/plugin.json"
+                | ".cursor-plugin/marketplace.json"
+                | ".devin-plugin/plugin.json"
+                | ".hermes-plugin/INSTALL.md"
+                | ".kimi-plugin/plugin.json"
+                | ".muse-plugin/marketplace.json"
+                | ".muse-plugin/plugin.json"
+                | ".opencode/INSTALL.md"
+                | ".opencode/opencode.json"
+                | ".pi/extensions/INSTALL.md"
+                | "dev.kiro/INSTRUCTIONS.md"
+                | "gemini-extension.json"
+                | "package.json"
                 | "bin/numera-comic-builder"
                 | "bin/numera-comic-builder.exe"
                 | "install/skill-files.txt"

@@ -222,6 +222,22 @@ fn effect_free_editable_books_retain_the_index_and_each_unchanged_page() -> Resu
         updated["pages"][1]["lettered_sha256"],
         old["pages"][1]["lettered_sha256"]
     );
+    revised["pages"].as_array_mut().unwrap().swap(0, 1);
+    fs::write(&editable, serde_json::to_vec(&revised)?)?;
+    compose(&editable, &restored)?;
+    let index = restored.join("book.json");
+    let previous = fs::read(&index)?;
+    let swapped: Value = serde_json::from_slice(&previous)?;
+    assert_eq!(swapped["pages"][1], old["pages"][0]);
+    assert_eq!(swapped["pages"][0], updated["pages"][1]);
+    let map = files.join(old["pages"][0]["text_map"].as_str().unwrap());
+    let valid = fs::read(&map)?;
+    fs::write(&map, b"{}")?;
+    assert!(compose(&editable, &restored).is_err());
+    assert_eq!(fs::read(&index)?, previous);
+    fs::write(&map, valid)?;
+    compose(&editable, &restored)?;
+    assert_eq!(fs::read(&index)?, previous);
     verify(&restored)?;
     Ok(())
 }

@@ -61,6 +61,23 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
             assert_eq!(p.sample(i), 0x1234 + (y * 6 + x) as u64);
         }
     }
+    for cuts in [
+        json!([0]),
+        json!([16]),
+        json!([9]),
+        json!([11]),
+        json!([13, 13]),
+        json!([14, 13]),
+    ] {
+        plan["pages"][0]["safe_cuts_y"] = cuts.clone();
+        fs::write(&path, serde_json::to_vec(&plan)?)?;
+        assert!(prepare_layout(&path, &out).is_err(), "{cuts}");
+        assert_eq!(fs::read(&manifest)?, before);
+    }
+    plan["pages"][0]["safe_cuts_y"] = json!([8, 12, 13]);
+    fs::write(&path, serde_json::to_vec(&plan)?)?;
+    prepare_layout(&path, &out)?;
+    let before = fs::read(&manifest)?;
     plan["trim"] = json!([2, 2]);
     fs::write(&path, serde_json::to_vec(&plan)?)?;
     assert!(prepare_layout(&path, &out).is_err());

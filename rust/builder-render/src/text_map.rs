@@ -183,7 +183,7 @@ impl Map {
     }
 }
 
-fn protected_span(
+pub(crate) fn protected_span(
     bounds: Bounds,
     ink: Option<Bounds>,
     tail: Option<[u32; 2]>,

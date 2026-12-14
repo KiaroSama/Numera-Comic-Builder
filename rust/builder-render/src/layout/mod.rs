@@ -236,6 +236,24 @@ fn render(
             region.id
         );
     }
+    // Validate resolved geometry before committing a replacement layout. Composition
+    // checks the final ink too, once the fonts and effects have been rendered.
+    if !page.safe_cuts_y.is_empty() {
+        use crate::text_map::{Bounds, protected_span, validate_cuts};
+        let spans = regions
+            .iter()
+            .map(|r| {
+                let bounds = Bounds {
+                    x: r.x,
+                    y: r.y,
+                    width: r.w,
+                    height: r.h,
+                };
+                protected_span(bounds, None, r.tail_x.zip(r.tail_y).map(|(x, y)| [x, y]))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        validate_cuts(&page.safe_cuts_y, h, &spans)?;
+    }
     let (art, digest) = plate::save(out, &canvas)?;
     let mut receipt = json!({"page_id":page.id,"art":art,"sha256":digest,"width":w,"height":h,"bits_per_sample":canvas.info.bit_depth as u8,"panels":transforms});
     if page.preserve_color {

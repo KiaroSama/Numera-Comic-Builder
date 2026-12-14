@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[path = "working_copy.rs"]
 mod copies;
 use copies::WorkingCopy;
+pub(crate) use copies::move_without_replacing;
 
 #[derive(Default)]
 struct Preflight {

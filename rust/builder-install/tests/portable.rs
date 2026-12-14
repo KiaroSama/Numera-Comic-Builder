@@ -255,3 +255,62 @@ fn conflicted_interrupted_updates_preserve_all_files_until_recovery_is_possible(
     }
     Ok(())
 }
+
+#[test]
+fn host_metadata_travels_with_the_portable_installation() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path().join("package");
+    let destination = temp.path().join("other");
+    make_release(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &root)?;
+    install(&root, &destination, false)?;
+    let report = verify_plugins(&destination)?;
+    assert_eq!(report["families"], 12);
+    assert_eq!(report["manifests"], 16);
+    for path in [
+        ".copilot-plugin/plugin.json",
+        ".cursor-plugin/marketplace.json",
+        ".devin-plugin/plugin.json",
+        ".kimi-plugin/plugin.json",
+        ".muse-plugin/marketplace.json",
+        ".muse-plugin/plugin.json",
+        ".opencode/opencode.json",
+        "gemini-extension.json",
+        "package.json",
+    ] {
+        let file = destination.join(path);
+        let original = fs::read(&file)?;
+        fs::write(&file, b"{}")?;
+        assert!(verify_plugins(&destination).is_err(), "{path}");
+        fs::write(&file, original)?;
+    }
+    for guide in [
+        ".hermes-plugin/INSTALL.md",
+        ".pi/extensions/INSTALL.md",
+        ".opencode/INSTALL.md",
+        "dev.kiro/INSTRUCTIONS.md",
+    ] {
+        assert!(destination.join(guide).is_file());
+    }
+    let muse: serde_json::Value =
+        serde_json::from_slice(&fs::read(destination.join(".muse-plugin/plugin.json"))?)?;
+    for (i, skill) in report["skills"].as_array().unwrap().iter().enumerate() {
+        let entry = &muse["capabilities"]["skills"][i];
+        assert_eq!(entry["id"], *skill);
+        assert!(destination.join(entry["path"].as_str().unwrap()).is_file());
+    }
+    let pi: serde_json::Value =
+        serde_json::from_slice(&fs::read(destination.join("package.json"))?)?;
+    assert_eq!(pi["private"], true);
+    assert!(pi.get("scripts").is_none() && pi.get("dependencies").is_none());
+    let list = destination.join("install/skill-files.txt");
+    let original = fs::read_to_string(&list)?;
+    fs::write(
+        &list,
+        original.replace("skills/numera-comic-builder/references/image-jobs.md", ""),
+    )?;
+    assert!(verify_plugins(&destination).is_err());
+    fs::write(&list, original)?;
+    uninstall(&destination, false)?;
+    assert!(!destination.join(".muse-plugin/plugin.json").exists());
+    Ok(())
+}

@@ -41,6 +41,25 @@ fn check_archives(
         );
         assert_eq!(verify(&output)?["book_sha256"], sha(original));
         assert_eq!(publication_status(root, &output)?["status"], "needs_review");
+        let bytes = fs::read(&composition)?;
+        let mut equivalent: Value = serde_json::from_slice(&bytes)?;
+        equivalent["pages"][0]["safe_cuts_y"] = Value::Array(Vec::new());
+        if case == "raw-horizon" {
+            assert_eq!(
+                equivalent["pages"][0]["regions"][0]["font_size"].as_f64(),
+                Some(20.0)
+            );
+            equivalent["pages"][0]["regions"][0]["font_size"] = Value::from(20);
+        }
+        fs::write(&composition, serde_json::to_vec(&equivalent)?)?;
+        let normalized = root.join(format!("{variant}-equivalent"));
+        compose(&composition, &normalized)?;
+        assert_eq!(
+            read(&normalized.join("book.json"))?["pages"],
+            read(&output.join("book.json"))?["pages"]
+        );
+        verify(&normalized)?;
+        fs::write(&composition, bytes)?;
     }
     if case.ends_with("overlap") {
         let shared = root.parent().context("Missing test root")?.join("same-id");
@@ -233,6 +252,7 @@ fn renaming_a_legacy_book_does_not_reproject_unedited_lettering() -> Result<()> 
             "{name}"
         );
         plan["title"] = Value::from("A new title");
+        plan["pages"][0]["safe_cuts_y"] = Value::Array(Vec::new());
         fs::write(&input, serde_json::to_vec(&plan)?)?;
         let edited = root.join("retitled");
         compose(&input, &edited)?;

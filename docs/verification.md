@@ -23,7 +23,11 @@ For an end-to-end acceptance run, record the exact commit and successful CI run,
 | Cast and reference capacity | Six-view review, three matching image renditions, stale reference revisions, five distinct references fitting, and a six-reference page split without dropped inputs. [Cast tests](../rust/builder-host/tests/cast.rs) · [Page capacity tests](../rust/builder-host/tests/page_capacity.rs) |
 | Book workflow | A CLI fixture records input spans, prepares image jobs, accepts supplied originals, assembles native pages, writes paired editions, checks review state and exports PDFs. Its generated test material is a fixture. [CLI integration](../rust/numera-comic-builder-cli/tests/workflow.rs) |
 | Text and exports | Reconstruction of both editions from actual layers, rejection of a forged mask, 16-bit RGB/alpha and PDF cross-reference readback, and preservation of editable inputs. [Publishing tests](../rust/builder-export/tests/publishing.rs) · [Snapshot and bundle tests](../rust/builder-delivery/tests/roundtrip.rs) |
-| Installer and release | Package and manifest integrity checks the portable contract. Each target job checks the staged executable and plugins. Archive signing and release attestations run in the release workflow. [CI](../.github/workflows/ci.yml) · [Releases](release.md) |
+| Installer and release | The [portable tests](../rust/builder-install/tests/portable.rs) check 16 descriptors across 12 formats. [Project installation tests](../rust/builder-install/tests/skills.rs) compare every skill file for 13 client names, repeat the copy and exercise collision handling. Each target job checks the staged executable and plugins. Archive signing and release attestations run in the release workflow. [CI](../.github/workflows/ci.yml) · [Releases](release.md) |
+
+## Check skill delivery
+
+Run `./bin/numera-comic-builder --json verify-plugins --source .` at the package root. Check for 12 formats, 16 descriptors and five skill names. Follow the [project skill steps](plugin-compatibility.md#project-skills) in an empty workspace. Expect five changes in the preview, five in the first copy and zero in the next one. Open a fresh client session to check discovery. Record the client version separately from the file checks.
 
 ## Review a real book
 

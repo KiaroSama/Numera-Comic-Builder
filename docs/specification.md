@@ -7,6 +7,7 @@ The design baseline was prepared on 29 November 2026. It defines what Builder mu
 | Area | Decision in force |
 | --- | --- |
 | Identity and distribution | The product is Numera Comic Builder and its executable is `numera-comic-builder`. The current release workflow targets Windows and Linux, each on x64 and arm64. Platform support and release publication have distinct evidence. [Distribution](release.md) |
+| Client integration | Publish one set of five authoring skills in 12 formats. Clients can also load complete project skill folders. Keep native installation and discovery evidence separate from schema validation. [Host setup](plugin-compatibility.md) |
 | Repository and practical acceptance | Complete and verify the native product on the exact source revision first. Exercise the finished binary through its public entry points. Keep real sources, rendered artwork and the book's review records private unless the owner authorizes publication. |
 | Generation | Use the image-generation tool actually available to the host. Record its reported identity and the returned original. Named model adapters in the baseline describe compatible request formats. A built-in host request can use up to five distinct reference images. Split a larger page by panel or declare the missing capacity. |
 | Character references | Accept one, several or six existing reference images. Reuse supplied views from exact originals and fill only missing angles. Preserve matching color, monochrome and drawn sketch renditions with individual hashes and native geometry. The face views are front, three-quarter and profile. The whole-body views are front, side and back. Verify the base identity before commissioning its companion renditions. Show the current cast packet to the human and wait for an explicit decision before story rendering. [Review procedure](getting-started.md#ask-the-human-to-approve-the-cast) |
@@ -29,7 +30,7 @@ For traceability, the SHA-256 of the original UTF-8 design document is `326a5cc4
 - Preserve original input/provider bytes and native-resolution lossless PNG masters. Export presets never overwrite masters.
 - Commit the **lettered PNG**, the **same page with empty balloons and no lettering/SFX text**, and its **page-specific text map** together.
 - Distinguish canonical model IDs from routing aliases. Support **`gemini-3.1-flash-image`**, **`gpt-image-2.6-sunburst`**, and optional local backends through verified capabilities.
-- Provide the same **five plugin packaging families** used by Revayat Comic and Numera Comic Colorizer. Each carries the five first-party authoring skills and the shared Rust runtime.
+- Keep the five plugin formats shared with Revayat Comic and Numera Comic Colorizer and add seven more. All 12 use the same authoring skills and call one Rust executable.
 - Every executable component and authored script logs timestamped **INFO**, **WARNING**, **ERROR**, and **DEBUG** events. Never log credentials or signed access URLs. All code comments are English; publication and machine-readable numbers use ASCII digits.
 - Prefer suitable hardware GPU execution. Explicit GPU requests must not silently become CPU execution. Distinguish local GPU computation from remote model inference.
 - Use **GPL-3.0-or-later** for first-party code; preserve third-party notices and verify code, model, font, and sample licenses separately.
@@ -72,7 +73,7 @@ The software can prove file, coordinate, revision, and pixel invariants. Literar
 | ID | Required behavior | Owning tasks |
 | --- | --- | --- |
 | R01 | Pure Rust, portable CLI, Windows-first experience and logging | 1, 2, 13, 16 |
-| R02 | Five plugin formats, five independently discoverable authoring skills, and one Rust runtime | 13, 16 |
+| R02 | Twelve plugin formats, five independently discoverable authoring skills, project skill installation and one Rust runtime | 13, 16 |
 | R03 | PDF/scans/images/EPUB and common document inputs | 3, 4 |
 | R04 | Language-independent intake, tested FA/EN/JA, English publication text | 4, 5, 9 |
 | R05 | Full adaptation, source coverage, variable page count | 5, 6, 15 |
@@ -110,7 +111,7 @@ Use the existing Numera/Revayat organization pattern. Read their applicable inst
 | `rust/builder-gpu/` | GPU implementations of compute traits; no reverse dependency |
 | `rust/builder-export/` | Streaming PDF, CBZ, EPUB, webtoon and bundles |
 | `rust/builder-review/` | Structural/pixel checks, findings and receipt validation |
-| `rust/builder-install/` | Transactional install/update/uninstall and host registration |
+| `rust/builder-install/` | Portable install, update and uninstall transactions, host metadata checks and project skill copies |
 | `rust/numera-comic-builder-cli/` | CLI, orchestration, diagnostics, optional MCP entrypoint |
 | `xtask/` | Rust schema, release, packaging and compatibility maintenance |
 | `skills/numera-comic-builder/SKILL.md` | Canonical host workflow |
@@ -560,19 +561,26 @@ Use appropriate `wgpu` backends: DX12/Vulkan on Windows, Vulkan on Linux and Met
 
 Maintain a deterministic CPU reference. Final output kernels must meet the exactness contract; if a GPU path varies by driver/float rounding, restrict it to previews or use the verified CPU final path with diagnostics. Do not weaken pair invariants for a GPU claim. Bound buffers through tiling and benchmark real representative workloads with backend, dimensions, time and memory recorded. [wgpu](https://github.com/gfx-rs/wgpu)
 
-## 16. Five Plugin Packages and Skill Experience
+## 16. Plugin formats and skills
 
 ### 16.1 Packaging families
 
 | Family | Paths |
 | --- | --- |
-| Agent Plugins | `plugin.json`, `.agents/plugins/marketplace.json` |
+| Agent Plugins | `plugin.json` |
 | Claude Code | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` |
-| Codex | `.codex-plugin/plugin.json` |
-| Cursor | `.cursor-plugin/plugin.json`; marketplace metadata when currently supported |
+| Codex | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json` |
+| Cursor | `.cursor-plugin/plugin.json`, `.cursor-plugin/marketplace.json` |
 | Antigravity | `.antigravity-plugin/plugin.json` |
+| GitHub Copilot CLI | `.copilot-plugin/plugin.json` |
+| Devin | `.devin-plugin/plugin.json` |
+| Kimi Code | `.kimi-plugin/plugin.json` |
+| Muse | `.muse-plugin/plugin.json`, `.muse-plugin/marketplace.json` |
+| OpenCode | `.opencode/opencode.json` |
+| Pi | `package.json` |
+| Gemini CLI | `gemini-extension.json` |
 
-These are five compatibility formats, not unrelated feature plugins. Generate metadata from one canonical definition but validate each real schema. A Claude skill-path array must not be copied into a host requiring a directory string. Revayat also contains Cursor marketplace metadata; this is not a sixth family. [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
+Keep all 16 descriptors and marketplace files in sync with `config/plugin.json`. Validate each format according to its own rules. For instance, some clients expect a directory string where Claude accepts a list of paths. [Client setup and verification](plugin-compatibility.md) · [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
 
 One canonical `skills/numera-comic-builder/SKILL.md` links focused guides for intake, fidelity, bibles, images, layout, English text/SFX, pairing, coordinates, exports, review, concurrency, GPU and recovery. Keep the entrypoint concise and load relevant guides as needed.
 
@@ -585,6 +593,8 @@ Register nested voice skills where required and support direct local-file readin
 The CLI runs the full authoring workflow. The optional project-bound MCP server starts with `numera-comic-builder --project BOOK mcp serve`. It uses stdin and stdout for MCP messages and stderr for startup diagnostics. It exposes `doctor`, `inspect`, `verify` and `prepare_export` by default. An explicit `--export-root` enables export within an existing directory under the selected project. Both interfaces use the same project files and verification routines. [MCP client setup](getting-started.md#run-from-an-agent-or-script)
 
 ### 16.3 Install and release
+
+For clients that read [project skills](plugin-compatibility.md#project-skills), `install-skills` takes an explicit source, project and client. A dry run previews the copy. Keep each skill directory intact, including nested Humanizer resources. Preserve identical installations and refuse linked targets, conflicts and local modifications. Keep executable installation, account setup and MCP registration separate.
 
 Portable archives contain the binary, skills, schemas, examples and notices. Rust install/update/uninstall commands support dry runs, checksums, staging, rollback and owned-file manifests. Preserve user configuration and unrelated plugins; protect locally modified files. Do not change global PATH silently.
 

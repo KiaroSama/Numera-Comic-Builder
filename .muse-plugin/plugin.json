@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "name": "numera-comic-builder",
+  "version": "0.1.1",
+  "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+  "displayName": "Numera Comic Builder",
+  "compat": {
+    "source": "native",
+    "manifestDir": ".muse-plugin"
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "numera-comic-builder",
+        "path": "skills/numera-comic-builder/SKILL.md"
+      },
+      {
+        "id": "numera-comic-storyboard",
+        "path": "skills/numera-comic-storyboard/SKILL.md"
+      },
+      {
+        "id": "numera-comic-cast",
+        "path": "skills/numera-comic-cast/SKILL.md"
+      },
+      {
+        "id": "numera-comic-cast-renditions",
+        "path": "skills/numera-comic-cast-renditions/SKILL.md"
+      },
+      {
+        "id": "numera-comic-lettering",
+        "path": "skills/numera-comic-lettering/SKILL.md"
+      }
+    ]
+  }
+}

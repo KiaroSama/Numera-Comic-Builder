@@ -7,7 +7,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | ID | Implementation and scope |
 | --- | --- |
 | R01 | The first-party runtime is a Rust CLI. It has project commands, file logging and portable installation. Windows and Linux x64/arm64 execution require results from the respective runners. |
-| R02 | Five package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
+| R02 | Twelve package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
 | R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
 | R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
 | R05 | The planner supports a variable-length book, audits selected source span IDs, and prepares whole-page or per-panel image jobs from the layout. Correct characterization, event coverage and a faithful translation require editorial review. |
@@ -49,7 +49,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | A16 | Review evidence binds to an exact book and dependency digest. Unresolved repair ownership follows the book into a replacement revision. Reviewer identity is declared locally. |
 | A17 | The store compares expected revisions and composition publishes a final book index. Interrupted pointer diagnostics have a regression case. Final approval rechecks the current coverage and the supported editable supplements. |
 | A18 | The device checker reports backend, compares paired sample changes and handles forced-GPU failure. Hardware equivalence needs a run on a named device. |
-| A19 | A package allowlist and five format manifests are checked. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
+| A19 | The installer checks the package allowlist and 16 descriptors. Project installs support 13 client names and must preserve local edits. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
 | A20 | CLI logging records operational events. Regression cases exercise signed-URL, credential and input redaction on the CLI and MCP boundaries. Keep operational logs private. |
 | A21 | Installer tests cover portable ownership and transaction recovery. Real Windows Unicode paths, a locked executable and relocation need platform-specific evidence. |
 | A22 | Artifact acceptance records original bytes, provenance class, route and hashes. A named model claim requires its real service evidence. A fixture or manual import cannot establish that claim. |
@@ -105,7 +105,7 @@ The supplement includes three independent numbered lists. The product list takes
 
 | Product item | Disposition |
 | --- | --- |
-| 1–2 | R02, R03, R06 and R09 cover multiple graphic formats, five host packages, source intake and references. |
+| 1–2 | R02, R03, R06 and R09 cover multiple graphic formats, 12 host formats, source intake and references. |
 | 3–4 | The repository is Numera-Comic-Builder and the first-party runtime is Rust. |
 | 5–6 | R08 and R19 identify upstream methods, model adapters and optional local generation. A configured route needs an actual producing host. |
 | 7–8 | R04 and R16 cover multilingual intake, English publication and Humanizer. |

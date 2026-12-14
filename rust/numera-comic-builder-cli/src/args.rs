@@ -7,9 +7,9 @@ use std::path::PathBuf;
     about = "Build a comic from a novel with a host agent, then letter and export paired editions."
 )]
 pub struct Cli {
-    /// Use this directory for the book project.
-    #[arg(long, global = true, default_value = ".")]
-    pub project: PathBuf,
+    /// Book directory (default .). For install-skills, specify the host workspace explicitly.
+    #[arg(long, global = true)]
+    pub project: Option<PathBuf>,
     /// Write compact JSON for commands that return a result.
     #[arg(long, global = true)]
     pub json: bool,
@@ -163,6 +163,15 @@ pub enum Command {
     VerifyPlugins {
         #[arg(long, default_value = ".")]
         source: PathBuf,
+    },
+    /// Copy only the five skill folders into an existing host workspace.
+    InstallSkills {
+        #[arg(long, default_value = ".")]
+        source: PathBuf,
+        #[arg(long, value_parser = ["claude","codex","cursor","kiro","cline","hermes","opencode","antigravity","copilot","vscode","pi","gemini","openclaw"])]
+        client: String,
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Install the portable binary and skills.
     Install {
