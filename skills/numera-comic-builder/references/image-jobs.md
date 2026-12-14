@@ -39,7 +39,7 @@ A request's optional `budget.max_parallel_images` is a whole number from 1 throu
 
 The candidate and each active request in the same book contribute to the effective limit. The smallest limit applies across chapters. A job in `submission_intent`, `submitted` or `running` occupies one slot. Prepared requests wait outside the active count. Sibling panel jobs on one page can run together. A whole-page job overlaps every panel on that page. Different job IDs for the same panel or the same character-sheet scope also compete for one reservation. The ledger reserves the slot and attempt together. Image counts, per-job attempts, cost bounds and deadlines still apply, so a spare slot alone is insufficient to authorize another submission.
 
-A job in `unknown_outcome` or `cancel_requested` pauses new reservations for its book until the provider's state is reconciled. Check the existing job and handle. Replaying its observation keeps the same attempt; identify the corresponding provider result before deciding whether to retry. [Recovery](../../../docs/recovery.md)
+A job in `unknown_outcome` or `cancel_requested` pauses new reservations for its book until the provider's state is reconciled. Check the existing job and handle. Replaying its observation keeps the same attempt; identify the corresponding provider result before deciding whether to retry. [Recovery](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/recovery.md)
 
 ## Local service
 
@@ -51,7 +51,7 @@ Use `jobs preflight-page --spec FILE` before sending any image. The spec contain
 
 If the union fits, use the single page job. If it exceeds capacity, or the same character needs two appearance states on one page, the planner creates a job for each panel. A panel that exceeds capacity on its own must be replanned. The error names that panel and its reference files. Do not omit a character or sheet to make it fit.
 
-Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the payload and transport receipt. If acceptance lists planned observations, record the [visual review](../../../docs/project-format.md#review-the-accepted-art) for that original. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part and gives the review digest when required. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.
+Run `jobs prepare-page --spec FILE` to save all jobs together. Use each returned job ID with the payload and transport receipt. If acceptance lists planned observations, record the [visual review](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/project-format.md#review-the-accepted-art) for that original. Then run `jobs page-assets --plan PLAN_SHA`. The result supplies the original file path, digest and placement for every part and gives the review digest when required. All CLI examples use the same `--project BOOK` root. Keep the panel rectangles in final page coordinates. Native placement preserves sample scale. Use the explicit source crop option where the design calls for clipping.
 
 ## Upstream layout and style data
 

@@ -16,7 +16,7 @@ Keep the [portable executable](#portable-installation) available for the steps t
 
 ## Host discovery
 
-The 0.1.1 checkout includes 16 JSON files covering 12 formats and their marketplaces. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
+The 0.1.1 checkout includes 15 JSON files covering 12 formats and their marketplaces. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
 
 | Format | Files under the package root | How to load |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ The 0.1.1 checkout includes 16 JSON files covering 12 formats and their marketpl
 | GitHub Copilot CLI | `.copilot-plugin/plugin.json` | Import the plugin directory in Copilot CLI. Check VS Code Copilot separately with [project skills](#project-skills). |
 | Devin | `.devin-plugin/plugin.json` | Use the Devin plugin importer or copy the skill folders manually. |
 | Kimi Code | `.kimi-plugin/plugin.json` | Import the local plugin or copy the skill folders manually. |
-| Muse | `.muse-plugin/plugin.json`, `.muse-plugin/marketplace.json` | Import the Muse marketplace and select `numera-comic-builder`. |
+| Muse | `.muse-plugin/plugin.json`, `.agents/plugins/marketplace.json` | Run `muse plugins validate .` at the package root. Muse can also [read the shared Codex catalog](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/marketplaces-and-updates/). |
 | OpenCode | `.opencode/opencode.json` | Start OpenCode in the package root. See [OpenCode setup](../.opencode/INSTALL.md). |
 | Pi | `package.json` | Use the [local Pi package](../.pi/extensions/INSTALL.md) in a trusted project. |
 | Gemini CLI | `gemini-extension.json` | Point the extension importer at the package root. |
@@ -67,12 +67,14 @@ On Windows use `bin\numera-comic-builder.exe`. When running from another directo
 | Cursor | `cursor` | `.cursor/skills/` |
 | Kiro | `kiro` | `.kiro/skills/` |
 | Cline | `cline` | `.cline/skills/` |
-| Hermes | `hermes` | `.hermes/skills/` |
+| Hermes | `hermes` | `.hermes/skills/` at the [trusted Git root](../.hermes-plugin/INSTALL.md) |
 | OpenCode | `opencode` | `.opencode/skills/` |
 | Copilot CLI, VS Code Copilot | `copilot`, `vscode` | `.github/skills/` |
 | OpenClaw | `openclaw` | `skills/` |
 
-`install-skills` copies the five complete skill folders, including references and licenses. It leaves identical copies alone and refuses linked targets, conflicting files and local edits. If it reports a conflict, compare the files and save your edits before retrying. The command only copies skill files. It leaves account settings and MCP registration unchanged.
+`install-skills` copies the five complete skill folders, including references and licenses. It leaves identical copies alone and refuses linked targets, conflicting files and local edits. The preflight checks every destination before writing. If another writer claims a name during the copy, the command reports the folders already installed and leaves them in place. Compare the files, save local edits and retry. An identical folder will be skipped. The command only copies skill files. It leaves account settings and MCP registration unchanged.
+
+For an offline copy, keep the portable package nearby. Links to the recovery and project format guides open GitHub. The matching local copies are `docs/recovery.md` and `docs/project-format.md` under the package root.
 
 ### Other clients
 
@@ -81,6 +83,16 @@ For a user-wide install, manually copy all five directories from `skills/` into 
 ## Verification history
 
 Claude Code 2.1.346 validated the expanded package on Linux x86_64 and listed all five skills, Humanizer and the eight commands. The validator flagged the missing catalog icon and indicated that the web catalog refuses packages containing executables. Use Claude Code for the portable package. Check discovery separately in each client.
+
+The following local checks used isolated Linux x86_64 profiles and the packaged skill files. They did not submit prompts to a provider.
+
+| Client | Check |
+| --- | --- |
+| Codex CLI 0.172.0-alpha.2 | Installed from the local marketplace. The app server returned all five skills on `skills/list`. |
+| Copilot CLI 1.0.125 | `copilot --plugin-dir . plugin list --json` listed the enabled external plugin at version 0.1.1. |
+| Gemini CLI 0.73.0 | Validated and linked the extension in a trusted test workspace. All five names appeared as enabled in `gemini skills list --all`. |
+| OpenCode 1.19.6 | `opencode debug skill` listed all five names from the package root. |
+| Pi 1.10.0 | The SDK resource loader read the local package and returned five names without diagnostics. |
 
 Earlier checks on Linux x86_64 on November 30, 2026 used the following versions.
 

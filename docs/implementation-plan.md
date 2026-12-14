@@ -180,7 +180,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 - [ ] Use one package metadata source. Keep each descriptor consistent with the host schema and point every format to the same skills.
 - [ ] Write the six-stage/eight-role workflow, honest capability discovery, direct-file guide fallback, review, recovery, and export instructions.
 - [ ] Use the CLI for host commands. Keep the wrappers free of duplicated policy and Python or Node runtime dependencies.
-- [ ] For A19, exercise `verify-plugins --source .` against all 16 descriptors and marketplace files. Check packaged resources, versions and access to the nested Humanizer guide.
+- [ ] For A19, exercise `verify-plugins --source .` against all 15 descriptors and marketplace files. Check packaged resources, versions and access to the nested Humanizer guide.
 - [ ] Exercise `install-skills` for each project destination. Check preview, complete copies, identical repeat runs, conflicts, local edits and linked paths. Verify the command leaves account settings and MCP registration alone.
 - [ ] Test discovery in available clients. Record client names, versions and observations separately from static validation. For the optional stdio MCP server, verify that logs never contaminate protocol stdout.
 - [ ] Commit the plugin packages and compatibility matrix.

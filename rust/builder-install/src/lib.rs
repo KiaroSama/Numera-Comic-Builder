@@ -45,7 +45,6 @@ fn allowed(s: &str) -> bool {
                 | ".devin-plugin/plugin.json"
                 | ".hermes-plugin/INSTALL.md"
                 | ".kimi-plugin/plugin.json"
-                | ".muse-plugin/marketplace.json"
                 | ".muse-plugin/plugin.json"
                 | ".opencode/INSTALL.md"
                 | ".opencode/opencode.json"

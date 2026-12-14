@@ -77,9 +77,8 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
     antigravity["displayName"] = json!(meta.title);
     antigravity["suggestedPrompts"] = json!(meta.prompts);
     let summary = json!({"name":meta.name,"version":meta.version,"description":meta.description});
-    let owner = json!({"name":meta.author});
     let mut native = base;
-    native["author"] = owner.clone();
+    native["author"] = json!({"name":meta.author});
     native
         .as_object_mut()
         .context("Expected plugin metadata")?
@@ -88,10 +87,7 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
     directory["skills"] = json!("./skills/");
     let mut listing = summary.clone();
     listing["source"] = json!("./");
-    let catalog = json!({"name":market_name,"owner":owner,"plugins":[listing]});
-    let mut muse_market = catalog.clone();
-    muse_market["description"] = json!(meta.description);
-    muse_market["plugins"][0]["author"] = owner;
+    let catalog = json!({"name":market_name,"owner":native["author"],"plugins":[listing]});
     let mut muse = summary.clone();
     muse["schemaVersion"] = json!(1);
     muse["displayName"] = json!(meta.title);
@@ -110,7 +106,6 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
         (".devin-plugin/plugin.json".into(), native),
         (".kimi-plugin/plugin.json".into(), directory),
         (".muse-plugin/plugin.json".into(), muse),
-        (".muse-plugin/marketplace.json".into(), muse_market),
         (".cursor-plugin/marketplace.json".into(), catalog),
         (".opencode/opencode.json".into(), opencode),
         ("gemini-extension.json".into(), summary),

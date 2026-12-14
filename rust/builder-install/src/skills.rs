@@ -65,21 +65,16 @@ fn publish(directory: &Path, source: &Path, plan: &[(&str, Inventory)]) -> Resul
     for (i, (skill, _)) in plan.iter().enumerate() {
         let dest = directory.join(skill);
         if let Err(error) = move_without_replacing(&stage.path().join(skill), &dest) {
-            let mut retained = Vec::new();
-            for (installed, files) in plan[..i].iter().rev() {
-                let dir = directory.join(installed);
-                if dir.is_symlink()
-                    || !matches_folder(&dir, files).unwrap_or(false)
-                    || move_without_replacing(&dir, &stage.path().join(installed)).is_err()
-                {
-                    retained.push(*installed);
-                }
-            }
-            ensure!(
-                retained.is_empty(),
-                "Could not publish {skill}: {error}. Preserved folders requiring review: {retained:?}"
-            );
-            return Err(error).with_context(|| format!("Could not install {skill}"));
+            // A published folder belongs to the workspace immediately. Moving it back
+            // to the temporary tree could discard an edit made after verification.
+            let retained: Vec<_> = plan[..i]
+                .iter()
+                .map(|(name, _)| directory.join(name).display().to_string())
+                .collect();
+            return Err(error).with_context(|| format!(
+                "Could not install {}. Previously installed folders remain in place: {retained:?}. Resolve the conflict and retry.",
+                dest.display()
+            ));
         }
     }
     Ok(())
@@ -146,6 +141,9 @@ pub fn install_skills(source: &Path, project: &Path, client: &str, dry_run: bool
         if let Err(error) = result {
             for path in created.iter().rev() {
                 if let Err(cleanup) = fs::remove_dir(path) {
+                    if cleanup.kind() == std::io::ErrorKind::DirectoryNotEmpty {
+                        break;
+                    }
                     return Err(error)
                         .context(format!("Workspace cleanup needs review: {cleanup}"));
                 }
@@ -156,4 +154,39 @@ pub fn install_skills(source: &Path, project: &Path, client: &str, dry_run: bool
     Ok(
         json!({"client":client,"destination":directory,"dry_run":dry_run,"skills":SKILLS,"changes":plan.len()}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_collision_keeps_every_published_folder_in_place() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("package");
+        let destination = temp.path().join("project");
+        let mut plan = Vec::new();
+        for name in ["first", "second"] {
+            let folder = source.join("skills").join(name);
+            fs::create_dir_all(&folder)?;
+            let path = folder.join("SKILL.md");
+            fs::write(&path, name)?;
+            plan.push((
+                name,
+                Inventory::from([(PathBuf::from("SKILL.md"), digest(&path)?)]),
+            ));
+        }
+        // A writer claims the second name after the empty destinations were checked.
+        fs::create_dir_all(destination.join("second"))?;
+        fs::write(destination.join("second/SKILL.md"), "other writer")?;
+        let error = publish(&destination, &source, &plan).unwrap_err();
+        assert!(error.to_string().contains("first"));
+        assert_eq!(fs::read(destination.join("first/SKILL.md"))?, b"first");
+        assert_eq!(
+            fs::read(destination.join("second/SKILL.md"))?,
+            b"other writer"
+        );
+        assert_eq!(fs::read_dir(destination)?.count(), 2);
+        Ok(())
+    }
 }

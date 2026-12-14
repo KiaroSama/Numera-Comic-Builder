@@ -80,3 +80,26 @@ fn standalone_rejects_linked_host_directories() -> Result<()> {
     assert_eq!(fs::read_dir(other.path())?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn copied_guide_links_stay_inside_the_skill_tree() -> Result<()> {
+    let root = package();
+    let temp = tempfile::tempdir()?;
+    install_skills(&root, temp.path(), "codex", false)?;
+    let skills = temp.path().join(".agents/skills").canonicalize()?;
+    for path in fs::read_to_string(root.join("install/skill-files.txt"))?
+        .lines()
+        .filter_map(|line| line.strip_prefix("skills/"))
+        .filter(|path| path.ends_with(".md"))
+    {
+        let guide = skills.join(path);
+        for link in fs::read_to_string(&guide)?.split("](").skip(1) {
+            let target = link.split([')', '#']).next().unwrap_or_default();
+            if target.starts_with("../") {
+                let resolved = guide.parent().unwrap().join(target).canonicalize()?;
+                assert!(resolved.starts_with(&skills), "{path} links to {target}");
+            }
+        }
+    }
+    Ok(())
+}

@@ -176,7 +176,7 @@ Artwork fixtures cover two distinct characters, costume/location changes, blank 
 | A16 | Stale proposals/receipts are rejected; repair cannot be self-approved |
 | A17 | Interrupted transactions recover complete revisions; source/bible edits invalidate correct dependents |
 | A18 | GPU/CPU final paths meet exactness; fallback is logged and forced GPU failure is explicit |
-| A19 | Check all 16 JSON files across 12 formats against their host contracts and packaged resources. Test project skill copies, repeated installs, conflicts and linked targets. Record native client discovery separately. |
+| A19 | Check all 15 JSON files across 12 formats against their host contracts and packaged resources. Test project skill copies, repeated installs, conflicts and linked targets. Record native client discovery separately. |
 | A20 | Logs have timestamp/level/message and redact credentials, signed URLs and default private source content |
 | A21 | Windows paths, relocation, install/update/rollback/uninstall preserve unrelated files |
 | A22 | Live-model claims require actual original artifacts/evidence; mocks cannot create live-verified status |

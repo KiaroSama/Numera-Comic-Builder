@@ -265,13 +265,13 @@ fn host_metadata_travels_with_the_portable_installation() -> Result<()> {
     install(&root, &destination, false)?;
     let report = verify_plugins(&destination)?;
     assert_eq!(report["families"], 12);
-    assert_eq!(report["manifests"], 16);
+    assert_eq!(report["manifests"], 15);
     for path in [
         ".copilot-plugin/plugin.json",
         ".cursor-plugin/marketplace.json",
         ".devin-plugin/plugin.json",
         ".kimi-plugin/plugin.json",
-        ".muse-plugin/marketplace.json",
+        ".agents/plugins/marketplace.json",
         ".muse-plugin/plugin.json",
         ".opencode/opencode.json",
         "gemini-extension.json",

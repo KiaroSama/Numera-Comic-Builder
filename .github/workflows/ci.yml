@@ -224,7 +224,7 @@ jobs:
           chmod u+x "$cli"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          "$cli" --json verify-plugins | jq -e '.families==12 and .manifests==16 and (.skills|length)==5'
+          "$cli" --json verify-plugins | jq -e '.families==12 and .manifests==15 and (.skills|length)==5'
           mkdir "$work/host workspace"
           host=(install-skills --source . --client copilot --project "$work/host workspace" --json)
           "$cli" "${host[@]}" --dry-run | jq -e '.changes==5'

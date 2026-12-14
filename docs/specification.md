@@ -575,12 +575,12 @@ Maintain a deterministic CPU reference. Final output kernels must meet the exact
 | GitHub Copilot CLI | `.copilot-plugin/plugin.json` |
 | Devin | `.devin-plugin/plugin.json` |
 | Kimi Code | `.kimi-plugin/plugin.json` |
-| Muse | `.muse-plugin/plugin.json`, `.muse-plugin/marketplace.json` |
+| Muse | `.muse-plugin/plugin.json`, `.agents/plugins/marketplace.json` |
 | OpenCode | `.opencode/opencode.json` |
 | Pi | `package.json` |
 | Gemini CLI | `gemini-extension.json` |
 
-Keep all 16 descriptors and marketplace files in sync with `config/plugin.json`. Validate each format according to its own rules. For instance, some clients expect a directory string where Claude accepts a list of paths. [Client setup and verification](plugin-compatibility.md) · [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
+Keep all 15 descriptors and marketplace files in sync with `config/plugin.json`. Validate each format according to its own rules. For instance, some clients expect a directory string where Claude accepts a list of paths. [Client setup and verification](plugin-compatibility.md) · [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
 
 One canonical `skills/numera-comic-builder/SKILL.md` links focused guides for intake, fidelity, bibles, images, layout, English text/SFX, pairing, coordinates, exports, review, concurrency, GPU and recovery. Keep the entrypoint concise and load relevant guides as needed.
 
