@@ -1,0 +1,176 @@
+use super::*;
+
+fn chapter(input: &Path, markup: &str) -> Result<()> {
+    if input.extension().unwrap() == "epub" {
+        archive(input, &[
+            ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+            ("book.opf", b"<package><manifest><item id='c' href='chapter.xhtml' media-type='application/xhtml+xml'/><item id='i' href='scan.png' media-type='image/png'/></manifest><spine><itemref idref='c'/></spine></package>"),
+            ("chapter.xhtml", markup.as_bytes()),
+            ("scan.png", SCAN),
+        ])?;
+    } else {
+        fs::write(input, markup)?;
+        fs::write(input.with_file_name("scan.png"), SCAN)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn static_narrative_respects_hidden_content_ruby_and_block_boundaries() -> Result<()> {
+    let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <div hidden="until-found">Old<img src="scan.png"/><ruby>X<rt>Old</rt></ruby></div>
+        <p>One<br hidden="hidden"/><span hidden="false">Old</span><em>!</em><img hidden="" src="gone.png"/></p>
+        <dl><dt>Who</dt><dd>Jo</dd><dt>Where</dt><dd>Here</dd></dl>
+        <table><tr><th>Day</th><th>Gate</th></tr><tr><td>Sun</td><td>East</td></tr></table>
+        <article>First<hr/>Next</article><article aria-hidden="true">Visible</article>
+        <p><ruby>京<span hidden="">Old</span><rt>き<span hidden="">Old</span>ょう</rt><rt hidden="">Old</rt></ruby></p>
+        <svg xmlns="http://www.w3.org/2000/svg"><title>Title</title><desc>Desc</desc>
+        <defs><image href="scan.png"/></defs><text>Sign</text></svg></body></html>"#;
+    for format in ["html", "epub"] {
+        let dir = tempdir()?;
+        let input = dir.path().join(format!("chapter.{format}"));
+        chapter(&input, markup)?;
+        let book = dir.path().join("project");
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let page = &index.pages[0];
+        assert!(page.illustrations.is_empty());
+        assert!(page.image_positions.is_empty());
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(
+            page.spans
+                .iter()
+                .map(|s| s.transcription.trim())
+                .collect::<Vec<_>>(),
+            [
+                "One!", "Who", "Jo", "Where", "Here", "Day", "Gate", "Sun", "East", "First",
+                "Next", "Visible", "京", "Sign"
+            ]
+        );
+        let ruby = &page.spans[12].locator["ruby"][0];
+        assert_eq!(ruby["base"], "京");
+        assert_eq!(ruby["annotations"], json!(["きょう"]));
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_svg_review_uses_visible_image_evidence_and_survives_reimport() -> Result<()> {
+    let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Start<img src="scan.png" hidden="hidden"/><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href=" scan.png "/></svg>End</p></body></html>"#;
+    for format in ["html", "epub"] {
+        let dir = tempdir()?;
+        let input = dir.path().join(format!("chapter.{format}"));
+        chapter(&input, markup)?;
+        let book = dir.path().join("project");
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let page = &index.pages[0];
+        assert_eq!(page.illustrations.len(), 1);
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(page.image_positions[0].preceding_spans, 1);
+        assert_eq!(page.illustrations[0].locator["asset_member"], "scan.png");
+        assert_eq!(
+            fs::read(
+                book.join("assets/sha256")
+                    .join(&page.illustrations[0].asset)
+            )?,
+            SCAN
+        );
+        let receipt = dir.path().join("review.json");
+        let mut review = json!({"source_digest":index.source_digest,"region_id":"p000001-r0001",
+            "reviewer":"Reader","method":"Read the visible scan","disposition":"transcribed",
+            "additional_text":true,"transcription":SCAN_TEXT});
+        fs::write(&receipt, serde_json::to_vec(&review)?)?;
+        assert!(apply_ocr(&book, &receipt).is_err());
+        review["region_id"] = json!(page.review_regions[0].id);
+        fs::write(&receipt, serde_json::to_vec(&review)?)?;
+        apply_ocr(&book, &receipt)?;
+        import(&input, &book, 1, None)?;
+        apply_ocr(&book, &receipt)?;
+        let reviewed = inspect(&book)?;
+        assert_eq!(reviewed.extraction_status, "extracted");
+        assert_eq!(
+            reviewed.pages[0]
+                .spans
+                .iter()
+                .map(|s| s.transcription.as_str())
+                .collect::<Vec<_>>(),
+            ["Start", SCAN_TEXT, "End"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn modern_svg_href_wins_and_missing_sources_stay_at_their_reading_positions() -> Result<()> {
+    let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>A<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="gone.png" href="scan.png"/></svg>B<img srcset="other.png 2x"/>C<svg xmlns="http://www.w3.org/2000/svg"><image/></svg>D<svg xmlns="http://www.w3.org/2000/svg"><use href="shapes.svg"/></svg>E</p></body></html>"#;
+    for format in ["html", "epub"] {
+        let dir = tempdir()?;
+        let input = dir.path().join(format!("chapter.{format}"));
+        chapter(&input, markup)?;
+        let book = dir.path().join("project");
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let page = &index.pages[0];
+        assert_eq!(page.illustrations.len(), 1);
+        assert_eq!(page.review_regions.len(), 4);
+        assert_eq!(
+            page.image_positions
+                .iter()
+                .map(|p| p.preceding_spans)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+        for pos in &page.image_positions[1..] {
+            assert!(
+                page.review_regions
+                    .iter()
+                    .any(|r| r.id == pos.evidence_id && r.reason == "Image resource unavailable")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn accepted_epub_ordinal_migrates_only_with_matching_image_evidence() -> Result<()> {
+    for moved in [false, true] {
+        let dir = tempdir()?;
+        let input = dir.path().join("chapter.epub");
+        chapter(
+            &input,
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Start<img src="scan.png"/>End</p></body></html>"#,
+        )?;
+        let book = dir.path().join("project");
+        import(&input, &book, 1, None)?;
+        let path = book.join("sources/extraction");
+        let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &mut old.pages[0];
+        page.review_regions[0].id = "p000001-r0001".into();
+        if moved {
+            page.illustrations[0].locator["element"] = json!(42);
+            page.review_regions[0].locator["source"]["element"] = json!(42);
+        }
+        builder_store::publish(&path, &old, Some(&revision))?;
+        let receipt = dir.path().join("old.json");
+        fs::write(
+            &receipt,
+            serde_json::to_vec(&json!({
+                "source_digest":old.source_digest,"region_id":"p000001-r0001","reviewer":"Reader",
+                "method":"Read the original scan","disposition":"transcribed","additional_text":true,"transcription":SCAN_TEXT
+            }))?,
+        )?;
+        apply_ocr(&book, &receipt)?;
+        import(&input, &book, 1, None)?;
+        let current = inspect(&book)?;
+        let page = &current.pages[0];
+        assert_ne!(page.review_regions[0].id, "p000001-r0001");
+        assert_eq!(page.review_regions[0].resolution.is_some(), !moved);
+        assert_eq!(
+            page.spans.iter().any(|s| s.transcription == SCAN_TEXT),
+            !moved
+        );
+        assert_eq!(apply_ocr(&book, &receipt).is_err(), moved);
+    }
+    Ok(())
+}

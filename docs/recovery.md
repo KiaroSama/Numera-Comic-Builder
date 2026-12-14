@@ -36,6 +36,12 @@ Keep the extracted packet intact. Change the title in `composition.json` and com
 
 ## Recover story text and pictures
 
+For HTML and EPUB, keep the original document and any linked files together. Compare the new reading order with the source before continuing. The static reader skips elements with the `hidden` attribute, ruby pronunciation text in the main narrative, and SVG descriptions and definitions. It does not compute CSS or run scripts. A missing image, a source set without a fallback, or an SVG drawing instance needs a visual check. Package references may still list assets outside the visible narrative.
+
+Reimport the original to carry forward matching reviews. An old region number alone cannot identify a scan. If the importer requests another review, inspect the current image and its neighbors and record the new region ID. Do not edit an old receipt to point at a new ID.
+
+If a CBZ or EPUB export reports a character forbidden by XML 1.0, find the reported Unicode code point in the book or page title. Correct the source title, compose again and obtain approval for the corrected book. The previous delivery stays in place.
+
 For RTF imports, reimport the retained original into a separate project to compare earlier transcriptions. Check running headers, comments, punctuation and any passage with a Unicode alternative before carrying forward source-linked work.
 
 If you see a long sequence of hexadecimal digits in the story or a missing scan, compare the new extraction with the original page. The importer reads nested RTF picture properties, hexadecimal and counted binary PNG or JPEG data, and Word's paired picture formats. A pair represents one image. The reader uses the supported original first and falls back to the compatibility copy when necessary. It keeps the complete source file and extracts separate image assets only for selected pages. Review the image in its surrounding text before applying a transcription. Compare the page and source range before reusing an older decision.

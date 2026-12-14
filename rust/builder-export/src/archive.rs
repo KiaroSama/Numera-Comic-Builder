@@ -5,13 +5,31 @@ use std::{
     io::{self, Seek, SeekFrom, Write},
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+
+// XML 1.0 forbids some Unicode scalar values even as numeric references.
+// Use references for legal whitespace so attribute and line normalization
+// cannot change a reader's page label or image description.
+fn escape(s: &str, field: &str) -> Result<String> {
+    let mut result = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => result.push_str("&amp;"),
+            '<' => result.push_str("&lt;"),
+            '>' => result.push_str("&gt;"),
+            '"' => result.push_str("&quot;"),
+            '\'' => result.push_str("&apos;"),
+            '\t' => result.push_str("&#9;"),
+            '\n' => result.push_str("&#10;"),
+            '\r' => result.push_str("&#13;"),
+            '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}' => {
+                result.push(c)
+            }
+            _ => anyhow::bail!("{field} contains U+{:04X}, which XML 1.0 forbids", c as u32),
+        }
+    }
+    Ok(result)
 }
+
 fn entry(zip: &mut ZipWriter<&mut File>, name: &str, size: u64) -> Result<()> {
     zip.start_file(
         name,
@@ -38,6 +56,7 @@ fn file(
     Ok(())
 }
 pub fn cbz(out: &mut File, book: &Input<'_>, edition: Edition) -> Result<()> {
+    let title = escape(&book.data.title, "Book title")?;
     let mut z = ZipWriter::new(out);
     for (i, page) in book.data.pages.iter().enumerate() {
         file(
@@ -48,7 +67,7 @@ pub fn cbz(out: &mut File, book: &Input<'_>, edition: Edition) -> Result<()> {
     }
     let meta = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ComicInfo><Title>{}</Title><PageCount>{}</PageCount><LanguageISO>en</LanguageISO><Manga>{}</Manga></ComicInfo>",
-        escape(&book.data.title),
+        title,
         book.data.pages.len(),
         if book.data.reading_direction == "rtl" {
             "YesAndRightToLeft"
@@ -66,20 +85,20 @@ pub fn epub(
     edition: Edition,
     index_modified: Option<std::time::SystemTime>,
 ) -> Result<()> {
+    let title = escape(&book.data.title, "Book title")?;
     let mut z = ZipWriter::new(out);
     put(&mut z, "mimetype", b"application/epub+zip")?;
     put(&mut z,"META-INF/container.xml",br#"<?xml version="1.0" encoding="UTF-8"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#)?;
     let mut items = String::new();
     let mut spine = String::new();
     let mut navigation = String::new();
-    let title = escape(&book.data.title);
     for (i, page) in book.data.pages.iter().enumerate() {
         let n = i + 1;
         let tag = format!("p{n:06}");
         let name = if page.title.is_empty() {
             format!("Page {n}")
         } else {
-            escape(&page.title)
+            escape(&page.title, &format!("Page {n} title"))?
         };
         let asset = book.asset(page, edition)?;
         file(&mut z, &format!("EPUB/images/{tag}.png"), asset)?;

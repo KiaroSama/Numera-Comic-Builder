@@ -150,7 +150,7 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     });
     for region in &mut fresh.review_regions {
         let found = old_regions.get(region.id.as_str()).or_else(|| {
-            // Legacy HTML receipts used the ordinal alone. Carry an accepted decision
+            // Legacy HTML and EPUB receipts used the ordinal alone. Carry an accepted decision
             // forward only when the original image evidence still agrees.
             let (ordinal, hash) = region.id.rsplit_once('-')?;
             (unchanged_images && hash.len() == 64)

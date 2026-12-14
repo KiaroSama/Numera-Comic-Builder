@@ -260,6 +260,7 @@ dependencies = [
  "fs2",
  "image",
  "png",
+ "roxmltree",
  "serde_json",
  "tempfile",
  "zip",

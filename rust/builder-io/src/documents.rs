@@ -1,6 +1,8 @@
+mod markup;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use document_order::{Paragraphs, review_image};
+use markup::{block_element, image_link, outside_narrative, ruby_evidence};
 use scraper::{ElementRef, Html};
 use std::collections::HashMap;
 
@@ -82,15 +84,20 @@ pub(super) fn html_file(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut page = html(bytes, &label, 1, out, |local| read_member_path(root, local))?;
-    // A standalone HTML file can keep its digest while a local image changes.
+    let page = html(bytes, &label, 1, out, |local| read_member_path(root, local))?;
+    Ok((1, vec![page]))
+}
+
+// Linked files can change independently of the HTML. A parser upgrade can also
+// change which image an old EPUB ordinal would select, even for identical input.
+fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
     let linked_regions: Vec<_> = page
         .review_regions
         .iter()
         .filter(|region| region.locator["illustration_id"].is_string() || unavailable_image(region))
         .map(|region| (&region.reason, &region.locator))
         .collect();
-    if !page.illustrations.is_empty() || !linked_regions.is_empty() {
+    if !page.review_regions.is_empty() {
         let page_images = digest(&serde_json::to_vec(&(&page.illustrations, linked_regions))?);
         let mut renamed = HashMap::new();
         for region in &mut page.review_regions {
@@ -111,8 +118,9 @@ pub(super) fn html_file(
             }
         }
     }
-    Ok((1, vec![page]))
+    Ok(())
 }
+
 pub(super) fn html<F>(
     bytes: &[u8],
     label: &str,
@@ -132,10 +140,11 @@ where
     let mut readings = RubyReadings::default();
     let mut block = None;
     for (i, node) in d.root_element().descendants().enumerate() {
-        if node
-            .ancestors()
-            .filter_map(ElementRef::wrap)
-            .any(|ancestor| outside_narrative(ancestor.value().name()))
+        if ElementRef::wrap(node).is_some_and(outside_narrative)
+            || node
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(outside_narrative)
         {
             continue;
         }
@@ -144,29 +153,12 @@ where
             .filter(|element| element.value().name() == "ruby")
             .and_then(|element| ruby_evidence(element, i));
         if text.is_some() || ruby.is_some() {
-            let parent = node.ancestors().filter_map(ElementRef::wrap).find(|n| {
-                matches!(
-                    n.value().name(),
-                    "p" | "h1"
-                        | "h2"
-                        | "h3"
-                        | "h4"
-                        | "h5"
-                        | "h6"
-                        | "section"
-                        | "li"
-                        | "div"
-                        | "td"
-                        | "caption"
-                        | "figcaption"
-                        | "body"
-                        | "aside"
-                        | "blockquote"
-                        | "pre"
-                )
-            });
-            let this = parent.map(|n| n.id());
-            if this != block && !pending.trim().is_empty() {
+            let this = node
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .find(|n| block_element(n.value().name()))
+                .map(|n| n.id());
+            if this != block {
                 html_span(
                     &mut p,
                     &mut paragraphs,
@@ -174,8 +166,6 @@ where
                     &mut readings,
                     json!({"member":label,"element":format!("{block:?}"),"order":i}),
                 );
-            }
-            if this != block {
                 paragraphs.finish();
             }
             block = this;
@@ -198,39 +188,37 @@ where
                 pending.push('\n');
                 continue;
             }
-            if tag == "img" || tag == "image" {
-                let href = el
-                    .value()
-                    .attr("src")
-                    .or_else(|| el.value().attr("href"))
-                    .or_else(|| el.value().attr("xlink:href"));
-                if let Some(href) = href {
-                    html_span(
-                        &mut p,
-                        &mut paragraphs,
-                        &mut pending,
-                        &mut readings,
-                        json!({"member":label,"element":format!("{block:?}"),"order":i}),
-                    );
-                    match relative_target(label, href)
-                        .and_then(|target| Ok((lookup(&target)?, target)))
-                    {
-                        Ok((data, target)) => inline_image(
-                            &mut p,
-                            out,
-                            &data,
-                            json!({"member":label,"element":i,"asset_member":target,"alt":el.value().attr("alt")}),
-                        )?,
-                        Err(e) => {
-                            p.warnings
-                                .push(format!("Image at element {i} was not loaded: {e}"));
-                            review_image(
-                                &mut p,
-                                MISSING_IMAGE,
-                                json!({"member":label,"element":i}),
-                            );
-                        }
-                    }
+            let drawing =
+                tag == "use" && el.value().name.ns.as_ref() == "http://www.w3.org/2000/svg";
+            if !matches!(tag, "img" | "image" | "hr") && !drawing {
+                continue;
+            }
+            html_span(
+                &mut p,
+                &mut paragraphs,
+                &mut pending,
+                &mut readings,
+                json!({"member":label,"element":format!("{block:?}"),"order":i}),
+            );
+            if tag == "hr" {
+                paragraphs.finish();
+                continue;
+            }
+            let loaded = image_link(el)
+                .context("No supported local image source")
+                .and_then(|href| relative_target(label, href.trim_ascii()))
+                .and_then(|target| Ok((lookup(&target)?, target)));
+            match loaded {
+                Ok((data, target)) => inline_image(
+                    &mut p,
+                    out,
+                    &data,
+                    json!({"member":label,"element":i,"asset_member":target,"alt":el.value().attr("alt")}),
+                )?,
+                Err(e) => {
+                    p.warnings
+                        .push(format!("Image at element {i} was not loaded: {e}"));
+                    review_image(&mut p, MISSING_IMAGE, json!({"member":label,"element":i}));
                 }
             }
         }
@@ -270,6 +258,7 @@ where
     }
     let formerly_page_review = !has_ruby && p.spans.is_empty();
     review_illustrations(&mut p, formerly_page_review);
+    bind_markup_reviews(&mut p)?;
     Ok(p)
 }
 
@@ -319,56 +308,6 @@ fn html_span(
         paragraphs.text(page, pending, "block", "html", locator);
     }
     pending.clear();
-}
-
-fn outside_narrative(tag: &str) -> bool {
-    matches!(
-        tag,
-        "script" | "style" | "head" | "template" | "noscript" | "rt" | "rp" | "rtc"
-    )
-}
-
-fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Value> {
-    let mut annotations = Vec::new();
-    let mut fallback = Vec::new();
-    for part in ruby.descendants().filter_map(ElementRef::wrap) {
-        if part
-            .ancestors()
-            .filter_map(ElementRef::wrap)
-            .find(|ancestor| ancestor.value().name() == "ruby")
-            .is_none_or(|owner| owner.id() != ruby.id())
-        {
-            continue;
-        }
-        match part.value().name() {
-            "rt" => annotations.push(part.text().collect::<String>()),
-            "rp" => fallback.push(part.text().collect::<String>()),
-            "rtc"
-                if !part
-                    .descendants()
-                    .filter_map(ElementRef::wrap)
-                    .any(|nested| nested.value().name() == "rt") =>
-            {
-                annotations.push(part.text().collect::<String>());
-            }
-            _ => {}
-        }
-    }
-    if annotations.is_empty() && fallback.is_empty() {
-        return None;
-    }
-    let base = ruby
-        .descendants()
-        .filter_map(|node| {
-            let text: &str = node.value().as_text()?;
-            (!node
-                .ancestors()
-                .filter_map(ElementRef::wrap)
-                .any(|part| outside_narrative(part.value().name())))
-            .then_some(text)
-        })
-        .collect::<String>();
-    Some(json!({"element":element,"base":base,"annotations":annotations,"fallback":fallback}))
 }
 
 pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Vec<SourcePage>)> {

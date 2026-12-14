@@ -684,3 +684,6 @@ fn image_only_markup_requires_a_decision_for_each_occurrence() -> Result<()> {
 
 #[path = "document_review/inline.rs"]
 mod inline;
+
+#[path = "document_review/markup.rs"]
+mod markup;

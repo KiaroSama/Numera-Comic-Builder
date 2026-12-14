@@ -16,3 +16,6 @@ tempfile = "3"
 zip = { version = "9", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fs2 = "0.4"
+
+[dev-dependencies]
+roxmltree = "0.21"

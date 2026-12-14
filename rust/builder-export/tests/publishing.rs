@@ -311,3 +311,80 @@ fn manga_portrait_and_double_page_spread_keep_their_own_native_trim() -> Result<
     assert!(pdf.windows(spread.len()).any(|bytes| bytes == spread));
     Ok(())
 }
+
+fn titled_book(root: &Path, title: &str, page: &str) -> Result<()> {
+    fixture(root)?;
+    let path = root.join("layout.json");
+    let mut layout: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+    layout["title"] = json!(title);
+    layout["pages"][0]["title"] = json!(page);
+    fs::write(&path, serde_json::to_vec(&layout)?)?;
+    compose(&path, &root.join("book"))?;
+    Ok(())
+}
+
+#[test]
+fn reader_metadata_preserves_unicode_quotes_and_xml_whitespace() -> Result<()> {
+    let title = "京 & <A> 'B' \"C\" 📖\r\nNext";
+    let page = "A\tB\rC\nD & <E> 'F' \"G\" 📖";
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    titled_book(root, title, page)?;
+    let approval = support::approve(root, &root.join("book"))?;
+    for ext in ["cbz", "epub"] {
+        let path = root.join(format!("reader.{ext}"));
+        export(&approval, &path, "clean", "max")?;
+        let mut zip = zip::ZipArchive::new(File::open(&path)?)?;
+        for (file, tag, expected) in [
+            ("ComicInfo.xml", "Title", title),
+            ("EPUB/book.opf", "title", title),
+            ("EPUB/nav.xhtml", "a", page),
+            ("EPUB/pages/p000001.xhtml", "title", page),
+        ] {
+            if (ext == "cbz") != (file == "ComicInfo.xml") {
+                continue;
+            }
+            let mut text = String::new();
+            zip.by_name(file)?.read_to_string(&mut text)?;
+            let doc = roxmltree::Document::parse(&text)?;
+            let node = doc
+                .descendants()
+                .find(|n| n.has_tag_name(tag))
+                .context("Missing reader metadata")?;
+            assert_eq!(node.text(), Some(expected), "{file}");
+            if file.ends_with("p000001.xhtml") {
+                let image = doc
+                    .descendants()
+                    .find(|n| n.has_tag_name("img"))
+                    .context("Page image")?;
+                assert_eq!(image.attribute("alt"), Some(page));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_xml_titles_cannot_replace_a_previous_delivery() -> Result<()> {
+    let valid = tempfile::tempdir()?;
+    titled_book(valid.path(), "Last edition", "Original")?;
+    let previous = support::approve(valid.path(), &valid.path().join("book"))?;
+    for (title, page, ext) in [
+        ("Bad\u{b}title", "Page", "cbz"),
+        ("Bad\u{fffe}title", "Page", "epub"),
+        ("Book", "Bad\0page", "epub"),
+        ("Book", "Bad\u{ffff}page", "epub"),
+    ] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let output = root.join(format!("reader.{ext}"));
+        export(&previous, &output, "clean", "max")?;
+        let original = fs::read(&output)?;
+        titled_book(root, title, page)?;
+        let approval = support::approve(root, &root.join("book"))?;
+        let err = export(&approval, &output, "lettered", "max").unwrap_err();
+        assert!(format!("{err:#}").contains("XML 1.0"), "{err:#}");
+        assert_eq!(fs::read(&output)?, original);
+    }
+    Ok(())
+}
