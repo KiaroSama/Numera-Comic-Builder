@@ -129,6 +129,9 @@ pub(super) fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Valu
             _ => {}
         }
     }
+    // An annotation whose entire contents are hidden has no reading to review.
+    annotations.retain(|text| !text.trim().is_empty());
+    fallback.retain(|text| !text.trim().is_empty());
     if annotations.is_empty() && fallback.is_empty() {
         return None;
     }

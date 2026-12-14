@@ -126,10 +126,12 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     // Earlier markup versions used either a bare ordinal or an image-only hash.
     // These aliases apply only to decisions already stored in this project.
     let mut by_ordinal = HashMap::new();
-    if unchanged_images {
-        for (&id, &region) in &old_regions {
-            let ordinal = markup_ordinal(id).unwrap_or(id);
-            by_ordinal.insert(ordinal, region);
+    for (&id, &region) in &old_regions {
+        let ordinal = markup_ordinal(id);
+        // An older HTML hash can still identify an independent image when a
+        // sibling changes. The full locator and replacement targets must match below.
+        if unchanged_images || (ordinal.is_some() && region.locator["asset"].is_string()) {
+            by_ordinal.insert(ordinal.unwrap_or(id), region);
         }
     }
     let reviewed: HashMap<_, _> = previous

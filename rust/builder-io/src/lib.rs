@@ -417,13 +417,20 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                     || r.additional_text,
                 "Identify replaced spans or explicitly attest that the OCR adds independent text"
             );
-            // Reimport can retain a later review after an earlier image changed.
-            let mut ordinal = page.spans.len() + 1;
-            let mut span_id = format!("p{:06}-s{ordinal:05}", page.number);
-            while valid.contains(span_id.as_str()) {
-                ordinal += 1;
-                span_id = format!("p{:06}-s{ordinal:05}", page.number);
-            }
+            // A markup receipt can replace another transcription. A new reading of
+            // a changed scan must never inherit the old replacement target.
+            let span_id = if matches!(index.format.as_str(), "html" | "htm" | "xhtml" | "epub") {
+                format!("p{:06}-ocr-{receipt_digest}", page.number)
+            } else {
+                // A later review may survive reimport after an earlier image changed.
+                let mut ordinal = page.spans.len() + 1;
+                let mut id = format!("p{:06}-s{ordinal:05}", page.number);
+                while valid.contains(id.as_str()) {
+                    ordinal += 1;
+                    id = format!("p{:06}-s{ordinal:05}", page.number);
+                }
+                id
+            };
             let insertion = page
                 .spans
                 .iter()

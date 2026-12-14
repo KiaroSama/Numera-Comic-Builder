@@ -23,7 +23,7 @@ fn static_narrative_respects_hidden_content_ruby_and_block_boundaries() -> Resul
         <dl><dt>Who</dt><dd>Jo</dd><dt>Where</dt><dd>Here</dd></dl>
         <table><tr><th>Day</th><th>Gate</th></tr><tr><td>Sun</td><td>East</td></tr></table>
         <article>First<hr/>Next</article><article aria-hidden="true">Visible</article>
-        <p><ruby>京<span hidden="">Old</span><rt>き<span hidden="">Old</span>ょう</rt><rt hidden="">Old</rt></ruby></p>
+        <p><ruby>京<span hidden="">Old</span><rt>き<span hidden="">Old</span>ょう</rt><rt hidden="">Old</rt><rt><span hidden="">Old</span></rt></ruby></p>
         <svg xmlns="http://www.w3.org/2000/svg"><title>Title</title><desc>Desc</desc>
         <defs><image href="scan.png"/></defs><text>Sign</text></svg></body></html>"#;
     for format in ["html", "epub"] {
@@ -241,5 +241,124 @@ fn a_legacy_replacement_cannot_hide_a_new_passage_at_the_same_ordinal() -> Resul
         assert_eq!(native[2].transcription, "C");
         assert_eq!(native[2].reading_text.is_none(), reflow);
     }
+    Ok(())
+}
+
+#[test]
+fn an_old_replacement_cannot_suppress_a_new_image_transcription() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("chapter.html");
+    let book = dir.path().join("book");
+    let path = book.join("sources/extraction");
+    let first = dir.path().join("first.png");
+    fs::write(&first, SCAN)?;
+    chapter(&input, "<img src='first.png'><img src='scan.png'>")?;
+    import(&input, &book, 1, None)?;
+    let old = inspect(&book)?;
+    let receipt = dir.path().join("review.json");
+    let apply = |decision: &serde_json::Value| -> Result<()> {
+        fs::write(&receipt, serde_json::to_vec(decision)?)?;
+        apply_ocr(&book, &receipt)
+    };
+    let mut reading = json!({
+        "source_digest":old.source_digest,"region_id":old.pages[0].review_regions[0].id,
+        "reviewer":"Reader","method":"Visual reading","disposition":"transcribed",
+        "transcription":"First sign"
+    });
+    apply(&reading)?;
+    let original_id = inspect(&book)?.pages[0].spans[0].id.clone();
+    let mut correction = json!({
+        "source_digest":old.source_digest,"region_id":old.pages[0].review_regions[1].id,
+        "reviewer":"Reader","method":"Compare signs","disposition":"transcribed",
+        "transcription":"Corrected sign","replaces_span_ids":[original_id]
+    });
+    apply(&correction)?;
+    import(&input, &book, 1, None)?;
+    let (revision, accepted) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    assert_eq!(accepted.pages[0].spans[1].reading_text.as_deref(), Some(""));
+    apply(&correction)?;
+    assert_eq!(
+        revision,
+        builder_store::current::<builder_io::SourceIndex>(&path)?.0
+    );
+
+    image::GrayImage::from_pixel(8, 8, image::Luma([64])).save(&first)?;
+    import(&input, &book, 1, None)?;
+    let changed = inspect(&book)?;
+    assert!(changed.pages[0].spans.is_empty());
+    reading["region_id"] = json!(changed.pages[0].review_regions[0].id);
+    reading["transcription"] = json!("New sign");
+    apply(&reading)?;
+    let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let span = &current.pages[0].spans[0];
+    assert!(apply(&correction).is_err());
+    let (after, preserved) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    assert_eq!(before, after);
+    assert_eq!(preserved.pages[0].spans[0].transcription, "New sign");
+    assert!(preserved.pages[0].spans[0].reading_text.is_none());
+    assert_ne!(span.id, original_id);
+    correction["region_id"] = json!(current.pages[0].review_regions[1].id);
+    correction["replaces_span_ids"] = json!([span.id]);
+    correction["transcription"] = json!("Updated correction");
+    apply(&correction)?;
+    let reviewed = inspect(&book)?;
+    assert_eq!(
+        reviewed.pages[0].spans[0].transcription,
+        "Updated correction"
+    );
+    assert_eq!(reviewed.pages[0].spans[1].reading_text.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn upgrading_html_keeps_an_independent_review_when_another_image_changes() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("chapter.html");
+    let book = dir.path().join("book");
+    let path = book.join("sources/extraction");
+    let first = dir.path().join("first.png");
+    fs::write(&first, SCAN)?;
+    chapter(
+        &input,
+        "<p>Signs</p><img src='first.png'><img src='scan.png'>",
+    )?;
+    import(&input, &book, 1, None)?;
+    let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let mut decisions = Vec::new();
+    for (i, region) in old.pages[0].review_regions.iter_mut().enumerate() {
+        let key = builder_store::digest(&serde_json::to_vec(&(
+            &region.reason,
+            &region.locator,
+            None::<&str>,
+        ))?);
+        region.id = format!("p000001-r{:04}-{key}", i + 1);
+        decisions.push(json!({
+            "source_digest":old.source_digest,"region_id":region.id,
+            "reviewer":"Reader","method":"Visual reading","disposition":"transcribed",
+            "transcription":format!("Sign {i}"),"additional_text":true
+        }));
+    }
+    builder_store::publish(&path, &old, Some(&revision))?;
+    let receipt = dir.path().join("review.json");
+    fs::write(&receipt, serde_json::to_vec(&decisions)?)?;
+    apply_ocr(&book, &receipt)?;
+    let accepted = inspect(&book)?;
+    image::GrayImage::from_pixel(8, 8, image::Luma([64])).save(&first)?;
+    import(&input, &book, 1, None)?;
+    let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let page = &current.pages[0];
+    assert!(page.review_regions[0].resolution.is_none());
+    assert!(page.review_regions[1].resolution.is_some());
+    assert_eq!(page.spans.len(), 2);
+    assert_eq!(page.spans[1].transcription, "Sign 1");
+    assert_eq!(page.spans[1].id, accepted.pages[0].spans[2].id);
+    fs::write(&receipt, serde_json::to_vec(&decisions[1])?)?;
+    apply_ocr(&book, &receipt)?;
+    fs::write(&receipt, serde_json::to_vec(&decisions[0])?)?;
+    assert!(apply_ocr(&book, &receipt).is_err());
+    assert_eq!(
+        before,
+        builder_store::current::<builder_io::SourceIndex>(&path)?.0
+    );
     Ok(())
 }

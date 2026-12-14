@@ -369,11 +369,21 @@ fn invalid_xml_titles_cannot_replace_a_previous_delivery() -> Result<()> {
     let valid = tempfile::tempdir()?;
     titled_book(valid.path(), "Last edition", "Original")?;
     let previous = support::approve(valid.path(), &valid.path().join("book"))?;
-    for (title, page, ext) in [
-        ("Bad\u{b}title", "Page", "cbz"),
-        ("Bad\u{fffe}title", "Page", "epub"),
-        ("Book", "Bad\0page", "epub"),
-        ("Book", "Bad\u{ffff}page", "epub"),
+    for (title, page, ext, expected) in [
+        ("Bad\u{b}title", "Page", "cbz", "Book title contains U+000B"),
+        (
+            "Bad\u{fffe}title",
+            "Page",
+            "epub",
+            "Book title contains U+FFFE",
+        ),
+        ("Book", "Bad\0page", "epub", "Page 1 title contains U+0000"),
+        (
+            "Book",
+            "Bad\u{ffff}page",
+            "epub",
+            "Page 1 title contains U+FFFF",
+        ),
     ] {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
@@ -383,7 +393,9 @@ fn invalid_xml_titles_cannot_replace_a_previous_delivery() -> Result<()> {
         titled_book(root, title, page)?;
         let approval = support::approve(root, &root.join("book"))?;
         let err = export(&approval, &output, "lettered", "max").unwrap_err();
-        assert!(format!("{err:#}").contains("XML 1.0"), "{err:#}");
+        let message = format!("{err:#}");
+        assert!(message.contains("XML 1.0"), "{message}");
+        assert!(message.contains(expected), "{message}");
         assert_eq!(fs::read(&output)?, original);
     }
     Ok(())
