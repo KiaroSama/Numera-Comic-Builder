@@ -687,3 +687,10 @@ mod inline;
 
 #[path = "document_review/markup.rs"]
 mod markup;
+
+#[path = "document_review/chapters.rs"]
+mod chapters;
+#[path = "document_review/corrections.rs"]
+mod corrections;
+#[path = "document_review/word.rs"]
+mod word;

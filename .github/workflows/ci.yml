@@ -251,3 +251,5 @@ jobs:
         run: bash .github/scripts/test-markup-intake.sh
       - name: Verify interrupted installs and a destination on two filesystems
         run: bash .github/scripts/test-interrupted-install.sh --mounted-bin
+      - name: Verify saved corrections after losing unrelated and dependent scan files
+        run: bash .github/scripts/test-correction-chain.sh

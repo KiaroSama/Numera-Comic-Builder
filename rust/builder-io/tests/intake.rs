@@ -462,3 +462,34 @@ fn image_archive_orders_numerically_and_supports_an_explicit_manifest() -> Resul
     assert_eq!(inspect(&out)?.pages[0].locator, "10.png");
     Ok(())
 }
+
+#[test]
+fn mixed_text_line_endings_keep_exact_utf8_and_utf16_source_ranges() -> Result<()> {
+    let input = "Skip\u{c}باد\r# One\r\n二\nEnd\r";
+    for encoding in ["UTF-8", "UTF-16LE", "UTF-16BE"] {
+        let encode = |s: &str| -> Vec<u8> {
+            match encoding {
+                "UTF-16LE" => s.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                "UTF-16BE" => s.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+                _ => s.as_bytes().to_vec(),
+            }
+        };
+        let dir = tempdir()?;
+        let source = dir.path().join("chapter.md");
+        let book = dir.path().join("book");
+        let encoded = encode(&format!("\u{feff}{input}"));
+        fs::write(&source, &encoded)?;
+        import(&source, &book, 2, Some(2))?;
+        let index = inspect(&book)?;
+        let spans = &index.pages[0].spans;
+        assert_eq!(spans.len(), 4, "{encoding}");
+        for (span, expected) in spans.iter().zip(["باد", "# One", "二", "End"]) {
+            let start = span.locator["byte_start"].as_u64().unwrap() as usize;
+            let end = span.locator["byte_end"].as_u64().unwrap() as usize;
+            assert_eq!(&encoded[start..end], encode(expected));
+            assert_eq!(span.transcription, expected);
+        }
+        assert_eq!(spans[1].kind, "heading");
+    }
+    Ok(())
+}
