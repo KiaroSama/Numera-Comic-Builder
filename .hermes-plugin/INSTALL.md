@@ -13,4 +13,10 @@ Open a session in that repository and review the project trust prompt. Check tha
 
 Create a dedicated directory outside the portable package. Use the same two commands with that existing directory as `--project`. Set [`skills.external_dirs`](https://hermesagent.com/docs/user-guide/features/skills) to the absolute path of the resulting copy, for example `/path/to/workspace/.hermes/skills`. This setting applies across sessions using that Hermes profile.
 
-Hermes can edit or delete files in writable external directories. Keep the package's own `skills/` directory out of this setting. If you want to refresh the copy later, save your local changes first. Choose one discovery route per project and keep the portable executable available for CLI steps.
+Hermes can edit or delete files in writable external directories. Keep the package's own `skills/` directory out of this setting. Choose one discovery route per project and keep the portable executable available for CLI steps.
+
+## Refresh an existing copy
+
+Even a dry run stops at the first skill folder that differs from the package. Close sessions using the copy. Compare the files, then move each conflicting skill folder you own to a fresh backup directory outside all skill search paths. Keep unrelated folders in place. For a shared or linked destination, choose a separate workspace instead.
+
+Repeat the preview until it succeeds. Check the destination, run the install command and compare the fresh copy with your backup before reapplying any edits. Keep the backup until you have verified the updated skills in a new session.
