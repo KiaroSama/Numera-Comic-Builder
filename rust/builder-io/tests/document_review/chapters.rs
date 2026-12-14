@@ -126,13 +126,38 @@ fn epub_media_type_supports_extensionless_scans_and_one_review_for_undecoded_ima
 
 #[test]
 fn empty_xml_elements_cannot_swallow_rest_of_xhtml_chapters() -> Result<()> {
-    let markup=br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><script src="reader.js"/></head><body><p>A<span hidden="hidden"/>B<br/>C</p><p>D<em/>E</p></body></html>"#;
+    check_xhtml_body("")
+}
+
+#[test]
+fn a_doctype_does_not_let_an_empty_script_hide_the_xhtml_body() -> Result<()> {
+    for prolog in [
+        "<!DOCTYPE html>",
+        r#"<!DOCTYPE html [<!-- ]> --><?reader ]>?><!ELEMENT html ANY><!ENTITY unused "x>y">]>"#,
+        r#"<?xml version="1.0"?><!-- <!DOCTYPE decoy> --><?reader flag?><!DOCTYPE html SYSTEM "urn:book:chapter">"#,
+        r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">"#,
+    ] {
+        check_xhtml_body(prolog)?;
+    }
+    Ok(())
+}
+
+fn check_xhtml_body(prolog: &str) -> Result<()> {
+    let chapter = format!(
+        r#"{prolog}<html xmlns="http://www.w3.org/1999/xhtml"><head><script src="reader.js"/></head><body><p>A<span hidden="hidden"/>B<br/>C</p><p>D<em/>E</p></body></html>"#
+    );
+    let markup = chapter.as_bytes();
     for format in ["epub", "xhtml"] {
         let dir = tempdir()?;
         let input = dir.path().join(format!("book.{format}"));
         let book = dir.path().join("project");
         if format == "epub" {
-            archive(&input,&[("META-INF/container.xml",CONTAINER),("OPS/book.opf",b"<package><manifest><item id='a' href='chapter' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/></spine></package>"),("OPS/chapter",markup)])?;
+            epub(
+                &input,
+                "<item id='a' href='chapter' media-type='application/xhtml+xml'/>",
+                "<itemref idref='a'/>",
+                &[("OPS/chapter", markup)],
+            )?;
         } else {
             fs::write(&input, markup)?;
         }

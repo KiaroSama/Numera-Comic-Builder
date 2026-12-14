@@ -83,9 +83,9 @@ fn an_unrelated_scan_change_keeps_every_link_in_a_correction_chain() -> Result<(
         let (source, book, receipts) = revised_chapter(d.path(), removed)?;
         let sibling = d.path().join("sibling.png");
         if removed {
-            fs::remove_file(sibling)?;
+            fs::remove_file(&sibling)?;
         } else {
-            image::GrayImage::from_pixel(12, 10, image::Luma([77])).save(sibling)?;
+            image::GrayImage::from_pixel(12, 10, image::Luma([77])).save(&sibling)?;
         }
         import(&source, &book, 1, None)?;
         let history = book.join("sources/extraction");
@@ -114,6 +114,22 @@ fn an_unrelated_scan_change_keeps_every_link_in_a_correction_chain() -> Result<(
             builder_store::current::<builder_io::SourceIndex>(&history)?.0,
             revision
         );
+        if removed {
+            for data in [b"incomplete".as_slice(), SCAN] {
+                fs::write(&sibling, data)?;
+                import(&source, &book, 1, None)?;
+                let restored = inspect(&book)?;
+                let page = &restored.pages[0];
+                assert_eq!(visible(page), ["Start", "Final", "End"]);
+                assert_eq!(
+                    page.review_regions
+                        .iter()
+                        .filter(|r| r.resolution.is_some())
+                        .count(),
+                    3
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -188,5 +204,73 @@ fn a_correction_requires_both_its_native_and_reviewed_targets() -> Result<()> {
             assert!(apply(&book, &second).is_err());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<()> {
+    let dir = tempdir()?;
+    let book = dir.path().join("book");
+    let input = dir.path().join("chapter.xhtml");
+    let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p><em/><img src="same.png"/></p><p><img src="same.png"/></p><p><img src="same.png"/></p><p><img src="same.png"/></p></body></html>"#;
+    fs::write(&input, markup)?;
+    fs::write(dir.path().join("same.png"), SCAN)?;
+    import(&input, &book, 1, None)?;
+    let path = book.join("sources/extraction");
+    let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let page = &mut old.pages[0];
+    // Recreate the previous reader's tree from exactly the same bytes. It let
+    // the HTML parser handle <em/> and duplicate the formatting element.
+    let legacy: Vec<_> = scraper::Html::parse_document(markup)
+        .root_element()
+        .descendants()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            (scraper::ElementRef::wrap(node)?.value().name() == "img").then_some(i)
+        })
+        .collect();
+    assert_eq!(legacy.len(), 4);
+    assert_eq!(page.illustrations[3].locator["element"], json!(legacy[2]));
+    let text_map = builder_store::digest(b"[]");
+    for (i, element) in legacy.into_iter().enumerate() {
+        let image = &mut page.illustrations[i];
+        image.locator["element"] = json!(element);
+        let region = &mut page.review_regions[i];
+        region.locator["source"] = image.locator.clone();
+        let key = builder_store::digest(&serde_json::to_vec(&(
+            &region.reason,
+            &region.locator,
+            None::<&str>,
+            &text_map,
+        ))?);
+        region.id = format!("{}-ocr-{key}", image.id);
+    }
+    let reading = json!({"source_digest":old.source_digest,"region_id":page.review_regions[2].id,
+        "method":"Read the third occurrence","reviewer":"Reader","disposition":"transcribed",
+        "transcription":"Third sign"});
+    builder_store::publish(&path, &old, Some(&revision))?;
+    apply(&book, &reading)?;
+    assert!(
+        inspect(&book)?.pages[0].review_regions[2]
+            .resolution
+            .is_some()
+    );
+    import(&input, &book, 1, None)?;
+    let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let updated = &current.pages[0];
+    assert_eq!(updated.review_regions.len(), 4);
+    assert!(
+        updated
+            .review_regions
+            .iter()
+            .all(|r| r.resolution.is_none())
+    );
+    assert!(updated.spans.is_empty());
+    assert!(apply(&book, &reading).is_err());
+    import(&input, &book, 1, None)?;
+    assert_eq!(
+        builder_store::current::<builder_io::SourceIndex>(&path)?.0,
+        before
+    );
     Ok(())
 }

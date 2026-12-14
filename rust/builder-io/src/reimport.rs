@@ -94,8 +94,32 @@ fn markup_ordinal(id: &str) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(ordinal)
 }
 
-// A missing sibling can renumber an illustration without moving this HTML
-// element. Match the exact source occurrence and bytes, never the asset alone.
+// A missing sibling can renumber illustrations without changing the document.
+// Include unavailable images so we can distinguish that case from a changed
+// parser assigning an old element number to a different copy of the same scan.
+fn markup_layout(page: &SourcePage) -> Option<Vec<(&str, u64)>> {
+    let mut sources: HashMap<_, _> = page
+        .illustrations
+        .iter()
+        .map(|image| (&image.id, &image.locator))
+        .collect();
+    for region in page
+        .review_regions
+        .iter()
+        .filter(|r| documents::unavailable_image(r))
+    {
+        let source = region.locator.get("source").unwrap_or(&region.locator);
+        sources.insert(&region.id, source);
+    }
+    page.image_positions
+        .iter()
+        .map(|position| {
+            let source = *sources.get(&position.evidence_id)?;
+            Some((source["member"].as_str()?, source["element"].as_u64()?))
+        })
+        .collect()
+}
+
 fn occurrence(region: &ReviewRegion) -> Option<(&str, u64, &str)> {
     let source = &region.locator["source"];
     Some((
@@ -138,9 +162,14 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     // These aliases apply only to decisions already stored in this project.
     let mut by_ordinal = HashMap::new();
     let mut by_occurrence = HashMap::new();
+    let same_layout = !unchanged_images
+        && !previous.image_positions.is_empty()
+        && previous.image_positions.len() == fresh.image_positions.len()
+        && markup_layout(previous).is_some_and(|old| markup_layout(fresh).as_ref() == Some(&old));
     for (&id, &region) in &old_regions {
         let ordinal = markup_ordinal(id);
-        if ordinal.is_some()
+        if same_layout
+            && ordinal.is_some()
             && let Some(key) = occurrence(region)
         {
             by_occurrence.insert(key, region);

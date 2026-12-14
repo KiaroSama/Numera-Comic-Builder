@@ -154,6 +154,42 @@ pub(super) fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Valu
     Some(json!({"element":element,"base":base,"annotations":annotations,"fallback":fallback}))
 }
 
+// roxmltree rejects even <!DOCTYPE html> by default. Skip a real declaration
+// in the prolog. Never load a DTD or expand its entities.
+fn xml_after_doctype(content: &str) -> Option<&str> {
+    let mut rest = content.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        rest = if let Some(comment) = rest.strip_prefix("<!--") {
+            comment.split_once("-->")?.1.trim_start()
+        } else if let Some(pi) = rest.strip_prefix("<?") {
+            pi.split_once("?>")?.1.trim_start()
+        } else {
+            break;
+        };
+    }
+    let Some(mut declaration) = rest.strip_prefix("<!DOCTYPE") else {
+        return Some(content);
+    };
+    // Quotes can contain '>'. An internal subset can contain declarations,
+    // comments and processing instructions with their own closing delimiters.
+    let mut subset = false;
+    while let Some(first) = declaration.chars().next() {
+        declaration = match first {
+            '"' | '\'' => declaration[1..].split_once(first)?.1,
+            '<' if declaration.starts_with("<!--") => declaration[4..].split_once("-->")?.1,
+            '<' if declaration.starts_with("<?") => declaration[2..].split_once("?>")?.1,
+            '>' if !subset => return Some(&declaration[1..]),
+            _ => {
+                if matches!(first, '[' | ']') {
+                    subset = first == '[';
+                }
+                &declaration[first.len_utf8()..]
+            }
+        };
+    }
+    None
+}
+
 // HTML's tree builder ignores the closing slash on non-void HTML elements.
 // Expand only real empty XML elements, leaving comments, quotes and foreign
 // content untouched. Use the ordinary tolerant reader for non-XML input.
@@ -161,9 +197,16 @@ pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
     if !content.contains("/>") {
         return None;
     }
-    let doc = roxmltree::Document::parse(content).ok()?;
+    let xml = xml_after_doctype(content)?;
+    let offset = content.len() - xml.len();
+    let doc = roxmltree::Document::parse(xml).ok()?;
     let mut output = String::new();
-    let mut point = 0;
+    let mut point = offset;
+    if offset != 0 {
+        // The HTML tokenizer can mistake the end of an internal declaration
+        // for the end of the doctype and emit the remaining subset as prose.
+        output.push_str("<!DOCTYPE html>");
+    }
     for node in doc.descendants().filter(|node| node.is_element()) {
         let name = node.tag_name();
         if !matches!(
@@ -189,11 +232,11 @@ pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
             continue;
         }
         let range = node.range();
-        let raw = &content[range.clone()];
+        let raw = &xml[range.clone()];
         if !raw.ends_with("/>") {
             continue;
         }
-        let end = range.end - 2;
+        let end = offset + range.end - 2;
         let qualified = raw[1..]
             .split(|c: char| c.is_ascii_whitespace() || c == '/')
             .next()?;
@@ -201,9 +244,9 @@ pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
         output.push_str("></");
         output.push_str(qualified);
         output.push('>');
-        point = range.end;
+        point = offset + range.end;
     }
-    if point == 0 {
+    if point == offset {
         return None;
     }
     output.push_str(&content[point..]);
