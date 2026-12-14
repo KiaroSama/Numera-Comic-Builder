@@ -1,3 +1,4 @@
+mod spine;
 use super::*;
 use references::{Inventory, member_target, visual_xml};
 
@@ -28,55 +29,7 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
         .and_then(|n| n.attribute("full-path"))
         .context("EPUB container has no package")?;
     let package = xml(entries.get(opf)?)?;
-    let mut manifest = HashMap::new();
-    for (id, href) in package
-        .descendants()
-        .filter(|n| tag(*n, "item"))
-        .filter_map(|item| Some((item.attribute("id")?, item.attribute("href")?)))
-    {
-        ensure!(
-            manifest.insert(id, href).is_none(),
-            "Duplicate EPUB manifest ID"
-        );
-    }
-    let spine: Vec<_> = package
-        .descendants()
-        .filter(|n| tag(*n, "itemref"))
-        .collect();
-    let total = spine.len();
-    sel.check(total)?;
-    let mut pages = vec![];
-    for (i, item) in spine.into_iter().enumerate() {
-        if !sel.contains(i + 1) {
-            continue;
-        }
-        let id = item
-            .attribute("idref")
-            .context("EPUB spine item lacks ID")?;
-        let key = relative_target(
-            opf,
-            manifest
-                .get(id)
-                .context("EPUB spine target missing from manifest")?,
-        )?;
-        let bytes = entries.get(&key)?;
-        if media::image_ext(&extension(Path::new(&key))) {
-            let mut page = SourcePage::new(i + 1, &key);
-            documents::inline_image(&mut page, out, bytes, json!({"spine":i+1,"member":key}))?;
-            review(
-                &mut page,
-                "Image-only EPUB spine entry needs transcription or illustration review",
-                json!({"spine":i+1,"member":key}),
-            );
-            pages.push(page);
-        } else {
-            let mut page = documents::html(bytes, &key, i + 1, out, |relative| {
-                Ok(entries.get(relative)?.to_vec())
-            })?;
-            page.locator = format!("epub:spine:{}:{key}", i + 1);
-            pages.push(page)
-        }
-    }
+    let (total, pages) = spine::read(entries, out, sel, opf, &package)?;
     let mut inventory = Inventory::default();
     collect_references(entries, out, opf, &package, &mut inventory)?;
     Ok((total, pages, inventory.finish()))
@@ -90,12 +43,12 @@ fn collect_references(
     inventory: &mut Inventory,
 ) -> Result<()> {
     let mut inspected_markup = HashSet::new();
-    let mut legacy_ids = package
-        .descendants()
-        .filter(|n| tag(*n, "meta") && n.attribute("name") == Some("cover"))
+    let root = package.root_element();
+    let mut legacy_ids = spine::items(root, "metadata", "meta")
+        .filter(|n| n.attribute("name") == Some("cover"))
         .filter_map(|n| n.attribute("content"))
         .collect::<std::collections::BTreeSet<_>>();
-    for item in package.descendants().filter(|n| tag(*n, "item")) {
+    for item in spine::items(root, "manifest", "item") {
         if inventory.at_limit() {
             break;
         }
@@ -141,9 +94,8 @@ fn collect_references(
             json!({"role":"epub_cover","declaration":"epub2_cover_meta","package":opf,"item_id":bounded_id(id)}),
         )?;
     }
-    for reference in package
-        .descendants()
-        .filter(|n| tag(*n, "reference") && n.attribute("type") == Some("cover"))
+    for reference in
+        spine::items(root, "guide", "reference").filter(|n| n.attribute("type") == Some("cover"))
     {
         if inventory.at_limit() {
             break;

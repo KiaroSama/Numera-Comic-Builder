@@ -145,3 +145,48 @@ fn a_changed_target_drops_only_dependent_corrections() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_correction_requires_both_its_native_and_reviewed_targets() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let book = root.join("book");
+    let input = root.join("story.html");
+    fs::write(
+        &input,
+        "<p>Original<img src='one.png'><img src='two.png'>End<img src='three.png'></p>",
+    )?;
+    for name in ["one.png", "two.png", "three.png"] {
+        fs::write(root.join(name), SCAN)?;
+    }
+    import(&input, &book, 1, None)?;
+    let source = inspect(&book)?;
+    let page = &source.pages[0];
+    let first = json!({"source_digest":source.source_digest,"region_id":page.review_regions[0].id,
+        "method":"Observed image","reviewer":"Reader","transcription":"First",
+        "disposition":"transcribed","additional_text":true});
+    apply(&book, &first)?;
+    let reviewed = inspect(&book)?;
+    let reading = reviewed.pages[0]
+        .spans
+        .iter()
+        .find(|s| s.kind == "reviewed_transcription")
+        .unwrap();
+    let second = json!({"source_digest":source.source_digest,"region_id":page.review_regions[1].id,
+        "method":"Corrected caption","reviewer":"Reader","transcription":"Final",
+        "disposition":"transcribed","replaces_span_ids":[page.spans[0].id,reading.id]});
+    apply(&book, &second)?;
+    for file in ["three.png", "one.png"] {
+        image::GrayImage::from_pixel(8, 8, image::Luma([44])).save(root.join(file))?;
+        import(&input, &book, 1, None)?;
+        let current = inspect(&book)?;
+        if file == "three.png" {
+            assert_eq!(visible(&current.pages[0]), ["Final", "End"]);
+            apply(&book, &second)?;
+        } else {
+            assert_eq!(visible(&current.pages[0]), ["Original", "End"]);
+            assert!(apply(&book, &second).is_err());
+        }
+    }
+    Ok(())
+}

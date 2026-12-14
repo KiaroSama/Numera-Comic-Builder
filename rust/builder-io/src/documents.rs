@@ -84,13 +84,15 @@ pub(super) fn html_file(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let page = html(bytes, &label, 1, out, |local| read_member_path(root, local))?;
+    let page = html(bytes, &label, 1, out, extension(path) == "xhtml", |local| {
+        read_member_path(root, local)
+    })?;
     Ok((1, vec![page]))
 }
 
 // Linked files can change independently of the HTML. A parser upgrade can also
 // change which image an old EPUB ordinal would select, even for identical input.
-fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
+pub(super) fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
     let linked_regions: Vec<_> = page
         .review_regions
         .iter()
@@ -135,13 +137,19 @@ pub(super) fn html<F>(
     label: &str,
     number: usize,
     out: &Path,
+    xhtml: bool,
     mut lookup: F,
 ) -> Result<SourcePage>
 where
     F: FnMut(&str) -> Result<Vec<u8>>,
 {
     let content = text::unicode(bytes)?.0;
-    let d = Html::parse_document(&content);
+    let normalized = if xhtml {
+        markup::expand_empty_elements(&content)
+    } else {
+        None
+    };
+    let d = Html::parse_document(normalized.as_deref().unwrap_or(&content));
     let mut p = SourcePage::new(number, label);
     let mut paragraphs = Paragraphs::default();
     let mut pending = String::new();
@@ -357,6 +365,7 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
         let mut paragraphs = Paragraphs::default();
         let mut current = None;
         let mut pending = String::new();
+        let mut segmented_image = false;
         for node in roots.iter().flat_map(|root| root.descendants()) {
             if node.is_text() {
                 let block = node.ancestors().find(|n| {
@@ -381,12 +390,15 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     .find(|a| a.name() == "href")
                     .map(|a| a.value().trim_start_matches('#'))
                     .context("FB2 image lacks a local binding")?;
-                let encoded = images
-                    .get(id)
-                    .context("Missing FB2 illustration")?
-                    .text()
-                    .unwrap_or("");
-                let data = STANDARD.decode(encoded.split_whitespace().collect::<String>())?;
+                let binary = images.get(id).context("Missing FB2 illustration")?;
+                segmented_image |= binary.children().nth(1).is_some();
+                let encoded = binary
+                    .children()
+                    .filter(|child| child.is_text())
+                    .filter_map(|child| child.text())
+                    .flat_map(str::split_whitespace)
+                    .collect::<String>();
+                let data = STANDARD.decode(encoded)?;
                 ensure!(
                     data.len() as u64 <= MAX_ENTRY,
                     "FB2 illustration exceeds size limit"
@@ -405,6 +417,9 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
             );
         }
         review_illustrations(&mut page, formerly_page_review);
+        if segmented_image {
+            bind_markup_reviews(&mut page)?;
+        }
         pages.push(page);
     }
     Ok((total, pages))

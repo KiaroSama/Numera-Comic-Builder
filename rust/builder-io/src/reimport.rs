@@ -94,6 +94,17 @@ fn markup_ordinal(id: &str) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(ordinal)
 }
 
+// A missing sibling can renumber an illustration without moving this HTML
+// element. Match the exact source occurrence and bytes, never the asset alone.
+fn occurrence(region: &ReviewRegion) -> Option<(&str, u64, &str)> {
+    let source = &region.locator["source"];
+    Some((
+        source["member"].as_str()?,
+        source["element"].as_u64()?,
+        region.locator["asset"].as_str()?,
+    ))
+}
+
 fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     let raw = |span: &SourceSpan| span.kind != "reviewed_transcription";
     let unchanged_text = previous
@@ -126,8 +137,14 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     // Earlier markup versions used either a bare ordinal or an image-only hash.
     // These aliases apply only to decisions already stored in this project.
     let mut by_ordinal = HashMap::new();
+    let mut by_occurrence = HashMap::new();
     for (&id, &region) in &old_regions {
         let ordinal = markup_ordinal(id);
+        if ordinal.is_some()
+            && let Some(key) = occurrence(region)
+        {
+            by_occurrence.insert(key, region);
+        }
         // An older HTML hash can still identify an independent image when a
         // sibling changes. The full locator and replacement targets must match below.
         if unchanged_images || (ordinal.is_some() && region.locator["asset"].is_string()) {
@@ -164,30 +181,53 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             )
             && region.resolution.is_some()
     });
-    for region in &mut fresh.review_regions {
+    let mut candidates = Vec::new();
+    for (index, region) in fresh.review_regions.iter_mut().enumerate() {
         let found = old_regions
             .get(region.id.as_str())
             .or_else(|| by_ordinal.get(markup_ordinal(&region.id)?));
         let same_region = found
             .copied()
-            .filter(|old| old.reason == region.reason && old.locator == region.locator);
+            .filter(|old| old.reason == region.reason && old.locator == region.locator)
+            .or_else(|| {
+                by_occurrence
+                    .get(&occurrence(region)?)
+                    .copied()
+                    .filter(|old| {
+                        old.reason == region.reason
+                            && old.locator["source"] == region.locator["source"]
+                            && old.locator["scope"] == region.locator["scope"]
+                    })
+            });
         let single_image =
             fresh.image_positions.len() == 1 && region.locator["illustration_id"].is_string();
         let Some(old) = same_region.or_else(|| aggregate.filter(|_| single_image)) else {
             continue;
         };
-        // On a mixed HTML page, keep only decisions about this unchanged asset.
-        // A replacement of another reviewed reading needs the full page evidence.
-        if !(unchanged_images && unchanged_text)
-            && (!region.locator["asset"].is_string()
-                || !independent_image_review(
-                    old,
-                    reviewed.get(old.id.as_str()).copied(),
-                    &base_ids,
-                ))
-        {
-            continue;
+        if !(unchanged_images && unchanged_text) {
+            if !region.locator["asset"].is_string() {
+                continue;
+            }
+            match old
+                .resolution
+                .as_ref()
+                .and_then(|r| r["disposition"].as_str())
+            {
+                Some("illustration_only" | "blank") => {}
+                Some("transcribed") => {
+                    if let Some(&span) = reviewed.get(old.id.as_str()) {
+                        candidates.push((index, old, span));
+                    }
+                    continue;
+                }
+                _ => continue,
+            }
         }
+        retained.insert(old.id.as_str(), region.id.clone());
+        region.resolution.clone_from(&old.resolution);
+    }
+    for (index, old) in supported_corrections(&candidates, &base_ids, &fresh_raw) {
+        let region = &mut fresh.review_regions[index];
         retained.insert(old.id.as_str(), region.id.clone());
         region.resolution.clone_from(&old.resolution);
     }
@@ -234,6 +274,11 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     } else {
         fresh.spans.iter().map(|s| s.id.clone()).collect()
     };
+    let current_evidence: HashMap<_, _> = fresh
+        .review_regions
+        .iter()
+        .map(|region| (region.id.as_str(), &region.locator))
+        .collect();
     let mut restored = Vec::new();
     for old in &previous.spans {
         if raw(old) && !unchanged_text {
@@ -247,6 +292,12 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             else {
                 continue;
             };
+            if span.locator["region"] != region.as_str()
+                && let Some(evidence) = current_evidence.get(region.as_str())
+                && evidence["illustration_id"].is_string()
+            {
+                span.locator["evidence"] = json!(evidence);
+            }
             span.locator["region"] = json!(region);
             if occupied.contains(&span.id) {
                 span.id = format!("{region}-text");
@@ -265,23 +316,51 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     }
 }
 
-fn independent_image_review(
-    region: &ReviewRegion,
-    span: Option<&SourceSpan>,
+// Corrections can point at other reviewed spans in either document order.
+// Release each candidate only after every target has survived. Unresolved
+// targets and cycles never become ready. Each replacement edge is visited once.
+fn supported_corrections<'a>(
+    candidates: &[(usize, &'a ReviewRegion, &'a SourceSpan)],
     base_ids: &HashSet<&str>,
-) -> bool {
-    match region
-        .resolution
-        .as_ref()
-        .and_then(|r| r["disposition"].as_str())
-    {
-        Some("illustration_only" | "blank") => true,
-        Some("transcribed") => span
-            .and_then(|s| s.locator["replaces"].as_array())
-            .is_some_and(|ids| {
-                ids.iter()
-                    .all(|id| id.as_str().is_some_and(|id| base_ids.contains(id)))
-            }),
-        _ => false,
+    fresh_raw: &HashMap<&str, &SourceSpan>,
+) -> Vec<(usize, &'a ReviewRegion)> {
+    let mut waiting: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut needed = vec![0usize; candidates.len()];
+    let mut ready = Vec::new();
+    for (i, (_, _, span)) in candidates.iter().enumerate() {
+        let Some(targets) = span.locator["replaces"].as_array() else {
+            continue;
+        };
+        for target in targets {
+            if target.as_str().is_some_and(|id| base_ids.contains(id)) {
+                continue;
+            }
+            needed[i] += 1;
+            if let Some(id) = target.as_str() {
+                waiting.entry(id).or_default().push(i);
+            }
+        }
+        if needed[i] == 0 {
+            ready.push(i);
+        }
     }
+    let mut supported = Vec::new();
+    while let Some(i) = ready.pop() {
+        let (index, old, span) = candidates[i];
+        supported.push((index, old));
+        // A legacy span that would need renaming cannot support a correction
+        // aimed at an ordinal now assigned to fresh native text.
+        if fresh_raw.contains_key(span.id.as_str()) {
+            continue;
+        }
+        if let Some(dependents) = waiting.remove(span.id.as_str()) {
+            for next in dependents {
+                needed[next] -= 1;
+                if needed[next] == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+    }
+    supported
 }

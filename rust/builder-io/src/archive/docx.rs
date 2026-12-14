@@ -1,3 +1,4 @@
+mod visible;
 use super::*;
 use references::{Inventory, member_target, visual_xml};
 use roxmltree::Node;
@@ -25,12 +26,16 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
         let d = xml(entries.get(key)?)?;
         let mut page = SourcePage::new(i + 1, key);
         let rels = relationships(entries, key)?;
-        read_paragraphs(&d, key, entries, &rels, out, &mut page)?;
+        let filtered = read_paragraphs(&d, key, entries, &rels, out, &mut page)?;
         documents::review_document_images(
             &mut page,
             "Empty or unsupported DOCX part",
             json!({"part":key}),
         );
+        if filtered {
+            // The old paragraph or image ordinal may now refer to another item.
+            documents::bind_markup_reviews(&mut page)?;
+        }
         pages.push(page)
     }
     let mut inventory = Inventory::default();
@@ -63,12 +68,15 @@ fn read_paragraphs(
     rels: &HashMap<String, Relationship>,
     out: &Path,
     page: &mut SourcePage,
-) -> Result<()> {
+) -> Result<bool> {
+    let content = visible::Content::select(document, key, entries, rels);
+    let mut filtered = false;
     let nodes: Vec<_> = document.descendants().filter(|n| tag(*n, "p")).collect();
     let ordinals: HashMap<_, _> = nodes.iter().enumerate().map(|(i, p)| (p.id(), i)).collect();
     // Reserve the same IDs for native paragraphs even if an inner paragraph speaks first.
     let nonempty: HashSet<_> = document
         .descendants()
+        .filter(|n| content.includes(*n))
         .filter(|n| {
             tag(*n, "t") && n.text().is_some_and(|s| !s.trim().is_empty())
                 || tag(*n, "footnoteReference")
@@ -99,7 +107,8 @@ fn read_paragraphs(
     let mut text = String::new();
     for n in document.descendants().filter(|n| n.is_element()) {
         let markup = n.tag_name().name();
-        let picture = matches!(markup, "blip" | "svgBlip" | "imagedata");
+        let unresolved = content.unresolved.contains(&n.id());
+        let picture = unresolved || matches!(markup, "blip" | "svgBlip" | "imagedata");
         if !picture
             && !matches!(
                 markup,
@@ -108,7 +117,22 @@ fn read_paragraphs(
         {
             continue;
         }
+        if !content.includes(n) {
+            filtered = true;
+            continue;
+        }
+        filtered |= unresolved;
         let Some(p) = containing_paragraph(n) else {
+            if unresolved {
+                if let Some(last) = current {
+                    paragraphs[last].flush(page, &mut text, kind);
+                }
+                document_order::review_image(
+                    page,
+                    "Inspect unsupported Word alternate content",
+                    json!({"part":key,"byte_range":[n.range().start,n.range().end]}),
+                );
+            }
             continue;
         };
         if !picture && !nonempty.contains(&p.id()) {
@@ -138,7 +162,14 @@ fn read_paragraphs(
                 paragraph.flush(page, &mut text, kind);
                 paragraph.has_content = true;
                 let mut loc = json!({"part":key,"paragraph":i+1,"markup":markup});
-                if let Some(id) = image_relation(n) {
+                if unresolved {
+                    loc["byte_range"] = json!([n.range().start, n.range().end]);
+                    document_order::review_image(
+                        page,
+                        "Inspect unsupported Word alternate content",
+                        loc,
+                    );
+                } else if let Some(id) = image_relation(n) {
                     loc["relationship"] = json!(id);
                     match resolve_image(entries, key, rels, id) {
                         Ok((member, bytes)) => {
@@ -176,7 +207,7 @@ fn read_paragraphs(
             json!({"scope":"text_reading_order","part":key,"text_boxes":uncertain}),
         );
     }
-    Ok(())
+    Ok(filtered)
 }
 
 fn containing_paragraph<'a, 'input>(node: Node<'a, 'input>) -> Option<Node<'a, 'input>> {

@@ -109,3 +109,36 @@ fn docx_svg_extension_does_not_duplicate_the_visible_raster_picture() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn unknown_word_choice_without_a_fallback_stays_visible_for_review() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("unsupported.docx");
+    let book = dir.path().join("book");
+    docx(
+        &input,
+        r#"<w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v2="urn:unsupported">
+      <w:r><w:t>Before</w:t></w:r><mc:AlternateContent>
+      <mc:Choice Requires="v2"><w:r><w:t>Draft</w:t></w:r></mc:Choice>
+      </mc:AlternateContent><w:r><w:t>After</w:t></w:r></w:p>"#,
+        None,
+    )?;
+    import(&input, &book, 1, None)?;
+    let index = inspect(&book)?;
+    let page = &index.pages[0];
+    assert_eq!(
+        page.spans
+            .iter()
+            .map(|s| s.transcription.as_str())
+            .collect::<Vec<_>>(),
+        ["Before", "After"]
+    );
+    assert_eq!(page.review_regions.len(), 1);
+    assert_eq!(page.image_positions[0].preceding_spans, 1);
+    assert_eq!(
+        page.image_positions[0].evidence_id,
+        page.review_regions[0].id
+    );
+    assert_eq!(index.extraction_status, "needs_review");
+    Ok(())
+}

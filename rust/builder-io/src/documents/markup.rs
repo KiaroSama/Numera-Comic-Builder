@@ -153,3 +153,59 @@ pub(super) fn ruby_evidence(ruby: ElementRef<'_>, element: usize) -> Option<Valu
         .collect::<String>();
     Some(json!({"element":element,"base":base,"annotations":annotations,"fallback":fallback}))
 }
+
+// HTML's tree builder ignores the closing slash on non-void HTML elements.
+// Expand only real empty XML elements, leaving comments, quotes and foreign
+// content untouched. Use the ordinary tolerant reader for non-XML input.
+pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
+    if !content.contains("/>") {
+        return None;
+    }
+    let doc = roxmltree::Document::parse(content).ok()?;
+    let mut output = String::new();
+    let mut point = 0;
+    for node in doc.descendants().filter(|node| node.is_element()) {
+        let name = node.tag_name();
+        if !matches!(
+            name.namespace(),
+            None | Some("http://www.w3.org/1999/xhtml")
+        ) || matches!(
+            name.name(),
+            "area"
+                | "base"
+                | "br"
+                | "col"
+                | "embed"
+                | "hr"
+                | "img"
+                | "input"
+                | "link"
+                | "meta"
+                | "param"
+                | "source"
+                | "track"
+                | "wbr"
+        ) {
+            continue;
+        }
+        let range = node.range();
+        let raw = &content[range.clone()];
+        if !raw.ends_with("/>") {
+            continue;
+        }
+        let end = range.end - 2;
+        let qualified = raw[1..]
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()?;
+        output.push_str(&content[point..end]);
+        output.push_str("></");
+        output.push_str(qualified);
+        output.push('>');
+        point = range.end;
+    }
+    if point == 0 {
+        return None;
+    }
+    output.push_str(&content[point..]);
+    Some(output)
+}

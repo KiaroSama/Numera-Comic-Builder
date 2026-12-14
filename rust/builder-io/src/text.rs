@@ -47,7 +47,7 @@ pub(super) fn plain(bytes: &[u8], sel: Selection, ext: &str) -> Result<(usize, V
     let mut pages = vec![];
     for (i, section) in text.split('\x0c').enumerate() {
         let mut p = SourcePage::new(i + 1, format!("{}:segment:{}", ext, i + 1));
-        for line in section.split_inclusive('\n') {
+        for line in section.split_inclusive(['\r', '\n']) {
             let clean = line.trim_end_matches(['\r', '\n']);
             if sel.contains(i + 1) {
                 let kind =

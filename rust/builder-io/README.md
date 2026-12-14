@@ -8,6 +8,14 @@ PDF text has line geometry in native PDF points. Embedded illustrations retain t
 
 The source index lists EPUB manifest images and DOCX header and footer artwork in `reference_inventory`. EPUB2 cover metadata and EPUB3 `cover-image` declarations identify cover candidates. The DOCX inventory follows local relationships from the main document to the referenced part and its image, including DrawingML and VML. These references are available even if the selected reading range omits the corresponding content. They add no spine entries, document parts or prose spans. Each retained asset has a single content hash with all of its source locators. A `review_required` entry identifies an unavailable or unsupported candidate. SVG evidence keeps its original bytes for visual review. Intake never rasterizes those SVGs or loads their remote resources.
 
+### Reading alternate editions
+
+EPUB page numbers follow the actual package spine, including repeated and auxiliary entries. Inspect the page warnings for auxiliary content and for any declared fallback used in place of an unsupported format. An invalid fallback chain stops the import before it replaces the active extraction. The importer reads the declared media type even if a scan has no file extension. Well-formed XHTML empty elements end at their closing slash.
+
+The Word importer reads one compatible branch of each alternate. It uses a fallback when it cannot interpret all required namespaces. Check the original if neither is readable. A direct hidden-run setting, deleted text and the source of a tracked move are omitted. Insertions, move destinations, real text tabs and explicit visible runs stay in order. A raster preview and its embedded SVG alternative describe one picture. The importer does not calculate inherited Word styles or render every Office extension.
+
+Text and Markdown accept CR, LF and CRLF line endings. Byte ranges still point into the original encoding. FB2 images can span several XML text nodes.
+
 ## Review receipts
 
 Pass a UTF-8 JSON object or array to builder_io::apply_ocr. Read the exact source digest and region ID from the active index. A batch advances one revision after every receipt validates. Repeating the same receipt is safe. Conflicting reviews fail without replacing an existing decision.
@@ -27,3 +35,6 @@ Pass a UTF-8 JSON object or array to builder_io::apply_ocr. Read the exact sourc
 Treat region and span IDs as opaque strings. Copy replacement IDs from the current inspection. A reviewed HTML or EPUB transcription has an ID tied to its receipt so an old correction cannot hide a new reading. For HTML and EPUB chapters it identifies the image or review evidence and the native text spans at extraction time. A different paragraph split can change which passage a span number refers to. Reimport carries over accepted decisions only when the evidence still supports them. If a stale receipt fails, compare the original page and the current spans before preparing a new receipt. Never substitute a new region ID in an old receipt.
 
 Set additional_text to true only when a newly transcribed region contributes separate text on a page with an existing text layer. A replacement keeps original transcriptions and suppresses stale spans in the reading view. To classify a region without adding words, use illustration_only, blank, covered_by_text_layer or verified_text_order. The last two require an existing text layer. These receipts record extraction review. Literary fidelity still needs a source-aware editorial review.
+
+
+When one reviewed transcription corrects another, the importer checks each target against the retained evidence. Changing an unrelated HTML scan preserves the correction, even if the surviving pictures receive new numbers. Replacing a target reopens the dependent decisions and restores the last supported reading. Inspect the active extraction and submit a fresh decision for each affected region.
