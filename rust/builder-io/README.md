@@ -10,7 +10,7 @@ The source index lists EPUB manifest images and DOCX header and footer artwork i
 
 ### Ordering scans
 
-The reader compares decimal runs by value, including Persian, Arabic-Indic and fullwidth digits. For example, `۲.png` comes before `۱۰.png`. Numeric ties keep both files and use the filenames to break the tie. The names recorded on the pages stay exactly as supplied.
+The reader compares decimal runs by value, including Persian, Arabic-Indic and fullwidth digits. For example, `۲.png` comes before `۱۰.png`. If all parts compare equal, the original filenames decide the order. For example, `02.png`, `2.png` and `٠2.png` appear in that order. The names recorded on the pages stay exactly as supplied.
 
 For a custom order, put a UTF-8 `order.json` at the root of the folder or archive. A single leading UTF-8 signature is accepted. List every image exactly once with its original spelling. For example, `["۱۰.png","۲.png"]` reverses the two scans above. Omit AppleDouble metadata companions from this list. A real image whose name begins with `._` still counts as a page.
 

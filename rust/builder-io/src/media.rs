@@ -144,7 +144,9 @@ fn natural(a: &str, b: &str) -> Ordering {
             return ord;
         }
     }
-    ac.len().cmp(&bc.len()).then_with(|| a.cmp(b))
+    // The keys have already lost the original digit scripts. Leave ties to
+    // the caller so a folded leading zero cannot reorder equivalent names.
+    ac.len().cmp(&bc.len())
 }
 pub(super) fn ordered(members: Vec<String>, manifest: Option<&[u8]>) -> Result<Vec<String>> {
     if let Some(bytes) = manifest {

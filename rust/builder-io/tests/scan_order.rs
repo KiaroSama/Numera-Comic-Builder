@@ -271,3 +271,29 @@ fn mixed_script_digit_ties_keep_both_members_and_have_a_repeatable_order() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn mixed_script_padding_breaks_ties_by_original_name_only_after_all_numbers() -> Result<()> {
+    let names = [
+        "0.png",
+        "٠0.png",
+        "02.png",
+        "2.png",
+        "٠2.png",
+        "۰۲.png",
+        "Vol ٠2 Page 3.png",
+        "Vol 2 Page 10.png",
+    ];
+    let entries: Vec<_> = names.iter().rev().map(|&n| (n, SCAN)).collect();
+    for input in ["Scans", "Scans.zip", "Scans.cbz"] {
+        let dir = tempdir()?;
+        let file = dir.path().join(input);
+        let book = dir.path().join("project");
+        source(&file, &entries)?;
+        import(&file, &book, 4, Some(5))?;
+        assert_eq!(members(&inspect(&book)?), ["2.png", "٠2.png"], "{input}");
+        import(&file, &book, 1, None)?;
+        assert_eq!(members(&inspect(&book)?), names, "{input}");
+    }
+    Ok(())
+}
