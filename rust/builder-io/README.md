@@ -12,11 +12,15 @@ The source index lists EPUB manifest images and DOCX header and footer artwork i
 
 The reader compares decimal runs by value, including Persian, Arabic-Indic and fullwidth digits. For example, `۲.png` comes before `۱۰.png`. If all parts compare equal, the original filenames decide the order. For example, `02.png`, `2.png` and `٠2.png` appear in that order. The names recorded on the pages stay exactly as supplied.
 
+A folder includes scans in chapter subfolders. The reader skips directory links and a nested output project. Use a dedicated scan folder so unrelated pictures stay out of the book. An extracted chapter and its ZIP or CBZ use the same relative paths, such as `Chapter 2/10.png`. The reader checks image dimensions to count pages and decodes the selected scans, including individual TIFF frames. If a selected scan has unreadable pixels, the previous extraction remains active.
+
 For a custom order, put a UTF-8 `order.json` at the root of the folder or archive. A single leading UTF-8 signature is accepted. List every image exactly once with its original spelling. For example, `["۱۰.png","۲.png"]` reverses the two scans above. Omit AppleDouble metadata companions from this list. A real image whose name begins with `._` still counts as a page.
 
 ### Reading RTF
 
 The reader follows visible text and insertions. It omits explicitly hidden, deleted and moved-from runs, including their pictures and page breaks. A nested group can change visibility and restores its parent’s state on exit. Table cells, rows, sections and escaped line endings separate text. Joining controls, direction marks and typographic spaces survive in the transcription. This is a text and picture reader with a limited set of controls. It does not reproduce Word’s page layout.
+
+For paired Word pictures, the reader keeps the first readable image. If both copies fail to decode, inspect the retained original. A visible picture can keep its accepted transcription after a hidden neighbor disappears. Its byte range and image bytes must still match, and every passage the transcription replaces must survive.
 
 After upgrading, inspect the selected range before reviewing a ZIP, CBZ or RTF source. Existing decisions carry over when their evidence still matches. If the order or text shifted, check any reopened regions against the original and use the current IDs. A saved receipt for another member or passage cannot approve the replacement.
 

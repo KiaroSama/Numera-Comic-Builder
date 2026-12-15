@@ -22,9 +22,19 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<(u32, u32, u8, String)> {
     let rot = decoder.orientation()?.to_exif();
     Ok((w, h, rot, format.to_mime_type().to_owned()))
 }
-fn frames(bytes: &[u8]) -> Result<Vec<(u32, u32, u8)>> {
+
+pub(super) fn readable_raster(bytes: &[u8]) -> bool {
+    metadata(bytes).is_ok() && image::load_from_memory(bytes).is_ok()
+}
+
+fn frames(bytes: &[u8], sel: Selection, offset: usize) -> Result<Vec<(u32, u32, u8)>> {
     let (w, h, o, m) = metadata(bytes)?;
     if m != "image/tiff" {
+        // Header metadata is enough to count an unselected page. A selected
+        // scan must also have readable pixels before it can replace a book.
+        if sel.contains(offset + 1) {
+            image::load_from_memory(bytes).context("Cannot decode scan pixels")?;
+        }
         return Ok(vec![(w, h, o)]);
     }
     let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes))?;
@@ -41,6 +51,9 @@ fn frames(bytes: &[u8]) -> Result<Vec<(u32, u32, u8)>> {
         ensure!((1..=8).contains(&orientation), "Invalid TIFF orientation");
         out.push((width, height, orientation as u8));
         ensure!(out.len() <= MAX_PAGES, "Too many TIFF frames");
+        if sel.contains(offset + out.len()) {
+            d.read_image().context("Cannot decode TIFF frame pixels")?;
+        }
         if !d.more_images() {
             break;
         }
@@ -60,7 +73,8 @@ pub(super) fn append_image(
         .with_guessed_format()?
         .format()
         .context("Unknown image format")?;
-    let frame_data = frames(bytes)?;
+    let frame_data =
+        frames(bytes, sel, offset).with_context(|| format!("Cannot read image {label}"))?;
     let count = frame_data.len();
     for (i, (w, h, orientation)) in frame_data.into_iter().enumerate() {
         let n = offset + i + 1;
@@ -180,33 +194,69 @@ pub(super) fn apple_double(name: &str, data: &[u8]) -> bool {
         && data.len() >= APPLE_DOUBLE_HEADER
         && matches!(data, [0, 5, 0x16, 7, 0, 1 | 2, 0, 0, ..])
 }
+// Use the same slash-separated member names as ZIP and CBZ. Ignore links
+// and a nested output project so a second import cannot pick up its proofs.
+fn folder_members(root: &Path, project: &Path) -> Result<Vec<String>> {
+    let root = root.canonicalize()?;
+    let output = project
+        .try_exists()?
+        .then(|| project.canonicalize())
+        .transpose()?;
+    let mut pending = vec![(root, String::new())];
+    let mut directories = 1;
+    let mut list = Vec::new();
+    while let Some((dir, prefix)) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                if output.as_ref() == Some(&path) {
+                    continue;
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    // A Windows junction can be a directory reparse point.
+                    if entry.metadata()?.file_attributes() & 0x400 != 0 {
+                        continue;
+                    }
+                }
+                directories += 1;
+                ensure!(directories <= MAX_PAGES, "Too many scan directories");
+                let subfolder = format!("{prefix}{}/", name(&path)?);
+                pending.push((path, subfolder));
+            } else if kind.is_file() && image_ext(&extension(&path)) {
+                let label = name(&path)?;
+                if label.starts_with("._") && entry.metadata()?.len() >= APPLE_DOUBLE_HEADER as u64
+                {
+                    let mut header = [0; APPLE_DOUBLE_HEADER];
+                    fs::File::open(&path)?.read_exact(&mut header)?;
+                    if apple_double(&label, &header) {
+                        continue;
+                    }
+                }
+                ensure!(
+                    list.len() < MAX_PAGES,
+                    "Image folder exceeds the file limit"
+                );
+                list.push(format!("{prefix}{label}"));
+            }
+        }
+    }
+    ensure!(!list.is_empty(), "Image folder is empty");
+    Ok(list)
+}
+
 pub(super) fn folder(
     root: &Path,
     project: &Path,
     sel: Selection,
 ) -> Result<(Vec<u8>, usize, Vec<SourcePage>)> {
-    let mut list = vec![];
-    for entry in fs::read_dir(root)? {
-        let e = entry?;
-        if e.file_type()?.is_file() && image_ext(&extension(&e.path())) {
-            let label = name(&e.path())?;
-            if label.starts_with("._") && e.metadata()?.len() >= APPLE_DOUBLE_HEADER as u64 {
-                let mut header = [0; APPLE_DOUBLE_HEADER];
-                fs::File::open(e.path())?.read_exact(&mut header)?;
-                if apple_double(&label, &header) {
-                    continue;
-                }
-            }
-            list.push(label);
-        }
-    }
-    ensure!(
-        !list.is_empty() && list.len() <= MAX_PAGES,
-        "Image folder is empty or exceeds the file limit"
-    );
+    let list = folder_members(root, project)?;
     let manifest = root.join("order.json");
     let order = if manifest.is_file() {
-        Some(bounded(fs::File::open(manifest)?, MAX_ENTRY)?)
+        Some(read_member_path(root, "order.json")?)
     } else {
         None
     };

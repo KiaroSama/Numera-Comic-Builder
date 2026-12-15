@@ -201,13 +201,16 @@ pub(super) fn picture(
     shape: bool,
     collect: bool,
 ) -> Result<Picture<'_>> {
-    let (body, end) = if shape {
+    let (mut body, end) = if shape {
         wrapped(bytes, pos, depth, collect)?
     } else {
         let body = group(bytes, pos, depth, collect)?;
         let end = body.end;
         (body, end)
     };
+    // A valid PNG or JPEG header alone cannot establish that the picture
+    // is readable. Do not let a corrupt primary hide its compatibility copy.
+    body.image = body.image.filter(|data| media::readable_raster(data));
     let mut picture = Picture {
         body,
         end,
@@ -215,14 +218,13 @@ pub(super) fn picture(
     };
     if shape && let Some(other) = destination(bytes, end + 1, false, "nonshppict")? {
         // Word emits one fallback for readers that cannot render the first image.
-        let need_copy = collect
-            && picture
-                .body
-                .image
-                .as_deref()
-                .is_none_or(|data| media::metadata(data).is_err());
+        let need_copy = collect && picture.body.image.is_none();
         let (fallback, last) = wrapped(bytes, other, depth, need_copy)?;
-        if fallback.image.is_some() {
+        if fallback
+            .image
+            .as_deref()
+            .is_some_and(media::readable_raster)
+        {
             picture.body = fallback;
         }
         picture.end = last;

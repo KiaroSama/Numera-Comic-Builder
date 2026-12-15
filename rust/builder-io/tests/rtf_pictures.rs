@@ -352,3 +352,101 @@ fn rtf_upgrade_reopens_a_replacement_if_its_target_has_changed() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_corrupt_primary_picture_cannot_hide_a_readable_compatibility_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("drawing.rtf");
+    let mut broken = SCAN.to_vec();
+    let start = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[start] = 0;
+    for valid_copy in [true, false] {
+        let project = dir.path().join(format!("project-{valid_copy}"));
+        let mut input =
+            format!(r"{{\rtf1 A{{\*\shppict{{\pict\pngblip\bin{} ", broken.len()).into_bytes();
+        input.extend_from_slice(&broken);
+        input.extend_from_slice(br"}}{\nonshppict{\pict");
+        let fallback_at = input.len();
+        input.extend_from_slice(format!(r"\pngblip\bin{} ", SCAN.len()).as_bytes());
+        input.extend_from_slice(if valid_copy { SCAN } else { &broken });
+        input.extend_from_slice(b"}}B}");
+        fs::write(&file, &input)?;
+        import(&file, &project, 1, None)?;
+        let path = project.join("sources/extraction");
+        let (revision, index) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &index.pages[0];
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(page.image_positions[0].preceding_spans, 1);
+        assert_eq!(page.illustrations.len(), usize::from(valid_copy));
+        if valid_copy {
+            assert_eq!(page.illustrations[0].asset, builder_store::digest(SCAN));
+            assert_eq!(page.illustrations[0].locator["byte_range"][0], fallback_at);
+        }
+        assert_eq!(fs::read(project.join(&index.original_path))?, input);
+        import(&file, &project, 1, None)?;
+        assert_eq!(
+            builder_store::current::<builder_io::SourceIndex>(&path)?.0,
+            revision
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_hidden_sibling_cannot_discard_or_inherit_a_saved_picture_reading() -> Result<()> {
+    use builder_io::SourceIndex;
+    let scan = hex_picture();
+    for hidden_first in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("chapter.rtf");
+        let book = dir.path().join("book");
+        let input = if hidden_first {
+            format!(r"{{\rtf1 A{{\v {scan}}}{scan}B}}")
+        } else {
+            format!(r"{{\rtf1 A{scan}{{\v {scan}}}B}}")
+        };
+        fs::write(&file, &input)?;
+        import(&file, &book, 1, None)?;
+        let path = book.join("sources/extraction");
+        let (revision, mut old) = builder_store::current::<SourceIndex>(&path)?;
+        // Recreate the old reader's two pictures at the same byte offsets.
+        let legacy = dir.path().join("legacy.rtf");
+        let snapshot = dir.path().join("snapshot");
+        fs::write(&legacy, input.replacen(r"\v ", r"\b ", 1))?;
+        import(&legacy, &snapshot, 1, None)?;
+        old.pages = inspect(&snapshot)?.pages;
+        assert_eq!(old.pages[0].illustrations.len(), 2);
+        let mut receipts = Vec::new();
+        for (i, region) in old.pages[0].review_regions.iter_mut().enumerate() {
+            region.id = format!("p000001-r{:04}", i + 1);
+            receipts.push(
+                json!({"source_digest":old.source_digest,"region_id":region.id,
+                "reviewer":"Reader","method":"Visual reading","disposition":"transcribed",
+                "additional_text":true,"transcription":format!("Scan {i}")}),
+            );
+        }
+        builder_store::publish(&path, &old, Some(&revision))?;
+        let receipt = dir.path().join("receipt.json");
+        fs::write(&receipt, serde_json::to_vec(&receipts)?)?;
+        apply_ocr(&book, &receipt)?;
+        import(&file, &book, 1, None)?;
+        let (before, current) = builder_store::current::<SourceIndex>(&path)?;
+        let page = &current.pages[0];
+        let kept = usize::from(hidden_first);
+        assert_eq!(page.review_regions.len(), 1);
+        assert!(page.review_regions[0].resolution.is_some());
+        assert_eq!(page.spans.len(), 3);
+        assert_eq!(page.spans[1].transcription, format!("Scan {kept}"));
+        assert_eq!(
+            page.spans[1].locator["evidence"]["illustration_id"],
+            page.illustrations[0].id
+        );
+        fs::write(&receipt, serde_json::to_vec(&receipts[kept])?)?;
+        apply_ocr(&book, &receipt)?;
+        fs::write(&receipt, serde_json::to_vec(&receipts[1 - kept])?)?;
+        assert!(apply_ocr(&book, &receipt).is_err());
+        import(&file, &book, 1, None)?;
+        assert_eq!(before, builder_store::current::<SourceIndex>(&path)?.0);
+    }
+    Ok(())
+}

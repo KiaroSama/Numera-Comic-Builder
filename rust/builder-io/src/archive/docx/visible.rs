@@ -106,10 +106,9 @@ impl Content {
                     && image_relation(parent)
                         .and_then(|id| resolve_image(entries, key, rels, id).ok())
                         .is_some_and(|(member, bytes)| {
-                            *previews.entry(member).or_insert_with(|| {
-                                media::metadata(bytes).is_ok()
-                                    && image::load_from_memory(bytes).is_ok()
-                            })
+                            *previews
+                                .entry(member)
+                                .or_insert_with(|| media::readable_raster(bytes))
                         });
                 let skip = if vector && !raster { parent } else { node };
                 content.skip_picture.insert(skip.id());

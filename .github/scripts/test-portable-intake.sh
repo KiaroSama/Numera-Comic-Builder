@@ -33,3 +33,13 @@ if "${cli[@]}" import --input "$folder"; then
 fi
 "${cli[@]}" inspect | jq -e --slurpfile prior "$work/ordered.json" '.source == $prior[0].source'
 printf '%s\n' 'PASS visible RTF, numeric scan selection and stable order after a rejected manifest'
+
+chapters="$work/Chapters"
+mkdir -p "$chapters/Chapter ۲" "$chapters/Chapter 10"
+for page in 'Chapter ۲/10.png' 'Chapter 10/1.png' 'Chapter ۲/３.png'; do
+  cp rust/builder-io/tests/fixtures/reaudit-readable-scan.png "$chapters/$page"
+done
+"${cli[@]}" import --input "$chapters" --first 2 --last 2
+"${cli[@]}" inspect | jq -e '.source | .total_pages == 3 and
+  .pages[0].number == 2 and .pages[0].illustrations[0].locator.member == "Chapter ۲/10.png"'
+printf '%s\n' 'PASS nested chapter range with mixed decimal scripts'

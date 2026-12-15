@@ -11,7 +11,9 @@ fn source(path: &Path, entries: &[(&str, &[u8])]) -> Result<()> {
     if path.extension().is_none() {
         fs::create_dir_all(path)?;
         for (name, data) in entries {
-            fs::write(path.join(name), data)?;
+            let target = path.join(name);
+            fs::create_dir_all(target.parent().unwrap())?;
+            fs::write(target, data)?;
         }
     } else {
         let mut archive = ZipWriter::new(fs::File::create(path)?);
@@ -295,5 +297,105 @@ fn mixed_script_padding_breaks_ties_by_original_name_only_after_all_numbers() ->
         import(&file, &book, 1, None)?;
         assert_eq!(members(&inspect(&book)?), names, "{input}");
     }
+    Ok(())
+}
+
+#[test]
+fn nested_chapter_folders_have_the_same_ranges_and_manifest_as_archives() -> Result<()> {
+    let names = ["Ch۲/02.png", "Ch۲/2.png", "Ch۲/۱۰.png", "Ch10/1.png"];
+    let order = [names[3], names[1], names[0], names[2]];
+    let manifest = serde_json::to_vec(&order)?;
+    let meta = apple_double();
+    for name in ["Scans", "Scans.zip", "Scans.cbz"] {
+        let dir = tempdir()?;
+        let file = dir.path().join(name);
+        let book = dir.path().join("project");
+        let mut entries: Vec<_> = names.iter().rev().map(|&n| (n, SCAN)).collect();
+        entries.push(("__MACOSX/Ch۲/._2.png", &meta));
+        source(&file, &entries)?;
+        import(&file, &book, 2, Some(3))?;
+        let ranged = inspect(&book)?;
+        assert_eq!(ranged.total_pages, 4);
+        assert_eq!(members(&ranged), &names[1..3]);
+        assert_eq!(ranged.pages[0].number, 2);
+        entries.push(("order.json", &manifest));
+        source(&file, &entries)?;
+        import(&file, &book, 1, None)?;
+        assert_eq!(members(&inspect(&book)?), order);
+    }
+    Ok(())
+}
+
+#[test]
+fn scan_discovery_skips_the_nested_output_project_and_directory_links() -> Result<()> {
+    let dir = tempdir()?;
+    let scans = dir.path().join("Scans");
+    let book = scans.join("project");
+    source(
+        &scans,
+        &[
+            ("cover.png", SCAN),
+            ("Chapter/1.png", SCAN),
+            ("project/proof.png", SCAN),
+        ],
+    )?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&scans, scans.join("Chapter/loop"))?;
+    import(&scans, &book, 1, None)?;
+    assert_eq!(members(&inspect(&book)?), ["Chapter/1.png", "cover.png"]);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_pixel_stream_cannot_replace_a_valid_reading() -> Result<()> {
+    let mut broken = SCAN.to_vec();
+    let data = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[data] = 0;
+    assert!(
+        image::ImageReader::new(std::io::Cursor::new(&broken))
+            .with_guessed_format()?
+            .into_dimensions()
+            .is_ok()
+    );
+    assert!(image::load_from_memory(&broken).is_err());
+    for name in ["Scans", "Scans.zip", "Scans.cbz"] {
+        let dir = tempdir()?;
+        let file = dir.path().join(name);
+        let book = dir.path().join("project");
+        source(&file, &[("1.png", SCAN), ("2.png", SCAN)])?;
+        import(&file, &book, 1, None)?;
+        source(&file, &[("1.png", SCAN), ("2.png", &broken)])?;
+        import(&file, &book, 1, Some(1))?;
+        let path = book.join("sources/extraction");
+        let before = builder_store::current::<SourceIndex>(&path)?.0;
+        assert!(import(&file, &book, 2, Some(2)).is_err());
+        assert_eq!(builder_store::current::<SourceIndex>(&path)?.0, before);
+        assert_eq!(members(&inspect(&book)?), ["1.png"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn selecting_a_tiff_frame_keeps_its_physical_number_and_original_bytes() -> Result<()> {
+    use tiff::encoder::{TiffEncoder, colortype::Gray8};
+    let mut data = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = TiffEncoder::new(&mut data)?;
+        writer.write_image::<Gray8>(2, 1, &[40, 41])?;
+        writer.write_image::<Gray8>(1, 2, &[50, 51])?;
+    }
+    let dir = tempdir()?;
+    let file = dir.path().join("chapter.tiff");
+    let book = dir.path().join("project");
+    fs::write(&file, data.get_ref())?;
+    import(&file, &book, 2, Some(2))?;
+    let index = inspect(&book)?;
+    assert_eq!(index.total_pages, 2);
+    assert_eq!(index.pages.len(), 1);
+    assert_eq!(index.pages[0].number, 2);
+    let image = &index.pages[0].illustrations[0];
+    assert_eq!(image.locator["frame"], 2);
+    assert_eq!(image.locator["rect"], json!([0, 0, 1, 2]));
+    assert_eq!(image.asset, builder_store::digest(data.get_ref()));
     Ok(())
 }

@@ -35,7 +35,7 @@ pub(super) fn restore(
         } else {
             continue;
         };
-        restore_page(prior, page);
+        restore_page(prior, page, fresh.format == "rtf");
         retire_superseded_page_reading(page);
         document_order::arrange(page);
     }
@@ -94,16 +94,29 @@ fn markup_ordinal(id: &str) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(ordinal)
 }
 
-fn occurrence(region: &ReviewRegion) -> Option<(&str, u64, &str)> {
+#[derive(PartialEq, Eq, Hash)]
+enum Occurrence<'a> {
+    Markup(&'a str, u64, &'a str),
+    Rtf(u64, u64, &'a str),
+}
+
+fn occurrence(region: &ReviewRegion, rtf: bool) -> Option<Occurrence<'_>> {
     let source = &region.locator["source"];
-    Some((
+    let asset = region.locator["asset"].as_str()?;
+    if rtf {
+        let [start, end] = source["byte_range"].as_array()?.as_slice() else {
+            return None;
+        };
+        return Some(Occurrence::Rtf(start.as_u64()?, end.as_u64()?, asset));
+    }
+    Some(Occurrence::Markup(
         source["member"].as_str()?,
         source["element"].as_u64()?,
-        region.locator["asset"].as_str()?,
+        asset,
     ))
 }
 
-fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
+fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
     let raw = |span: &SourceSpan| span.kind != "reviewed_transcription";
     let unchanged_text = previous
         .spans
@@ -136,16 +149,18 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     // These aliases apply only to decisions already stored in this project.
     let mut by_ordinal = HashMap::new();
     let mut by_occurrence = HashMap::new();
-    let same_layout = !unchanged_images
+    let same_layout = !rtf
+        && !unchanged_images
         && !previous.image_positions.is_empty()
         && previous.image_positions.len() == fresh.image_positions.len()
         && documents::markup_layout(previous)
             .is_some_and(|old| documents::markup_layout(fresh).as_ref() == Some(&old));
     for (&id, &region) in &old_regions {
         let ordinal = markup_ordinal(id);
-        if same_layout
-            && ordinal.is_some()
-            && let Some(key) = occurrence(region)
+        // Unlike a parsed element number, an RTF byte range is stable in
+        // the unchanged source even if a hidden sibling disappears.
+        if ((rtf && !unchanged_images) || (same_layout && ordinal.is_some()))
+            && let Some(key) = occurrence(region, rtf)
         {
             by_occurrence.insert(key, region);
         }
@@ -201,7 +216,7 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             .filter(|old| old.reason == region.reason && old.locator == region.locator)
             .or_else(|| {
                 by_occurrence
-                    .get(&occurrence(region)?)
+                    .get(&occurrence(region, rtf)?)
                     .copied()
                     .filter(|old| {
                         old.reason == region.reason
