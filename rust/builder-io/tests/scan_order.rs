@@ -241,3 +241,33 @@ fn saved_scan_reviews_upgrade_only_if_the_original_member_still_matches() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn mixed_script_digit_ties_keep_both_members_and_have_a_repeatable_order() -> Result<()> {
+    let dir = tempdir()?;
+    let book = dir.path().join("project");
+    let names = [
+        "Ch2/02.png",
+        "Ch2/2.png",
+        "Ch2/٢.png",
+        "Ch2/۲.png",
+        "Ch2/２.png",
+        "Ch10/1.png",
+    ];
+    for reverse in [false, true] {
+        let mut entries: Vec<_> = names.iter().map(|&name| (name, SCAN)).collect();
+        if reverse {
+            entries.reverse();
+        }
+        let input = dir.path().join("pages.cbz");
+        source(&input, &entries)?;
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        assert_eq!(members(&index), names);
+        let mut ids = std::collections::HashSet::new();
+        for page in &index.pages {
+            assert!(ids.insert(&page.review_regions[0].id));
+        }
+    }
+    Ok(())
+}

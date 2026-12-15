@@ -126,7 +126,7 @@ pub(super) fn read(
                 documents::EPUB_SCAN,
                 json!({"spine":number,"member":key}),
             );
-            documents::bind_markup_reviews(&mut page)?;
+            documents::bind_review_evidence(&mut page)?;
             page
         } else {
             let mut page =

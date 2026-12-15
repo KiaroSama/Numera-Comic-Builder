@@ -81,14 +81,53 @@ pub(super) fn plain(bytes: &[u8], sel: Selection, ext: &str) -> Result<(usize, V
 struct State {
     skip: bool,
     star: bool,
+    hidden: bool,
+    deleted: bool,
+    moved_from: bool,
     unicode_fallback: usize,
     codepage: &'static encoding_rs::Encoding,
 }
+
+impl State {
+    // Unlike a skipped destination, an invisible run can contain an explicit
+    // reset. Keep parsing its formatting and group boundaries.
+    fn visible(&self) -> bool {
+        !(self.skip || self.hidden || self.deleted || self.moved_from)
+    }
+}
+
+fn special_character(word: &str) -> Option<char> {
+    Some(match word {
+        "line" | "column" => '\n',
+        "tab" => '\t',
+        "emdash" => '—',
+        "endash" => '–',
+        "bullet" => '•',
+        "lquote" => '‘',
+        "rquote" => '’',
+        "ldblquote" => '“',
+        "rdblquote" => '”',
+        "emspace" => '\u{2003}',
+        "enspace" => '\u{2002}',
+        "qmspace" => '\u{2005}',
+        "ltrmark" => '\u{200e}',
+        "rtlmark" => '\u{200f}',
+        "zwj" => '\u{200d}',
+        "zwnj" => '\u{200c}',
+        "zwbo" => '\u{200b}',
+        "zwnbo" => '\u{2060}',
+        _ => return None,
+    })
+}
+
 pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Vec<SourcePage>)> {
     ensure!(bytes.starts_with(b"{\\rtf"), "Invalid RTF header");
     let mut state = State {
         skip: false,
         star: false,
+        hidden: false,
+        deleted: false,
+        moved_from: false,
         unicode_fallback: 1,
         codepage: encoding_rs::WINDOWS_1252,
     };
@@ -96,6 +135,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
     let mut i = 0;
     let mut total = 1;
     let mut page = SourcePage::new(1, "rtf:page:1");
+    let mut first_hidden_break = None;
     let mut pages = vec![];
     let mut para = String::new();
     let mut paragraphs = document_order::Paragraphs::default();
@@ -135,6 +175,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                         continue;
                     }
                     _ if state.skip => continue,
+                    Control::Binary(_) | Control::Hex(_) if !state.visible() => continue,
                     Control::Word(word, num) => (word, num),
                     Control::Binary(_) => {
                         page.warnings.push("Unsupported binary RTF object".into());
@@ -151,7 +192,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     Control::Symbol(c) => {
                         if c == b'*' {
                             state.star = true;
-                        } else {
+                        } else if state.visible() {
                             flush_units(&mut utf16, &mut para)?;
                             match c {
                                 b'{' | b'}' | b'\\' => para.push(c as char),
@@ -168,6 +209,7 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     state.star = false;
                 }
                 if state.star
+                    || (!state.visible() && matches!(word, "pict" | "shppict" | "nonshppict"))
                     || matches!(
                         word,
                         "fonttbl"
@@ -199,6 +241,10 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                     continue;
                 }
                 match word {
+                    "v" => state.hidden = num != Some(0),
+                    "plain" => state.hidden = false,
+                    "deleted" => state.deleted = num != Some(0),
+                    "mvf" => state.moved_from = num != Some(0),
                     "upr" => {
                         if let Some(body) = groups::unicode_alternative(bytes, i, stack.len())? {
                             // The matching close still passes through the normal reader.
@@ -207,13 +253,16 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                         }
                     }
                     "u" => {
+                        skip_chars = state.unicode_fallback;
+                        if !state.visible() {
+                            continue;
+                        }
                         let unit = num.context("Missing RTF Unicode value")?;
                         ensure!(
                             (-32768..=65535).contains(&unit),
                             "Invalid RTF Unicode value"
                         );
                         utf16.push(unit as u16);
-                        skip_chars = state.unicode_fallback;
                     }
                     "uc" => {
                         let n = usize::try_from(num.context("Missing RTF fallback count")?)?;
@@ -230,7 +279,13 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                             "Unsupported multibyte RTF codepage"
                         );
                     }
-                    "par" | "page" => {
+                    _ if !state.visible() => {
+                        if word == "page" {
+                            first_hidden_break.get_or_insert((total, control_start));
+                        }
+                        continue;
+                    }
+                    "par" | "page" | "sect" | "cell" | "nestcell" | "row" | "nestrow" => {
                         flush_units(&mut utf16, &mut para)?;
                         paragraphs.text(
                             &mut page,
@@ -287,31 +342,21 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
                         }
                         i = picture.end;
                     }
-                    "line" | "tab" | "emdash" | "endash" | "bullet" | "lquote" | "rquote"
-                    | "ldblquote" | "rdblquote" => {
-                        flush_units(&mut utf16, &mut para)?;
-                        para.push(match word {
-                            "line" => '\n',
-                            "tab" => '\t',
-                            "emdash" => '—',
-                            "endash" => '–',
-                            "bullet" => '•',
-                            "lquote" => '‘',
-                            "rquote" => '’',
-                            "ldblquote" => '“',
-                            _ => '”',
-                        });
+                    _ => {
+                        if let Some(c) = special_character(word) {
+                            flush_units(&mut utf16, &mut para)?;
+                            para.push(c);
+                        }
                     }
-                    _ => {}
                 }
             }
             b => {
                 i += 1;
-                if state.skip {
-                    continue;
-                }
                 if skip_chars > 0 {
                     skip_chars -= 1;
+                    continue;
+                }
+                if !state.visible() {
                     continue;
                 }
                 flush_units(&mut utf16, &mut para)?;
@@ -337,11 +382,21 @@ pub(super) fn rtf(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
     }
     for p in &mut pages {
         let number = p.number;
+        let mut locator = json!({"page":number});
+        // An empty page has no text ranges or image offsets to distinguish it
+        // from another empty page. Retire legacy page-only decisions starting
+        // where an invisible break changed the old reader's page boundaries.
+        if let Some((affected, offset)) = first_hidden_break
+            && number >= affected
+        {
+            locator["first_hidden_break_at"] = json!(offset);
+        }
         documents::review_document_images(
             p,
             "RTF page has no supported text or illustration",
-            json!({"page":number}),
+            locator,
         );
+        documents::bind_review_evidence(p)?;
     }
     Ok((total, pages))
 }

@@ -330,6 +330,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tiff",
+ "unicode-properties",
  "zip",
 ]
 

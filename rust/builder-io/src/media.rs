@@ -2,6 +2,7 @@ use super::*;
 use image::{ImageDecoder, ImageReader};
 use pdf_oxide::PdfDocument;
 use std::cmp::Ordering;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 pub(super) fn image_ext(ext: &str) -> bool {
     matches!(
@@ -96,7 +97,22 @@ pub(super) fn single_image(
     let n = append_image(bytes, project, sel, label, 0, &mut p)?;
     Ok((n, p))
 }
-pub(super) fn natural(a: &str, b: &str) -> Ordering {
+// Each Unicode decimal set runs from zero through nine in consecutive code
+// points. Several sets can be adjacent (e.g. mathematical digits). Only fold
+// digits for sorting. The original path identifies the member and its review.
+fn sort_digit(c: char) -> char {
+    let decimal = |ch: char| ch.general_category() == GeneralCategory::DecimalNumber;
+    if c.is_ascii() || !decimal(c) {
+        return c;
+    }
+    let mut first = c as u32;
+    while char::from_u32(first - 1).is_some_and(decimal) {
+        first -= 1;
+    }
+    char::from(b'0' + ((c as u32 - first) % 10) as u8)
+}
+
+fn natural(a: &str, b: &str) -> Ordering {
     fn chunks(s: &str) -> Vec<&str> {
         let mut out = vec![];
         let mut start = 0;
@@ -130,9 +146,9 @@ pub(super) fn natural(a: &str, b: &str) -> Ordering {
     }
     ac.len().cmp(&bc.len()).then_with(|| a.cmp(b))
 }
-pub(super) fn ordered(mut members: Vec<String>, manifest: Option<&[u8]>) -> Result<Vec<String>> {
-    members.sort_by(|a, b| natural(a, b));
+pub(super) fn ordered(members: Vec<String>, manifest: Option<&[u8]>) -> Result<Vec<String>> {
     if let Some(bytes) = manifest {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let order: Vec<String> = serde_json::from_slice(bytes)
             .context("order.json must contain an array of image names")?;
         ensure!(
@@ -142,7 +158,25 @@ pub(super) fn ordered(mut members: Vec<String>, manifest: Option<&[u8]>) -> Resu
         );
         return Ok(order);
     }
-    Ok(members)
+    let mut keyed: Vec<_> = members
+        .into_iter()
+        .map(|name| {
+            let key: String = name.chars().map(sort_digit).collect();
+            (key, name)
+        })
+        .collect();
+    keyed.sort_unstable_by(|(a, left), (b, right)| natural(a, b).then_with(|| left.cmp(right)));
+    Ok(keyed.into_iter().map(|(_, name)| name).collect())
+}
+
+const APPLE_DOUBLE_HEADER: usize = 26;
+
+// macOS stores resource metadata beside the real file, often in __MACOSX.
+// Require both the companion name and a version 1 or 2 AppleDouble header.
+pub(super) fn apple_double(name: &str, data: &[u8]) -> bool {
+    name.rsplit('/').next().is_some_and(|n| n.starts_with("._"))
+        && data.len() >= APPLE_DOUBLE_HEADER
+        && matches!(data, [0, 5, 0x16, 7, 0, 1 | 2, 0, 0, ..])
 }
 pub(super) fn folder(
     root: &Path,
@@ -153,7 +187,15 @@ pub(super) fn folder(
     for entry in fs::read_dir(root)? {
         let e = entry?;
         if e.file_type()?.is_file() && image_ext(&extension(&e.path())) {
-            list.push(name(&e.path())?)
+            let label = name(&e.path())?;
+            if label.starts_with("._") && e.metadata()?.len() >= APPLE_DOUBLE_HEADER as u64 {
+                let mut header = [0; APPLE_DOUBLE_HEADER];
+                fs::File::open(e.path())?.read_exact(&mut header)?;
+                if apple_double(&label, &header) {
+                    continue;
+                }
+            }
+            list.push(label);
         }
     }
     ensure!(

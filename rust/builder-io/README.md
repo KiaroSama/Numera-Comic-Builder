@@ -1,12 +1,24 @@
 # Native source intake
 
-The builder-io library imports a one-based, inclusive source range. PDF numbers are physical PDF pages, including covers. For EPUB the unit is a spine item. DOCX uses the main document, footnotes and endnotes as separate logical parts. FB2 uses body sections, plaintext uses form-feed boundaries and multipage TIFF uses frame numbers. An image folder or CBZ defaults to natural numeric order. A UTF-8 order.json array can list all members in another order.
+The builder-io library imports a one-based, inclusive source range. PDF numbers are physical PDF pages, including covers. For EPUB the unit is a spine item. DOCX uses the main document, footnotes and endnotes as separate logical parts. FB2 uses body sections, plaintext uses form-feed boundaries and multipage TIFF uses frame numbers. Image folders, ZIP and CBZ archives use natural numeric order unless you supply an explicit list.
 
 The project retains source bytes in sources/originals/, embedded assets in assets/sha256/, and source evidence in sources/extraction/revisions/. Read the active revision through builder_io::inspect. Import rejects encrypted or unsafe archive entries and never executes HTML scripts or retrieves remote images. Local HTML image links must resolve inside the source directory. The RTF adapter handles paragraphs, Unicode, single-byte codepages and embedded PNG/JPEG pict groups. Unsupported pictures stay visible in the review queue alongside the immutable original.
 
 PDF text has line geometry in native PDF points. Embedded illustrations retain their placement, available stream bytes and display asset. Scan-only pages stay `blocked_capability` pending a visual or OCR receipt. Painted paths, shading, and Form XObjects can add a `pdf_visual_inventory` review region with the physical page, visible crop box and rotation. Open the retained PDF to classify that material. Persian bidirectional passages and vertical Japanese also need reading-order review when a machine finds a text layer.
 
 The source index lists EPUB manifest images and DOCX header and footer artwork in `reference_inventory`. EPUB2 cover metadata and EPUB3 `cover-image` declarations identify cover candidates. The DOCX inventory follows local relationships from the main document to the referenced part and its image, including DrawingML and VML. These references are available even if the selected reading range omits the corresponding content. They add no spine entries, document parts or prose spans. Each retained asset has a single content hash with all of its source locators. A `review_required` entry identifies an unavailable or unsupported candidate. SVG evidence keeps its original bytes for visual review. Intake never rasterizes those SVGs or loads their remote resources.
+
+### Ordering scans
+
+The reader compares decimal runs by value, including Persian, Arabic-Indic and fullwidth digits. For example, `۲.png` comes before `۱۰.png`. Numeric ties keep both files and use the filenames to break the tie. The names recorded on the pages stay exactly as supplied.
+
+For a custom order, put a UTF-8 `order.json` at the root of the folder or archive. A single leading UTF-8 signature is accepted. List every image exactly once with its original spelling. For example, `["۱۰.png","۲.png"]` reverses the two scans above. Omit AppleDouble metadata companions from this list. A real image whose name begins with `._` still counts as a page.
+
+### Reading RTF
+
+The reader follows visible text and insertions. It omits explicitly hidden, deleted and moved-from runs, including their pictures and page breaks. A nested group can change visibility and restores its parent’s state on exit. Table cells, rows, sections and escaped line endings separate text. Joining controls, direction marks and typographic spaces survive in the transcription. This is a text and picture reader with a limited set of controls. It does not reproduce Word’s page layout.
+
+After upgrading, inspect the selected range before reviewing a ZIP, CBZ or RTF source. Existing decisions carry over when their evidence still matches. If the order or text shifted, check any reopened regions against the original and use the current IDs. A saved receipt for another member or passage cannot approve the replacement.
 
 ### Reading alternate editions
 

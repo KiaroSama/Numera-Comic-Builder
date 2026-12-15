@@ -34,7 +34,7 @@ pub(super) fn ingest(entries: &Entries, out: &Path, sel: Selection) -> Result<Ar
         );
         if filtered {
             // The old paragraph or image ordinal may now refer to another item.
-            documents::bind_markup_reviews(&mut page)?;
+            documents::bind_review_evidence(&mut page)?;
         }
         pages.push(page)
     }

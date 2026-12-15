@@ -117,3 +117,50 @@ fn joiners_direction_marks_and_spaces_survive_with_unicode_fallbacks() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn rtf_hidden_fallback_controls_do_not_reset_visibility_or_add_a_paragraph() -> Result<()> {
+    let text=pages(b"{\\rtf1 A{\\v \\u65\\v0 still hidden}B\\u67\\\r\nD\\par E{\\deleted\\plain old\\deleted0 F}G}")?;
+    assert_eq!(text, [vec!["ABCD", "EFG"]]);
+    Ok(())
+}
+
+#[test]
+fn rtf_hidden_page_breaks_cannot_transfer_a_legacy_blank_page_decision() -> Result<()> {
+    use builder_io::{SourceIndex, apply_ocr};
+    use serde_json::json;
+    for shifted in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("chapter.rtf");
+        let book = dir.path().join("book");
+        let input = if shifted {
+            r"{\rtf1 A{\v\page}\page\page B}"
+        } else {
+            r"{\rtf1 A\page\page B}"
+        };
+        fs::write(&file, input)?;
+        import(&file, &book, 1, None)?;
+        let path = book.join("sources/extraction");
+        let (revision, mut old) = builder_store::current::<SourceIndex>(&path)?;
+        let region = &mut old.pages[1].review_regions[0];
+        region.id = "p000002-r0001".into();
+        region.locator = json!({"page":2});
+        let receipt = dir.path().join("blank.json");
+        fs::write(
+            &receipt,
+            serde_json::to_vec(&json!({"source_digest":old.source_digest,
+            "region_id":region.id,"reviewer":"Reader","method":"Compared page","disposition":"blank"}))?,
+        )?;
+        builder_store::publish(&path, &old, Some(&revision))?;
+        apply_ocr(&book, &receipt)?;
+        import(&file, &book, 2, Some(2))?;
+        let now = inspect(&book)?;
+        assert_eq!(now.total_pages, 3);
+        assert_eq!(
+            now.pages[0].review_regions[0].resolution.is_some(),
+            !shifted
+        );
+        assert_eq!(apply_ocr(&book, &receipt).is_err(), shifted);
+    }
+    Ok(())
+}

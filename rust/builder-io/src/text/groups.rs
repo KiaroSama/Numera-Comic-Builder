@@ -17,6 +17,15 @@ pub(super) fn control<'a>(bytes: &'a [u8], cursor: &mut usize) -> Result<Control
     let start = *cursor + 1;
     let first = *bytes.get(start).context("Truncated RTF escape")?;
     let mut i = start + 1;
+    if matches!(first, b'\r' | b'\n') {
+        // RTF 1.9.1 treats an escaped physical newline as a paragraph.
+        // Consume a Windows line ending as one token, including in fallbacks.
+        if first == b'\r' && bytes.get(i) == Some(&b'\n') {
+            i += 1;
+        }
+        *cursor = i;
+        return Ok(Control::Word("par", None));
+    }
     if first == b'\'' {
         let hex = bytes.get(i..i + 2).context("Truncated RTF hex escape")?;
         *cursor = i + 2;

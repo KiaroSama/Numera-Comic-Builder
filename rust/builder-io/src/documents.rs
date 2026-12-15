@@ -114,9 +114,9 @@ pub(super) fn markup_layout(page: &SourcePage) -> Option<Vec<(&str, u64)>> {
         .collect()
 }
 
-// Linked files can change independently of the HTML. A parser upgrade can also
-// change which image an old EPUB ordinal would select, even for identical input.
-pub(super) fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
+// A parser or order change can assign an old region number to another image
+// or passage even when the input bytes have not changed.
+pub(super) fn bind_review_evidence(page: &mut SourcePage) -> Result<()> {
     let linked_regions: Vec<_> = page
         .review_regions
         .iter()
@@ -305,7 +305,7 @@ where
     }
     let formerly_page_review = !has_ruby && p.spans.is_empty();
     review_illustrations(&mut p, formerly_page_review);
-    bind_markup_reviews(&mut p)?;
+    bind_review_evidence(&mut p)?;
     Ok(p)
 }
 
@@ -449,7 +449,7 @@ pub(super) fn fb2(bytes: &[u8], out: &Path, sel: Selection) -> Result<(usize, Ve
         }
         review_illustrations(&mut page, formerly_page_review);
         if segmented_image {
-            bind_markup_reviews(&mut page)?;
+            bind_review_evidence(&mut page)?;
         }
         pages.push(page);
     }

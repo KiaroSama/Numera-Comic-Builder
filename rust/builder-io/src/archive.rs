@@ -78,11 +78,14 @@ pub(super) fn ingest(
     out: &Path,
     sel: Selection,
 ) -> Result<ArchiveContents> {
-    let entries = Entries::parse(bytes)?;
+    let mut entries = Entries::parse(bytes)?;
     match ext {
         "epub" => epub::ingest(&entries, out, sel),
         "docx" => docx::ingest(&entries, out, sel),
         _ => {
+            entries
+                .0
+                .retain(|name, data| !media::apple_double(name, data));
             let books = entries
                 .0
                 .keys()
@@ -108,6 +111,11 @@ pub(super) fn ingest(
             for key in media::ordered(names, entries.0.get("order.json").map(Vec::as_slice))? {
                 count +=
                     media::append_image(entries.get(&key)?, out, sel, &key, count, &mut pages)?;
+            }
+            // The archive digest stays fixed even if a reader upgrade changes
+            // the page order. Bind every decision to its member and frame.
+            for page in &mut pages {
+                documents::bind_review_evidence(page)?;
             }
             Ok((count, pages, Vec::new()))
         }
