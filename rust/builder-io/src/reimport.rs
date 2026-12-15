@@ -94,32 +94,6 @@ fn markup_ordinal(id: &str) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(ordinal)
 }
 
-// A missing sibling can renumber illustrations without changing the document.
-// Include unavailable images so we can distinguish that case from a changed
-// parser assigning an old element number to a different copy of the same scan.
-fn markup_layout(page: &SourcePage) -> Option<Vec<(&str, u64)>> {
-    let mut sources: HashMap<_, _> = page
-        .illustrations
-        .iter()
-        .map(|image| (&image.id, &image.locator))
-        .collect();
-    for region in page
-        .review_regions
-        .iter()
-        .filter(|r| documents::unavailable_image(r))
-    {
-        let source = region.locator.get("source").unwrap_or(&region.locator);
-        sources.insert(&region.id, source);
-    }
-    page.image_positions
-        .iter()
-        .map(|position| {
-            let source = *sources.get(&position.evidence_id)?;
-            Some((source["member"].as_str()?, source["element"].as_u64()?))
-        })
-        .collect()
-}
-
 fn occurrence(region: &ReviewRegion) -> Option<(&str, u64, &str)> {
     let source = &region.locator["source"];
     Some((
@@ -165,7 +139,8 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
     let same_layout = !unchanged_images
         && !previous.image_positions.is_empty()
         && previous.image_positions.len() == fresh.image_positions.len()
-        && markup_layout(previous).is_some_and(|old| markup_layout(fresh).as_ref() == Some(&old));
+        && documents::markup_layout(previous)
+            .is_some_and(|old| documents::markup_layout(fresh).as_ref() == Some(&old));
     for (&id, &region) in &old_regions {
         let ordinal = markup_ordinal(id);
         if same_layout
@@ -176,7 +151,9 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
         }
         // An older HTML hash can still identify an independent image when a
         // sibling changes. The full locator and replacement targets must match below.
-        if unchanged_images || (ordinal.is_some() && region.locator["asset"].is_string()) {
+        if unchanged_images
+            || (same_layout && ordinal.is_some() && region.locator["asset"].is_string())
+        {
             by_ordinal.insert(ordinal.unwrap_or(id), region);
         }
     }
@@ -204,10 +181,14 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage) {
             && unchanged_text
             && fresh.spans.is_empty()
             && !fresh.image_positions.is_empty()
-            && matches!(
+            && (matches!(
                 region.reason.as_str(),
                 "No textual narrative in markup" | "No narrative text in section"
-            )
+            ) || (region.reason == documents::EPUB_SCAN
+                && fresh.illustrations.len() == 1
+                && fresh.image_positions.len() == 1
+                && region.locator["member"] == fresh.illustrations[0].locator["member"]
+                && region.locator["spine"] == fresh.illustrations[0].locator["spine"]))
             && region.resolution.is_some()
     });
     let mut candidates = Vec::new();

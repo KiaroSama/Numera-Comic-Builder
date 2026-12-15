@@ -52,6 +52,12 @@ fn epub_follows_real_spine_and_fallback_links_without_renumbering() -> Result<()
     );
     assert!(index.pages[0].locator.contains("text/section 1.xhtml"));
     assert!(!index.pages[0].warnings.is_empty());
+    assert!(
+        index.pages[1]
+            .warnings
+            .iter()
+            .any(|w| w.contains("auxiliary"))
+    );
     import(&input, &book, 3, Some(3))?;
     let selected = inspect(&book)?;
     assert_eq!(selected.pages.len(), 1);
@@ -69,12 +75,13 @@ fn invalid_epub_fallback_chains_leave_the_previous_revision_intact() -> Result<(
     fs::write(dir.path().join("previous.txt"), "Previous")?;
     import(&dir.path().join("previous.txt"), &book, 1, None)?;
     let revision = builder_store::current::<builder_io::SourceIndex>(&path)?.0;
-    for target in ["a", "missing", "b"] {
+    for target in ["a", "missing", "b", "end"] {
         epub(
             &input,
             &format!(
                 r#"<item id="a" href="a.bin" media-type="application/x-novel" fallback="{target}"/>
-              <item id="b" href="b.bin" media-type="application/x-alt" fallback="a"/>"#
+              <item id="b" href="b.bin" media-type="application/x-alt" fallback="a"/>
+              <item id="end" href="b.bin" media-type="application/x-alt"/>"#
             ),
             "<itemref idref='a'/>",
             &[("OPS/a.bin", b"Bad"), ("OPS/b.bin", b"Wrong")],
@@ -121,6 +128,15 @@ fn epub_media_type_supports_extensionless_scans_and_one_review_for_undecoded_ima
     assert_eq!(page.illustrations.len(), 1);
     assert_eq!(page.review_regions.len(), 1);
     assert_eq!(page.illustrations[0].asset, builder_store::digest(SCAN));
+    assert_eq!(page.image_positions.len(), 1);
+    assert_eq!(
+        page.review_regions[0].locator["illustration_id"],
+        page.image_positions[0].evidence_id
+    );
+    assert_eq!(
+        page.review_regions[0].locator["asset"],
+        page.illustrations[0].asset
+    );
     Ok(())
 }
 
@@ -204,5 +220,54 @@ fn fb2_binary_segments_around_comments_all_belong_to_the_same_scan() -> Result<(
         assert_eq!(page.image_positions[0].preceding_spans, 1);
         assert_eq!(page.review_regions.len(), 1);
     }
+    Ok(())
+}
+
+#[test]
+fn a_reviewed_epub_scan_keeps_its_reading_when_it_gains_an_image_link() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("scan.epub");
+    let book = dir.path().join("project");
+    epub(
+        &input,
+        "<item id='scan' href='scan.png' media-type='image/png'/>",
+        "<itemref idref='scan'/>",
+        &[("OPS/scan.png", SCAN)],
+    )?;
+    import(&input, &book, 1, None)?;
+    let path = book.join("sources/extraction");
+    let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let region = &mut old.pages[0].review_regions[0];
+    region.id = "p000001-r0001".into();
+    region.reason = "Image-only EPUB spine entry needs transcription or illustration review".into();
+    region.locator = json!({"spine":1,"member":"OPS/scan.png"});
+    builder_store::publish(&path, &old, Some(&revision))?;
+    let receipt = dir.path().join("review.json");
+    fs::write(
+        &receipt,
+        serde_json::to_vec(&json!({
+            "source_digest":old.source_digest,"region_id":"p000001-r0001",
+            "method":"Visual reading","reviewer":"Reader","disposition":"transcribed",
+            "transcription":SCAN_TEXT
+        }))?,
+    )?;
+    apply_ocr(&book, &receipt)?;
+    import(&input, &book, 1, None)?;
+    let (before, updated) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+    let page = &updated.pages[0];
+    assert_eq!(page.review_regions.len(), 1);
+    assert!(page.review_regions[0].resolution.is_some());
+    assert_eq!(page.spans.len(), 1);
+    assert_eq!(page.spans[0].transcription, SCAN_TEXT);
+    assert_eq!(
+        page.spans[0].locator["evidence"]["illustration_id"],
+        page.illustrations[0].id
+    );
+    apply_ocr(&book, &receipt)?;
+    import(&input, &book, 1, None)?;
+    assert_eq!(
+        before,
+        builder_store::current::<builder_io::SourceIndex>(&path)?.0
+    );
     Ok(())
 }

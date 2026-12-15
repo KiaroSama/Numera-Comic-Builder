@@ -142,3 +142,57 @@ fn unknown_word_choice_without_a_fallback_stays_visible_for_review() -> Result<(
     assert_eq!(index.extraction_status, "needs_review");
     Ok(())
 }
+
+#[test]
+fn word_uses_the_vector_if_the_preview_has_a_header_but_no_readable_pixels() -> Result<()> {
+    let document =
+        br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+      xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main">
+      <w:body><w:p><w:r><w:t>Map</w:t><w:drawing><a:blip r:embed="scan"><a:extLst><a:ext>
+      <asvg:svgBlip r:embed="vector"/></a:ext></a:extLst></a:blip></w:drawing></w:r>
+      </w:p></w:body></w:document>"#;
+    let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="scan" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/scan.png"/>
+      <Relationship Id="vector" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/map.svg"/>
+      </Relationships>"#;
+    let vector = br#"<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="12">Map</text></svg>"#;
+    let mut broken = SCAN.to_vec();
+    let data = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[data] = 0;
+    assert!(
+        image::ImageReader::new(Cursor::new(&broken))
+            .with_guessed_format()?
+            .into_dimensions()
+            .is_ok()
+    );
+    assert!(image::load_from_memory(&broken).is_err());
+    for (preview, expected) in [(SCAN, SCAN), (&broken[..], &vector[..])] {
+        let dir = tempdir()?;
+        let input = dir.path().join("word.docx");
+        let book = dir.path().join("book");
+        archive(
+            &input,
+            &[
+                ("[Content_Types].xml", DOCX_TYPES),
+                ("_rels/.rels", DOCX_ROOT_RELS),
+                ("word/document.xml", document),
+                ("word/_rels/document.xml.rels", rels),
+                ("word/media/scan.png", preview),
+                ("word/media/map.svg", vector),
+            ],
+        )?;
+        import(&input, &book, 1, None)?;
+        let index = inspect(&book)?;
+        let page = &index.pages[0];
+        assert_eq!(page.review_regions.len(), 1);
+        assert_eq!(page.image_positions.len(), 1);
+        assert_eq!(page.image_positions[0].preceding_spans, 1);
+        assert_eq!(
+            page.review_regions[0].locator["asset"],
+            builder_store::digest(expected)
+        );
+    }
+    Ok(())
+}

@@ -7,6 +7,8 @@ use scraper::{ElementRef, Html};
 use std::collections::HashMap;
 
 const UNDECODED_IMAGE: &str = "Inspect undecoded embedded asset";
+pub(super) const EPUB_SCAN: &str =
+    "Image-only EPUB spine entry needs transcription or illustration review";
 const MISSING_IMAGE: &str = "Image resource unavailable";
 
 pub(super) fn inline_image(
@@ -90,6 +92,28 @@ pub(super) fn html_file(
     Ok((1, vec![page]))
 }
 
+// A missing sibling can renumber illustrations without changing the document.
+// Include unavailable images so we can distinguish that case from a changed
+// parser assigning an old element number to a different copy of the same scan.
+pub(super) fn markup_layout(page: &SourcePage) -> Option<Vec<(&str, u64)>> {
+    let mut sources: HashMap<_, _> = page
+        .illustrations
+        .iter()
+        .map(|image| (&image.id, &image.locator))
+        .collect();
+    for region in page.review_regions.iter().filter(|r| unavailable_image(r)) {
+        let source = region.locator.get("source").unwrap_or(&region.locator);
+        sources.insert(&region.id, source);
+    }
+    page.image_positions
+        .iter()
+        .map(|position| {
+            let source = *sources.get(&position.evidence_id)?;
+            Some((source["member"].as_str()?, source["element"].as_u64()?))
+        })
+        .collect()
+}
+
 // Linked files can change independently of the HTML. A parser upgrade can also
 // change which image an old EPUB ordinal would select, even for identical input.
 pub(super) fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
@@ -108,7 +132,14 @@ pub(super) fn bind_markup_reviews(page: &mut SourcePage) -> Result<()> {
             .iter()
             .map(|span| (&span.id, &span.digest, &span.locator))
             .collect();
-        let text_map = digest(&serde_json::to_vec(&native_spans)?);
+        // An upgrade and a missing sibling can make both the element and the
+        // decoded ordinal match a different copy. Bind receipts to all source
+        // positions, independently of which images happened to load.
+        let layout = markup_layout(page).filter(|slots| !slots.is_empty());
+        let text_map = match layout {
+            Some(slots) => digest(&serde_json::to_vec(&(&native_spans, slots))?),
+            None => digest(&serde_json::to_vec(&native_spans)?),
+        };
         let mut renamed = HashMap::new();
         for region in &mut page.review_regions {
             let old_id = region.id.clone();

@@ -121,14 +121,11 @@ pub(super) fn read(
         let mut page = if kind == Kind::Image {
             let mut page = SourcePage::new(number, &key);
             documents::inline_image(&mut page, out, bytes, json!({"spine":number,"member":key}))?;
-            // An undecodable resource already has a review and an ordered position.
-            if !page.illustrations.is_empty() {
-                review(
-                    &mut page,
-                    "Image-only EPUB spine entry needs transcription or illustration review",
-                    json!({"spine":number,"member":key}),
-                );
-            }
+            documents::review_document_images(
+                &mut page,
+                documents::EPUB_SCAN,
+                json!({"spine":number,"member":key}),
+            );
             documents::bind_markup_reviews(&mut page)?;
             page
         } else {

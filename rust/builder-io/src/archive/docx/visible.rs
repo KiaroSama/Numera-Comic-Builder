@@ -65,6 +65,7 @@ impl Content {
         rels: &HashMap<String, Relationship>,
     ) -> Self {
         let mut content = Self::default();
+        let mut previews = HashMap::new();
         for node in doc.descendants().filter(|n| n.is_element()) {
             if node
                 .parent()
@@ -97,12 +98,20 @@ impl Content {
             {
                 // The two relations describe one drawing. Prefer the readable
                 // raster copy, otherwise retain the vector for visual review.
-                let raster = image_relation(parent)
-                    .and_then(|id| resolve_image(entries, key, rels, id).ok())
-                    .is_some_and(|(_, bytes)| media::metadata(bytes).is_ok());
                 let vector = image_relation(node)
                     .is_some_and(|id| resolve_image(entries, key, rels, id).is_ok());
-                let skip = if raster || !vector { node } else { parent };
+                // A valid header can hide a corrupt pixel stream. Only decode
+                // paired previews, once per member, after the dimension check.
+                let raster = vector
+                    && image_relation(parent)
+                        .and_then(|id| resolve_image(entries, key, rels, id).ok())
+                        .is_some_and(|(member, bytes)| {
+                            *previews.entry(member).or_insert_with(|| {
+                                media::metadata(bytes).is_ok()
+                                    && image::load_from_memory(bytes).is_ok()
+                            })
+                        });
+                let skip = if vector && !raster { parent } else { node };
                 content.skip_picture.insert(skip.id());
             }
         }

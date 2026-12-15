@@ -18,7 +18,7 @@ Adapt novels into English manga, comics and webtoons with original artwork, edit
 [![Manga, manhwa, manhua, and comics](https://img.shields.io/badge/scope-manga%20%7C%20manhwa%20%7C%20manhua%20%7C%20comics-e11d48?style=flat-square)](#overview)
 [![Six stages and eight editorial roles](https://img.shields.io/badge/workflow-6%20stages%20%7C%208%20roles-7c3aed?style=flat-square)](docs/specification.md#142-six-stages-eight-role-entries)
 [![Trial and stable release policy](https://img.shields.io/badge/releases-trial%20%7C%20stable%20policy-b45309?style=flat-square)](#releases-and-tags)
-[![Support donations](https://img.shields.io/badge/Support-donations-d04a9a)](#donate)
+[![Support donations](https://img.shields.io/badge/Support-donations-d04a9a?style=flat-square)](#donate)
 
 </div>
 

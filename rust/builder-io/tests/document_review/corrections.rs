@@ -209,11 +209,27 @@ fn a_correction_requires_both_its_native_and_reviewed_targets() -> Result<()> {
 
 #[test]
 fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<()> {
+    check_upgrade(false)
+}
+
+#[test]
+fn a_missing_scan_cannot_make_a_new_occurrence_match_the_old_ordinal() -> Result<()> {
+    check_upgrade(true)
+}
+
+fn check_upgrade(remove_first: bool) -> Result<()> {
     let dir = tempdir()?;
     let book = dir.path().join("book");
     let input = dir.path().join("chapter.xhtml");
     let markup = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p><em/><img src="same.png"/></p><p><img src="same.png"/></p><p><img src="same.png"/></p><p><img src="same.png"/></p></body></html>"#;
-    fs::write(&input, markup)?;
+    let first = dir.path().join("first.png");
+    let markup = if remove_first {
+        fs::write(&first, SCAN)?;
+        markup.replacen("same.png", "first.png", 1)
+    } else {
+        markup.to_owned()
+    };
+    fs::write(&input, &markup)?;
     fs::write(dir.path().join("same.png"), SCAN)?;
     import(&input, &book, 1, None)?;
     let path = book.join("sources/extraction");
@@ -221,7 +237,7 @@ fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<
     let page = &mut old.pages[0];
     // Recreate the previous reader's tree from exactly the same bytes. It let
     // the HTML parser handle <em/> and duplicate the formatting element.
-    let legacy: Vec<_> = scraper::Html::parse_document(markup)
+    let legacy: Vec<_> = scraper::Html::parse_document(&markup)
         .root_element()
         .descendants()
         .enumerate()
@@ -245,6 +261,7 @@ fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<
         ))?);
         region.id = format!("{}-ocr-{key}", image.id);
     }
+    let page_id = page.illustrations[2].id.clone();
     let reading = json!({"source_digest":old.source_digest,"region_id":page.review_regions[2].id,
         "method":"Read the third occurrence","reviewer":"Reader","disposition":"transcribed",
         "transcription":"Third sign"});
@@ -255,10 +272,23 @@ fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<
             .resolution
             .is_some()
     );
+    if remove_first {
+        fs::remove_file(first)?;
+    }
     import(&input, &book, 1, None)?;
     let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
     let updated = &current.pages[0];
     assert_eq!(updated.review_regions.len(), 4);
+    assert_eq!(updated.image_positions.len(), 4);
+    if remove_first {
+        // Both the decoded ordinal and the old element now match picture four.
+        assert_eq!(updated.illustrations.len(), 3);
+        assert_eq!(updated.image_positions[3].evidence_id, page_id);
+        assert_eq!(
+            updated.illustrations[2].locator,
+            old.pages[0].illustrations[2].locator
+        );
+    }
     assert!(
         updated
             .review_regions
@@ -267,6 +297,10 @@ fn an_upgrade_cannot_move_a_review_to_another_copy_of_the_same_scan() -> Result<
     );
     assert!(updated.spans.is_empty());
     assert!(apply(&book, &reading).is_err());
+    assert_eq!(
+        builder_store::current::<builder_io::SourceIndex>(&path)?.0,
+        before
+    );
     import(&input, &book, 1, None)?;
     assert_eq!(
         builder_store::current::<builder_io::SourceIndex>(&path)?.0,
