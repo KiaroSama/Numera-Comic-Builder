@@ -255,3 +255,100 @@ fn paired_picture_separators_keep_literal_spaces_but_ignore_file_line_breaks() -
     }
     Ok(())
 }
+
+#[test]
+fn hidden_and_deleted_pictures_do_not_move_the_visible_review() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("chapter.rtf");
+    let project = dir.path().join("book");
+    let receipt = dir.path().join("receipt.json");
+    let picture = hex_picture();
+    let input = format!(r"{{\rtf1 A{{\v {picture}\page Draft}}{{\deleted {picture}}}B{picture}C}}");
+    fs::write(&file, &input)?;
+    import(&file, &project, 1, None)?;
+    let index = inspect(&project)?;
+    let page = &index.pages[0];
+    assert_eq!(index.total_pages, 1);
+    assert_eq!(page.review_regions.len(), 1);
+    assert_eq!(page.illustrations.len(), 1);
+    assert_eq!(page.image_positions[0].preceding_spans, 1);
+    assert_eq!(
+        page.illustrations[0].locator["byte_range"][0],
+        json!(input.rfind(r"\pict").unwrap() + 5)
+    );
+    assert_eq!(
+        fs::read(project.join(&index.original_path))?,
+        input.as_bytes()
+    );
+    let mut reading = json!({"source_digest":index.source_digest,"region_id":"p000001-r0001",
+        "reviewer":"Reader","method":"Visual reading","disposition":"transcribed",
+        "additional_text":true,"transcription":"Caption"});
+    fs::write(&receipt, serde_json::to_vec(&reading)?)?;
+    assert!(apply_ocr(&project, &receipt).is_err());
+    reading["region_id"] = json!(page.review_regions[0].id);
+    fs::write(&receipt, serde_json::to_vec(&reading)?)?;
+    apply_ocr(&project, &receipt)?;
+    import(&file, &project, 1, None)?;
+    apply_ocr(&project, &receipt)?;
+    let reviewed = inspect(&project)?;
+    assert_eq!(
+        reviewed.pages[0]
+            .spans
+            .iter()
+            .map(|s| s.transcription.as_str())
+            .collect::<Vec<_>>(),
+        ["AB", "Caption", "C"]
+    );
+    Ok(())
+}
+
+#[test]
+fn rtf_upgrade_reopens_a_replacement_if_its_target_has_changed() -> Result<()> {
+    for changed in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("chapter.rtf");
+        let book = dir.path().join("book");
+        fs::write(
+            &file,
+            format!(r"{{\rtf1 A{{\v Old}}B{}\par C}}", hex_picture()),
+        )?;
+        import(&file, &book, 1, None)?;
+        let path = book.join("sources/extraction");
+        let (revision, mut old) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &mut old.pages[0];
+        let old_text = if changed { "AOldB" } else { "AB" };
+        page.spans[0].transcription = old_text.into();
+        page.spans[0].digest = builder_store::digest(old_text.as_bytes());
+        let region = &mut page.review_regions[0];
+        region.id = "p000001-r0001".into();
+        let receipt = dir.path().join("old.json");
+        fs::write(
+            &receipt,
+            serde_json::to_vec(
+                &json!({"source_digest":old.source_digest,"region_id":region.id,
+            "reviewer":"Reader","method":"Compare caption","disposition":"transcribed",
+            "transcription":"Corrected","replaces_span_ids":[page.spans[0].id]}),
+            )?,
+        )?;
+        builder_store::publish(&path, &old, Some(&revision))?;
+        apply_ocr(&book, &receipt)?;
+        import(&file, &book, 1, None)?;
+        let (before, current) = builder_store::current::<builder_io::SourceIndex>(&path)?;
+        let page = &current.pages[0];
+        assert_eq!(page.review_regions[0].resolution.is_some(), !changed);
+        assert_eq!(
+            page.spans
+                .iter()
+                .map(|s| s.reading_text.as_deref().unwrap_or(&s.transcription))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            [if changed { "AB" } else { "Corrected" }, "C"]
+        );
+        assert_eq!(apply_ocr(&book, &receipt).is_err(), changed);
+        assert_eq!(
+            builder_store::current::<builder_io::SourceIndex>(&path)?.0,
+            before
+        );
+    }
+    Ok(())
+}

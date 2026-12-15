@@ -253,3 +253,5 @@ jobs:
         run: bash .github/scripts/test-interrupted-install.sh --mounted-bin
       - name: Verify saved corrections after losing unrelated and dependent scan files
         run: bash .github/scripts/test-correction-chain.sh
+      - name: Verify visible RTF and portable scan ordering with the staged CLI
+        run: bash .github/scripts/test-portable-intake.sh

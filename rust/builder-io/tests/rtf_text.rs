@@ -71,3 +71,49 @@ fn unicode_alternatives_step_over_escaped_and_counted_fallback_bytes() -> Result
     assert_eq!(text, [vec!["😀Z"], vec!["only"]]);
     Ok(())
 }
+
+#[test]
+fn hidden_runs_obey_group_scope_and_do_not_add_words_or_pages() -> Result<()> {
+    let text=pages(br"{\rtf1\ansi A{\v draft{\b secret}\tab\'e9\u233?\page{\v0 B}more}\v C\pard hidden\plain D{\header\v0 Hidden header}E\page F}")?;
+    assert_eq!(text, [vec!["ABDE"], vec!["F"]]);
+    Ok(())
+}
+
+#[test]
+fn deleted_and_moved_text_do_not_duplicate_the_final_reading() -> Result<()> {
+    let text=pages(br"{\rtf1 A{\deleted Old\par text\page{\v0 inner}}{\revised B}{\mvf before}{\mvt C}\deleted D\deleted0 E{\v hidden\deleted0 hidden too}F}")?;
+    assert_eq!(text, [vec!["ABCEF"]]);
+    Ok(())
+}
+
+#[test]
+fn table_and_section_ends_keep_adjacent_words_apart() -> Result<()> {
+    let text=pages(br"{\rtf1\trowd\cellx100\cellx200\intbl Name\cell Place\cell\row\pard Ana\nestcell Tokyo\nestcell\nestrow\pard One\sect Two\column Three}")?;
+    assert_eq!(
+        text,
+        [vec!["Name", "Place", "Ana", "Tokyo", "One", "Two\nThree"]]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_escaped_physical_line_is_a_paragraph_and_bare_wrapping_is_invisible() -> Result<()> {
+    let text = pages(b"{\\rtf1 Wrapped\r\nword\\\r\nNext\\\nThird\\\rLast}")?;
+    assert_eq!(text, [vec!["Wrappedword", "Next", "Third", "Last"]]);
+    Ok(())
+}
+
+#[test]
+fn joiners_direction_marks_and_spaces_survive_with_unicode_fallbacks() -> Result<()> {
+    let text=pages(br"{\rtf1\ansi\uc1 \rtlmark\u1605?\u1740?\zwnj\u1585?\u1608?\u1605?\ltrmark\par A\zwj B\zwbo C\zwnbo D\par A\emspace B\enspace C\qmspace D\par A\u8204\zwnj B}")?;
+    assert_eq!(
+        text,
+        [vec![
+            "\u{200f}می‌روم\u{200e}",
+            "A\u{200d}B\u{200b}C\u{2060}D",
+            "A\u{2003}B\u{2002}C\u{2005}D",
+            "A\u{200c}B"
+        ]]
+    );
+    Ok(())
+}
