@@ -93,17 +93,19 @@ pub(super) fn stage(input: &Path, out: &Path, asset: &str, digest: &str) -> Resu
     let dir = checked_dir(out, "assets/originals")?;
     let mut copy = NamedTempFile::new_in(&dir)?;
     let n = io::copy(&mut stream.take(ENCODED_LIMIT + 1), &mut copy)?;
+    let actual_digest = file_sha(copy.path())?;
     ensure!(
-        n <= ENCODED_LIMIT && file_sha(copy.path())? == digest,
+        n <= ENCODED_LIMIT && actual_digest == digest,
         "Original image digest/size mismatch for {asset}"
     );
     let reference = format!("assets/originals/{digest}.{extension}");
-    let original_path = out.join(&reference);
-    keep(copy, &original_path, digest)?;
+    let original_path = dir.join(format!("{actual_digest}.{extension}"));
     if format == ImageFormat::Png {
-        let mut decoder = png::Decoder::new(BufReader::new(File::open(&original_path)?));
+        // Read the validated temporary file before publishing a permanent name.
+        let mut decoder = png::Decoder::new(BufReader::new(copy.reopen()?));
         let info = decoder.read_header_info()?;
         positive_dimensions(info.width, info.height)?;
+        keep(copy, &original_path, digest)?;
         return Ok(Source {
             path: original_path,
             reference: reference.clone(),
@@ -116,7 +118,8 @@ pub(super) fn stage(input: &Path, out: &Path, asset: &str, digest: &str) -> Resu
             icc_policy: "original_png_preserved",
         });
     }
-    let (decoded, icc_policy) = decode(&original_path, format)?;
+    let (decoded, icc_policy) = decode(copy.path(), format)?;
+    keep(copy, &original_path, digest)?;
     let dir = checked_dir(out, "assets/working")?;
     let tmp = NamedTempFile::new_in(&dir)?;
     decoded.save(tmp.path())?;

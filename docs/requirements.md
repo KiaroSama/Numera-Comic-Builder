@@ -7,7 +7,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | ID | Implementation and scope |
 | --- | --- |
 | R01 | The first-party runtime is a Rust CLI. It has project commands, file logging and portable installation. Windows and Linux x64/arm64 execution require results from the respective runners. |
-| R02 | Twelve package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
+| R02 | Thirteen package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
 | R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
 | R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
 | R05 | The planner supports a variable-length book, audits selected source span IDs, and prepares whole-page or per-panel image jobs from the layout. Correct characterization, event coverage and a faithful translation require editorial review. |

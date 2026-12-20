@@ -37,11 +37,15 @@ jobs:
           [[ "$GITHUB_REF_TYPE" == tag && "$CI_RUN" =~ ^[1-9][0-9]*$ ]]
           case "$GITHUB_REF_NAME" in
             v0.1.0) channel=trial ;;
-            v0.1.1|v1.0.0) channel=stable ;;
+            2.0) channel=stable ;;
             *) echo 'Dispatch on an explicitly supported release tag.' >&2; exit 1 ;;
           esac
           version="$(jq -er .version plugin.json)"
-          test "$GITHUB_REF_NAME" = "v$version"
+          if [[ "$channel" == stable ]]; then
+            test "$version" = "2.0.0"
+          else
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
           test "$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p;}' Cargo.toml)" = "$version"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" | jq -e \
             --arg sha "$GITHUB_SHA" --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" \
@@ -54,7 +58,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/environments/numera-signing" | jq -e \
               '.deployment_branch_policy.custom_branch_policies==true and any(.protection_rules[]; .type=="required_reviewers" and (.reviewers|length)>0)'
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/environments/numera-signing/deployment-branch-policies?per_page=100" | jq -e \
-              --arg tag "$GITHUB_REF_NAME" 'any(.[].branch_policies[]; .type=="tag" and .name==$tag) and all(.[].branch_policies[]; .type=="tag" and (.name=="v0.1.1" or .name=="v1.0.0"))'
+              --arg tag "$GITHUB_REF_NAME" 'any(.[].branch_policies[]; .type=="tag" and .name==$tag) and all(.[].branch_policies[]; .type=="tag" and .name==$tag)'
           fi
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"

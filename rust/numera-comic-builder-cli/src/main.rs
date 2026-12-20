@@ -41,12 +41,18 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
         }
         Command::Mcp { .. } => unreachable!("Handled by the stdio entrypoint"),
         Command::Doctor => {
-            #[cfg(feature = "gpu")]
-            let gpu = builder_gpu::doctor();
-            #[cfg(not(feature = "gpu"))]
-            let gpu = json!({"status":"feature_disabled","selected":"cpu"});
+            let gpu = if cli.device == "cpu" {
+                json!({"selected":"cpu","probed":false,"cpu_reference":true,"remote_generation_accelerated":false})
+            } else {
+                let report = builder_gpu::doctor();
+                if cli.device == "gpu" && report["hardware_compute_candidate"] != true {
+                    return Err(builder_gpu::DeviceFailure::Unavailable.into());
+                }
+                report
+            };
             json!({
                 "version": env!("CARGO_PKG_VERSION"),
+                "logo_sha256": builder_render::raster::sha(include_bytes!("../../../docs/brand/Logo.png")),
                 "publisher": env!("CARGO_PKG_AUTHORS"),
                 "source_repository": env!("CARGO_PKG_REPOSITORY"),
                 "source_commit": option_env!("NUMERA_SOURCE_COMMIT"),
@@ -232,30 +238,14 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             clean,
             lettered,
             mask,
-            device,
         } => {
-            #[cfg(feature = "gpu")]
-            {
-                let report = builder_gpu::check_page(&clean, &lettered, &mask, &device)?;
-                let status = if report["valid"] == true {
-                    Status::Complete
-                } else {
-                    Status::Validation
-                };
-                return Ok((report, status));
-            }
-            #[cfg(not(feature = "gpu"))]
-            {
-                let _ = (clean, lettered, mask);
-                anyhow::ensure!(
-                    ["gpu", "auto", "cpu"].contains(&device.as_str()),
-                    "Invalid device selection"
-                );
-                return Ok((
-                    json!({"status":"blocked_capability","reason":"Device comparison requires a build with the gpu feature. The verify command includes the CPU reference check."}),
-                    Status::Capability,
-                ));
-            }
+            let report = builder_gpu::check_page(&clean, &lettered, &mask, &cli.device)?;
+            let status = if report["valid"] == true {
+                Status::Complete
+            } else {
+                Status::Validation
+            };
+            return Ok((report, status));
         }
     };
     Ok((value, Status::Complete))

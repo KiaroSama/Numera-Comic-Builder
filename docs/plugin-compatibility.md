@@ -14,9 +14,13 @@ Every route keeps the [English Humanizer guide](../skills/numera-comic-builder/r
 
 Keep the [portable executable](#portable-installation) available for the steps that call the CLI. Configure the [optional MCP server](getting-started.md#run-from-an-agent-or-script) separately. Check image tools and model access in the session where you plan to render.
 
+## Copilot shortcuts
+
+The eight shortcuts under `com.github.copilot/commands/` mirror `commands/`. The verifier checks each pair byte for byte. Use the root Copilot plugin manifest to discover the five skills. If your host reads only skills, invoke the skill and use the corresponding CLI command.
+
 ## Host discovery
 
-The 0.1.1 checkout includes 15 JSON files covering 12 formats and their marketplaces. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
+The 2.0.0 checkout includes 16 JSON files and one YAML manifest covering 13 formats and their marketplaces. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
 
 | Format | Files under the package root | How to load |
 | --- | --- | --- |
@@ -28,7 +32,8 @@ The 0.1.1 checkout includes 15 JSON files covering 12 formats and their marketpl
 | GitHub Copilot CLI | `.copilot-plugin/plugin.json` | Import the plugin directory in Copilot CLI. Check VS Code Copilot separately with [project skills](#project-skills). |
 | Devin | `.devin-plugin/plugin.json` | Use the Devin plugin importer or copy the skill folders manually. |
 | Kimi Code | `.kimi-plugin/plugin.json` | Import the local plugin or copy the skill folders manually. |
-| Muse | `.muse-plugin/plugin.json`, `.agents/plugins/marketplace.json` | Run `muse plugins validate .` at the package root. Muse can also [read the shared Codex catalog](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/marketplaces-and-updates/). |
+| Hermes | `.hermes-plugin/plugin.yaml` | The manifest declares five skills and no executable hooks. Use the [project installer](../.hermes-plugin/INSTALL.md) to place the skills. |
+| Muse | `.muse-plugin/plugin.json`, `.muse-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | Run `muse plugins validate .` at the package root. Muse can also [read the shared Codex catalog](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/marketplaces-and-updates/). |
 | OpenCode | `.opencode/opencode.json` | Start OpenCode in the package root. See [OpenCode setup](../.opencode/INSTALL.md). |
 | Pi | `package.json` | Use the [local Pi package](../.pi/extensions/INSTALL.md) in a trusted project. |
 | Gemini CLI | `gemini-extension.json` | Point the extension importer at the package root. |
@@ -89,7 +94,7 @@ The following local checks used isolated Linux x86_64 profiles and the packaged 
 | Client | Check |
 | --- | --- |
 | Codex CLI 0.172.0-alpha.2 | Installed from the local marketplace. The app server returned all five skills on `skills/list`. |
-| Copilot CLI 1.0.125 | `copilot --plugin-dir . plugin list --json` listed the enabled external plugin at version 0.1.1. |
+| Copilot CLI 1.0.125 | `copilot --plugin-dir . plugin list --json` listed the enabled external plugin at version 2.0.0. |
 | Gemini CLI 0.73.0 | Validated and linked the extension in a trusted test workspace. All five names appeared as enabled in `gemini skills list --all`. |
 | OpenCode 1.19.6 | `opencode debug skill` listed all five names from the package root. |
 | Pi 1.10.0 | The SDK resource loader read the local package and returned five names without diagnostics. |

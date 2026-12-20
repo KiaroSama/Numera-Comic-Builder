@@ -8,8 +8,12 @@ export FIXTURE_STATE="$root/state" GITHUB_REPOSITORY=sample/comic GITHUB_SERVER_
 export GITHUB_SHA=1111111111111111111111111111111111111111 RELEASE_TAG=v0.1.0 CHANNEL=trial ASSET_ID=111 CI_RUN=123
 export DEFAULT_BRANCH=main GITHUB_REF_NAME=$RELEASE_TAG
 mkdir -p "$root/bin" "$FIXTURE_STATE/asset" "$root/dist" "$root/new"
-install -m 755 "$scripts/tests/release-gh.sh" "$root/bin/gh"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$root/bin/sleep"; chmod 755 "$root/bin/sleep"
+cp "$scripts/tests/release-gh.sh" "$root/bin/gh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$root/bin/sleep"
+for tool in "$root/bin/gh" "$root/bin/sleep"; do
+  if [[ ! -x "$tool" ]]; then chmod 755 "$tool"; fi
+  [[ -x "$tool" ]]
+done
 export PATH="$root/bin:$PATH"
 printf '%s\n' "$GITHUB_SHA" > "$FIXTURE_STATE/tag"
 echo 100 > "$FIXTURE_STATE/next"; touch "$FIXTURE_STATE/writes"
@@ -31,16 +35,16 @@ publisher() { bash "$scripts/release-publish.sh" "$1"; }
 check_files() { bash -c 'set -euo pipefail; source "$1"; verify_directory "$2"' _ "$scripts/release-files.sh" "$1"; }
 
 [[ $(release_names | sort -u | wc -l) == 6 ]]
-[[ $(CHANNEL=stable RELEASE_TAG=v0.1.1 release_names | sort -u | wc -l) == 14 ]]
+[[ $(CHANNEL=stable RELEASE_TAG=2.0 release_names | sort -u | wc -l) == 14 ]]
 mkdir "$root/native"
 for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
   bin=numera-comic-builder; suffix=tar.gz
   if [[ $target == *windows* ]]; then bin+=.exe; suffix=zip; fi
   mkdir "$root/native/binary-$target"; echo fixture > "$root/native/binary-$target/$bin"
-  printf '%s\n' "numera-comic-builder-v0.1.1-$target.$suffix" "numera-comic-builder-v0.1.1-$target.$suffix.sig"
+  printf '%s\n' "numera-comic-builder-2.0-$target.$suffix" "numera-comic-builder-2.0-$target.$suffix.sig"
 done > "$root/stable-names"
 printf '%s\n' SHA256SUMS SHA256SUMS.sig dependencies.spdx.json publisher.json publisher-cert.pem publisher-key.pem >> "$root/stable-names"
-cmp <(LC_ALL=C sort "$root/stable-names") <(CHANNEL=stable RELEASE_TAG=v0.1.1 release_names | LC_ALL=C sort)
+cmp <(LC_ALL=C sort "$root/stable-names") <(CHANNEL=stable RELEASE_TAG=2.0 release_names | LC_ALL=C sort)
 check_native() { bash -c 'set -euo pipefail; source "$1"; verify_ci_artifacts "$2"' _ "$scripts/release-files.sh" "$root/native"; }
 check_native; mkdir "$root/native/binary-extra"; expect_failure check_native; rmdir "$root/native/binary-extra"
 mv "$root/native/binary-aarch64-unknown-linux-gnu" "$root/away"; expect_failure check_native
@@ -51,10 +55,10 @@ echo 'PASS the complete four native artifacts and all fourteen signed-release fi
 mkdir "$root/public"
 fingerprint=$(printf 'a%.0s' {1..64}); export CERTIFICATE_SHA256=${fingerprint^^}
 jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg ci "$CI_RUN" --arg fp "$fingerprint" \
-  '{schema_version:1,product:"Numera Comic Builder",publisher:"sample",repository:$repo,version:"0.1.1",tag:"v0.1.1",
+  '{schema_version:1,product:"Numera Comic Builder",publisher:"sample",repository:$repo,version:"2.0.0",tag:"2.0",
     commit:$sha,ci_run_id:$ci,certificate_sha256:$fp}' > "$root/identity"
 cp "$root/identity" "$root/public/publisher.json"
-check_publisher() { RELEASE_TAG=v0.1.1 bash -c 'set -euo pipefail; source "$1"; verify_publisher "$2" "$3"' _ "$scripts/release-files.sh" "$root/public" "$1"; }
+check_publisher() { RELEASE_TAG=2.0 bash -c 'set -euo pipefail; source "$1"; verify_publisher "$2" "$3"' _ "$scripts/release-files.sh" "$root/public" "$1"; }
 check_publisher "$fingerprint"; expect_failure check_publisher "$(printf 'b%.0s' {1..64})"
 for field in schema_version product publisher repository version tag commit ci_run_id certificate_sha256; do
   jq --arg field "$field" '.[$field]="different"' "$root/identity" > "$root/public/publisher.json"
@@ -79,6 +83,8 @@ Rust workspace (linux-x64)
 Rust workspace (linux-arm64)
 Build portable executable (windows-x64)
 Offline CLI acceptance
+Workspace function coverage
+Publish coverage badge
 JOBS
 jq -Rn '[{jobs:[inputs|{name:.,conclusion:"success"}]}]' < "$root/jobs" > "$root/good-jobs"
 jq -e -f "$scripts/release-ci-jobs.jq" "$root/good-jobs" > /dev/null
@@ -86,7 +92,7 @@ for changed in '.[0].jobs|=.[1:]' '.[0].jobs+=[.[0].jobs[0]]' '.[0].jobs[0].conc
   jq "$changed" "$root/good-jobs" > "$root/changed-jobs"
   expect_failure jq -e -f "$scripts/release-ci-jobs.jq" "$root/changed-jobs"
 done
-echo 'PASS the precise sixteen current CI jobs, with missing, duplicate and skipped controls'
+echo 'PASS the precise eighteen current CI jobs, with missing, duplicate and skipped controls'
 make_trial "$root/dist" original
 make_trial "$root/new" retry
 check_files "$root/dist"

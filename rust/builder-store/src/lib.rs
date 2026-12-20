@@ -106,11 +106,22 @@ pub fn current<T: DeserializeOwned>(dir: &Path) -> Result<(String, T)> {
     let pointer: Pointer = serde_json::from_slice(
         &fs::read(dir.join("current.json")).context("No published revision")?,
     )?;
-    ensure!(valid_digest(&pointer.revision), "Invalid revision digest");
-    let data = fs::read(
-        dir.join("revisions")
-            .join(format!("{}.json", pointer.revision)),
-    )?;
+    let mut key = [0_u8; 32];
+    hex::decode_to_slice(&pointer.revision, &mut key).context("Invalid revision digest")?;
+    ensure!(
+        hex::encode(key) == pointer.revision,
+        "Invalid revision digest"
+    );
+    let revision = dir
+        .join("revisions")
+        .join(format!("{}.json", hex::encode(key)));
+    let resolved = revision.canonicalize()?;
+    ensure!(
+        resolved.parent() == Some(dir.canonicalize()?.join("revisions").as_path())
+            && !revision.is_symlink(),
+        "Revision path leaves the revision store"
+    );
+    let data = fs::read(resolved)?;
     ensure!(
         digest(&data) == pointer.revision,
         "Revision failed integrity verification"
@@ -157,6 +168,20 @@ pub fn publish<T: Serialize>(dir: &Path, value: &T, expected: Option<&str>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn revisions_do_not_follow_external_links() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let root = base.path().join("index");
+        let key = publish(&root, &"first", None)?;
+        let path = root.join("revisions").join(format!("{key}.json"));
+        let external = base.path().join("external.json");
+        fs::rename(&path, &external)?;
+        std::os::unix::fs::symlink(external, path)?;
+        assert!(current::<String>(&root).is_err());
+        Ok(())
+    }
+
     #[test]
     fn revisions_reject_stale_edits_and_corruption() -> Result<()> {
         let tmp = tempfile::tempdir()?;

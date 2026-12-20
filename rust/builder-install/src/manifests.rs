@@ -106,6 +106,16 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
         (".devin-plugin/plugin.json".into(), native),
         (".kimi-plugin/plugin.json".into(), directory),
         (".muse-plugin/plugin.json".into(), muse),
+        (".muse-plugin/marketplace.json".into(), catalog.clone()),
+        (
+            ".hermes-plugin/plugin.yaml".into(),
+            json!({
+                "name":meta.name, "version":meta.version, "description":meta.description,
+                "author":meta.author, "repository":meta.repository, "label":meta.title,
+                "kind":"standalone","homepage":meta.repository,"provides_skills":meta.skills,
+                "provides_hooks":[], "provides_tools":[]
+            }),
+        ),
         (".cursor-plugin/marketplace.json".into(), catalog),
         (".opencode/opencode.json".into(), opencode),
         ("gemini-extension.json".into(), summary),
@@ -184,6 +194,16 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
             files.contains(&format!("commands/{command}.md")),
             "Missing command {command}"
         );
+        let shortcut = format!("com.github.copilot/commands/{command}.md");
+        ensure!(
+            files.contains(&shortcut)
+                && fs::read(crate::contained_file(root, &shortcut)?)?
+                    == fs::read(crate::contained_file(
+                        root,
+                        &format!("commands/{command}.md")
+                    )?)?,
+            "Copilot command differs from the canonical command: {command}"
+        );
     }
     for skill in SKILLS {
         let path = format!("skills/{skill}/SKILL.md");
@@ -216,6 +236,7 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
         "opencode",
         "pi",
         "gemini",
+        "hermes",
     ];
     Ok(
         json!({"version":env!("CARGO_PKG_VERSION"),"families":formats.len(),"formats":formats,"manifests":manifests.len(),"skills":SKILLS,"listed_files":files.len(),"evidence":"static_manifest_verification"}),

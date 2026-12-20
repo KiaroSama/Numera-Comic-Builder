@@ -73,6 +73,7 @@ pub(crate) struct Hardware {
     input: Buffer,
     counts: Buffer,
     readback: Buffer,
+    staging: Vec<u8>,
     pub info: Value,
 }
 impl Hardware {
@@ -161,13 +162,15 @@ impl Hardware {
             input,
             counts,
             readback,
+            staging: Vec::with_capacity(4 + 20 * TILE_PIXELS),
             info: details(adapter),
         })
     }
-    pub fn count(&self, tile: &[Pixel]) -> Result<Counts> {
+    pub fn count(&mut self, tile: &[Pixel]) -> Result<Counts> {
         let n = u32::try_from(tile.len())?;
         ensure!(n > 0 && tile.len() <= TILE_PIXELS, "Bad compute tile size");
-        let mut input = Vec::with_capacity(4 + 20 * tile.len());
+        let input = &mut self.staging;
+        input.clear();
         input.extend_from_slice(&n.to_le_bytes());
         for pixel in tile {
             for word in pixel.0 {
@@ -175,7 +178,7 @@ impl Hardware {
             }
         }
         let submission = checked(&self.device, || {
-            self.queue.write_buffer(&self.input, 0, &input);
+            self.queue.write_buffer(&self.input, 0, input);
             self.queue.write_buffer(
                 &self.counts,
                 0,

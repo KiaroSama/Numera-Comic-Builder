@@ -59,3 +59,7 @@ numera-comic-builder export --kind editable --output editable.zip
 ```
 
 Use the actual reviewer's ID and decision. Open both PDFs and check the ZIP for the composition, fonts, original art, masks and text maps. To revise one line, run `numera-comic-builder text set --manifest composition.json --page p1 --region voice --text "Hear that?"`. Recompose from the same master, verify the new revision and obtain a fresh review before replacing the exports.
+
+## Acting review
+
+Check the unlettered page beside the proof. Move a balloon if it hides a gaze target, a change of grip or a reaction. Preserve the empty interval around a silent beat.

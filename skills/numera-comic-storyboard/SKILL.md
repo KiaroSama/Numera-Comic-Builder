@@ -7,6 +7,22 @@ description: Use when an imported novel or comic script needs a storyboard, a so
 
 Turn an imported source range into an editable page and panel plan. Start with the private book project and its selected physical pages. Save the plan and its native coverage report there.
 
+## Direct a change the reader can see
+
+For each important turn, record what the character expects, what interrupts it and what the character does next. Give each panel a job. In a quiet conversation a delayed glance or a hand that stops halfway can carry the turn. In an impact sequence, show the cause before the recoil. Let the strongest beat take more space. Reserve a silent panel when the reader needs time to notice a change.
+
+Put visible details into each shot’s `visual_checks`. Use `expression` for eye direction, lids, brow tension and mouth shape. Use `posture` for balance, shoulders, grip and weight. Connect them in an `acting_beat` so the reviewer must locate the change on the returned artwork. Example for a failed attempt:
+
+```json
+[
+  {"kind":"expression","note":"Her eyes leave the snapped string and meet the other player's gaze."},
+  {"kind":"posture","note":"Her bow hand drops but her chin still holds the violin."},
+  {"kind":"acting_beat","note":"She starts to apologize, catches the answering nod and raises the bow again."}
+]
+```
+
+Read the thumbnails in order with all dialogue covered. If the emotional shift disappears, revise the silhouette, framing or timing before lettering. Keep a fixed reference for handedness, prop position, screen direction and light. Check finger count at full size. Request a localized repair if a gesture or an object drifts. Preserve deliberate stillness when the source calls for it.
+
 ## Read the source
 
 Set `NCB` to the installed `numera-comic-builder` executable and `BOOK` to the imported project. Run these shell commands from your working directory.

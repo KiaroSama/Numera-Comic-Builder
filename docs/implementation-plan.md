@@ -175,7 +175,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 **Files:** `skills/`, `commands/`, `config/plugin.json`, [host descriptors and marketplaces](specification.md#161-packaging-families), `install/skill-files.txt`, `rust/builder-install/`, `rust/numera-comic-builder-cli/` and [client setup guides](plugin-compatibility.md).
 
-**Consumes:** Working CLI contracts and references. **Produces:** Twelve plugin formats, five standalone skills for building, storyboarding, cast research, cast renditions and lettering, eight command shortcuts and one Rust CLI with optional MCP service.
+**Consumes:** Working CLI contracts and references. **Produces:** Thirteen plugin formats, five standalone skills for building, storyboarding, cast research, cast renditions and lettering, eight command shortcuts and one Rust CLI with optional MCP service.
 
 - [ ] Use one package metadata source. Keep each descriptor consistent with the host schema and point every format to the same skills.
 - [ ] Write the six-stage/eight-role workflow, honest capability discovery, direct-file guide fallback, review, recovery, and export instructions.
@@ -229,7 +229,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 - [ ] The repository builds from a clean checkout with the pinned Rust toolchain and documented platform prerequisites.
 - [ ] First-party product logic and installation tooling are Rust; no required hidden Python/Node/image-engine runtime exists.
-- [ ] All 12 formats use supported fields and share five authoring skills and one Rust executable. Check that a client lists all five skills independently and that a project copy preserves every reference.
+- [ ] All 13 formats use supported fields and share five authoring skills and one Rust executable. Check that a client lists all five skills independently and that a project copy preserves every reference.
 - [ ] Mandatory source formats preserve originals, order, language evidence, and illustration references.
 - [ ] Full adaptation retains the source coverage ledger; no fixed page cap or budget path silently abridges.
 - [ ] English-only text includes balloons, captions, signs, and on-art SFX; Humanizer preserves source meaning and locked terms.

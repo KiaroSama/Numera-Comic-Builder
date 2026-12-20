@@ -2,3 +2,9 @@
 skills/numera-comic-builder/references/upstream/inkstone/beats.md -text
 skills/numera-comic-builder/references/upstream/storydiffusion/styles.json -text
 skills/numera-comic-builder/references/upstream/tt-automanga/layouts.json -text
+
+# Keep Linux runners and Windows checkouts on the same shell input.
+*.sh text eol=lf
+*.jq text eol=lf
+*.ico binary
+*.png binary

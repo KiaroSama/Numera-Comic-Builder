@@ -7,7 +7,7 @@ The design baseline was prepared on 29 November 2026. It defines what Builder mu
 | Area | Decision in force |
 | --- | --- |
 | Identity and distribution | The product is Numera Comic Builder and its executable is `numera-comic-builder`. The current release workflow targets Windows and Linux, each on x64 and arm64. Platform support and release publication have distinct evidence. [Distribution](release.md) |
-| Client integration | Publish one set of five authoring skills in 12 formats. Clients can also load complete project skill folders. Keep native installation and discovery evidence separate from schema validation. [Host setup](plugin-compatibility.md) |
+| Client integration | Publish one set of five authoring skills in 13 formats. Clients can also load complete project skill folders. Keep native installation and discovery evidence separate from schema validation. [Host setup](plugin-compatibility.md) |
 | Repository and practical acceptance | Complete and verify the native product on the exact source revision first. Exercise the finished binary through its public entry points. Keep real sources, rendered artwork and the book's review records private unless the owner authorizes publication. |
 | Generation | Use the image-generation tool actually available to the host. Record its reported identity and the returned original. Named model adapters in the baseline describe compatible request formats. A built-in host request can use up to five distinct reference images. Split a larger page by panel or declare the missing capacity. |
 | Character references | Accept one, several or six existing reference images. Reuse supplied views from exact originals and fill only missing angles. Preserve matching color, monochrome and drawn sketch renditions with individual hashes and native geometry. The face views are front, three-quarter and profile. The whole-body views are front, side and back. Verify the base identity before commissioning its companion renditions. Show the current cast packet to the human and wait for an explicit decision before story rendering. [Review procedure](getting-started.md#ask-the-human-to-approve-the-cast) |
@@ -73,7 +73,7 @@ The software can prove file, coordinate, revision, and pixel invariants. Literar
 | ID | Required behavior | Owning tasks |
 | --- | --- | --- |
 | R01 | Pure Rust, portable CLI, Windows-first experience and logging | 1, 2, 13, 16 |
-| R02 | Twelve plugin formats, five independently discoverable authoring skills, project skill installation and one Rust runtime | 13, 16 |
+| R02 | Thirteen plugin formats, five independently discoverable authoring skills, project skill installation and one Rust runtime | 13, 16 |
 | R03 | PDF/scans/images/EPUB and common document inputs | 3, 4 |
 | R04 | Language-independent intake, tested FA/EN/JA, English publication text | 4, 5, 9 |
 | R05 | Full adaptation, source coverage, variable page count | 5, 6, 15 |

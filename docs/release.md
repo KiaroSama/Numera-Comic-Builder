@@ -1,8 +1,10 @@
 # Portable releases
 
-The unsigned trial uses tag `v0.1.0`. The first stable release may use `v0.1.1` or `v1.0.0` after the package and all host manifests carry that version. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+The unsigned trial uses tag `v0.1.0`. Stable tag `2.0` corresponds to package version `2.0.0`. The publisher uses a self-signed certificate. Verify the pinned fingerprint independently before trusting downloads. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 
-The `0.1.1` update preserves existing files during portable recovery. Every edition uses the source bytes approved for publication. Image-job planning checks the finished prompt and verified reference images against the provider’s limits.
+The `2.0.0` update preserves existing files during portable recovery. Every edition uses the source bytes approved for publication. Image-job planning checks the finished prompt and verified reference images against the provider’s limits.
+
+The SHA-256 fingerprint of the 2.0 DER publisher certificate is `A32F6793460263A453BE7407F75F94F8B04EBEEFD2EDB318E0A1F4AEACE22720`. A self-signed certificate does not confer public trust. Compare this fingerprint with an independent copy before relying on it.
 
 ## Choose and verify a download
 
@@ -18,7 +20,7 @@ Each archive contains one native binary in `bin/`, the five host packaging forma
 Check the SHA-256 of your download against its line in `SHA256SUMS`. For a signed release, obtain the expected certificate fingerprint from the publisher through a trusted channel. The signed checksum list covers the public `publisher.json`, which identifies the publisher, certificate fingerprint, tag, commit and CI build. The published certificate, detached signatures and GitHub attestations let you verify an archive before opening it. Replace the archive name and fingerprint below. OpenSSL and GitHub CLI are used here for verification.
 
 ```sh
-archive=numera-comic-builder-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+archive=numera-comic-builder-2.0-x86_64-unknown-linux-gnu.tar.gz
 openssl x509 -in publisher-cert.pem -noout -fingerprint -sha256
 # Compare the fingerprint before trusting this key.
 openssl x509 -in publisher-cert.pem -noout -pubkey > verified-publisher.pem
@@ -37,7 +39,7 @@ The release workflow accepts a dispatch on an existing tag. Supply the successfu
 Dispatch after CI has uploaded all four `binary-<target>` artifacts. Each contains the single executable at its root. Use the real run ID returned by GitHub.
 
 ```powershell
-gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref v0.1.1 -f ci_run_id=RUN_ID
+gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref 2.0 -f ci_run_id=RUN_ID
 ```
 
 The trial publishes as a prerelease. Stable signing requires the existing protected environment `numera-signing`, an assigned reviewer, exact deployment tag policies for the chosen stable tag, and the package version on that tag. Both signing jobs use the protected environment and may request separate approvals. The Windows job checks the pinned certificate and uses the Windows SDK `signtool.exe` to sign both executables with an RFC 3161 timestamp. The packaging job verifies detached SHA-256 signatures for every executable, each archive and the checksum list. It also checks that a modified checksum list fails verification.
@@ -67,6 +69,6 @@ Run the following PowerShell 7 block as one command with an authenticated GitHub
 }
 ```
 
-In repository Settings → Environments, protect `numera-signing` with at least one reviewer. Under deployment branches and tags choose selected tags, then allow the literal tag `v0.1.1` or `v1.0.0`. Use the same approved signing identity and custody process as the publisher's reference workflow. Add the non-secret environment variable `NUMERA_CERT_SHA256` as the expected DER certificate SHA-256 in hex, without colons. Add the environment secrets `NUMERA_SIGNING_PFX_BASE64` and `NUMERA_SIGNING_PASSWORD` directly through the account's trusted secret-management process. GitHub scopes environment secrets to their own repository. Do not pass private keys or passwords through a chat or commit. [Reference deployment](https://github.com/KiaroSama/Numera-Emoji-Mapper/deployments/numera-signing)
+In repository Settings → Environments, protect `numera-signing` with at least one reviewer. Under deployment branches and tags choose selected tags, then allow the literal tag `2.0`. Use the same approved signing identity and custody process as the publisher's reference workflow. Add the non-secret environment variable `NUMERA_CERT_SHA256` as the expected DER certificate SHA-256 in hex, without colons. Add the environment secrets `NUMERA_SIGNING_PFX_BASE64` and `NUMERA_SIGNING_PASSWORD` directly through the account's trusted secret-management process. GitHub scopes environment secrets to their own repository. Do not pass private keys or passwords through a chat or commit. [Reference deployment](https://github.com/KiaroSama/Numera-Emoji-Mapper/deployments/numera-signing)
 
 Protect stable tags with an active repository ruleset restricting tag creation, updates and deletion to release maintainers. Configure GitHub Actions to allow the pinned workflow actions and the release job's explicit permissions. Once an app is installed, use an actual pull request to confirm that it ran. Review the real check conclusions and findings before recording a bot or platform as verified.

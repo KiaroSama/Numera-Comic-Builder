@@ -73,7 +73,13 @@ pub fn stage(root: &Path, args: &[String]) -> Result<()> {
                 .is_some_and(|p| p.len() > 1),
         "SPDX inventory contains no dependency packages"
     );
-    let list = fs::read_to_string(root.join("install/skill-files.txt"))?;
+    let list = include_str!("../../install/skill-files.txt");
+    ensure!(
+        fs::read_to_string(root.join("install/skill-files.txt"))?
+            .lines()
+            .eq(list.lines()),
+        "Package inventory changed after xtask was compiled"
+    );
     for name in list
         .lines()
         .map(str::trim)

@@ -33,7 +33,6 @@ impl Status {
         {
             return Self::Unresolved;
         }
-        #[cfg(feature = "gpu")]
         if let Some(reason) = error.downcast_ref::<builder_gpu::DeviceFailure>() {
             return match reason {
                 builder_gpu::DeviceFailure::Unavailable => Self::Capability,

@@ -52,7 +52,7 @@ pub(super) fn keep(file: NamedTempFile, path: &Path, digest: &str) -> Result<()>
         Ok(_) => Ok(()),
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
             ensure!(
-                file_sha(path)? == digest,
+                !path.is_symlink() && file_sha(path)? == digest,
                 "Existing immutable asset is corrupt: {}",
                 path.display()
             );

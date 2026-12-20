@@ -13,6 +13,9 @@ pub struct Cli {
     /// Write compact JSON for commands that return a result.
     #[arg(long, global = true)]
     pub json: bool,
+    /// Select local compute for capability discovery and exact pixel comparison.
+    #[arg(long, global = true, default_value = "auto", value_parser = ["auto", "cpu", "gpu"])]
+    pub device: String,
     #[command(subcommand)]
     pub cmd: Command,
 }
@@ -156,8 +159,6 @@ pub enum Command {
         lettered: PathBuf,
         #[arg(long)]
         mask: PathBuf,
-        #[arg(long, default_value = "auto")]
-        device: String,
     },
     /// Validate the packaged manifests and skill files.
     VerifyPlugins {

@@ -10,7 +10,7 @@ marker="<!-- numera-release $GITHUB_SHA ci=$CI_RUN "
 release_names | LC_ALL=C sort > "$scratch/expected"
 case "$CHANNEL:$RELEASE_TAG" in
   trial:v0.1.0) prerelease=true ;;
-  stable:v0.1.1|stable:v1.0.0) prerelease=false ;;
+  stable:2.0) prerelease=false ;;
   *) exit 1 ;;
 esac
 [[ $ASSET_ID =~ ^[1-9][0-9]*$ && $CI_RUN =~ ^[1-9][0-9]*$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]

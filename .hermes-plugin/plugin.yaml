@@ -1,0 +1,19 @@
+{
+  "name": "numera-comic-builder",
+  "version": "2.0.0",
+  "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+  "author": "KiaroSama",
+  "repository": "https://github.com/KiaroSama/Numera-Comic-Builder",
+  "label": "Numera Comic Builder",
+  "kind": "standalone",
+  "homepage": "https://github.com/KiaroSama/Numera-Comic-Builder",
+  "provides_skills": [
+    "numera-comic-builder",
+    "numera-comic-storyboard",
+    "numera-comic-cast",
+    "numera-comic-cast-renditions",
+    "numera-comic-lettering"
+  ],
+  "provides_hooks": [],
+  "provides_tools": []
+}

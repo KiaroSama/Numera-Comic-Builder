@@ -44,8 +44,10 @@ fn allowed(s: &str) -> bool {
                 | ".cursor-plugin/marketplace.json"
                 | ".devin-plugin/plugin.json"
                 | ".hermes-plugin/INSTALL.md"
+                | ".hermes-plugin/plugin.yaml"
                 | ".kimi-plugin/plugin.json"
                 | ".muse-plugin/plugin.json"
+                | ".muse-plugin/marketplace.json"
                 | ".opencode/INSTALL.md"
                 | ".opencode/opencode.json"
                 | ".pi/extensions/INSTALL.md"
@@ -58,6 +60,7 @@ fn allowed(s: &str) -> bool {
                 | "config/plugin.json"
                 | "docs/release.md"
                 | "docs/architecture.md"
+                | "docs/brand/Logo.png"
                 | "docs/compatibility.md"
                 | "docs/implementation-plan.md"
                 | "docs/performance.md"
@@ -89,6 +92,7 @@ fn allowed(s: &str) -> bool {
             ".agents/plugins/",
             "skills/numera-comic-builder/",
             "commands/",
+            "com.github.copilot/commands/",
             "config/adapters/",
         ]
         .iter()

@@ -1,4 +1,5 @@
 //! Exact verification of published PNG pages, using bounded, independent compute tiles.
+#[cfg(feature = "hardware")]
 mod backend;
 mod read;
 
@@ -69,7 +70,14 @@ fn cpu_count(tile: &[Pixel]) -> Counts {
 
 /// Enumerates adapters and their advertised limits. No benchmark or model job is run.
 pub fn doctor() -> Value {
-    backend::adapter_report()
+    #[cfg(feature = "hardware")]
+    {
+        backend::adapter_report()
+    }
+    #[cfg(not(feature = "hardware"))]
+    {
+        json!({"selected":"cpu","status":"feature_disabled","hardware_compute_candidate":false,"cpu_reference":true,"probed":false})
+    }
 }
 
 /// Checks each original decoded sample, including invisible color under transparent pixels.
@@ -82,7 +90,20 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
     );
     let started = Instant::now();
     let mut pages = read::Pages::open(clean, lettered, mask)?;
+    #[cfg(not(feature = "hardware"))]
+    let (fallback, adapter, gpu_tiles) = {
+        if device == "gpu" {
+            return Err(DeviceFailure::Unavailable.into());
+        }
+        (
+            (device == "auto").then_some("Hardware support is disabled in this build."),
+            Value::Null,
+            0u64,
+        )
+    };
+    #[cfg(feature = "hardware")]
     let mut fallback = None;
+    #[cfg(feature = "hardware")]
     let mut hardware = if device == "cpu" {
         None
     } else {
@@ -95,12 +116,17 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
             Err(e) => return Err(e.context(DeviceFailure::Unavailable)),
         }
     };
+    #[cfg(feature = "hardware")]
     let adapter = hardware.as_ref().map(|g| g.info.clone());
     let (mut offset, mut changed, mut outside, mut covered) = (0u64, 0u64, 0u64, 0u64);
+    #[cfg(feature = "hardware")]
     let (mut cpu_tiles, mut gpu_tiles) = (0u64, 0u64);
+    #[cfg(not(feature = "hardware"))]
+    let mut cpu_tiles = 0u64;
     let mut first = None;
     pages.scan(|tile| {
-        let result = if let Some(gpu) = &hardware {
+#[cfg(feature = "hardware")]
+        let result = if let Some(gpu) = &mut hardware {
             match gpu.count(tile) {
                 Ok(counts) => {
                     gpu_tiles += 1;
@@ -117,6 +143,11 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
                 Err(e) => return Err(e.context(DeviceFailure::Comparison)),
             }
         } else {
+            cpu_tiles += 1;
+            cpu_count(tile)
+        };
+#[cfg(not(feature = "hardware"))]
+        let result = {
             cpu_tiles += 1;
             cpu_count(tile)
         };

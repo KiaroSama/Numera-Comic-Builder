@@ -52,3 +52,7 @@ ncb cast list
 ```
 
 A different reviewer opens all three stored PNGs and inspects each crop for identity, pose, state, palette and actual sketch work. Write `decision.json` with `project_id`, `cast_id`, `revision`, the returned `sheet_sha256`, `reviewer_id`, `decision` (`accept` or `reject`), concrete visual `notes`, and `reviewed_renditions=["color","monochrome","sketch"]` for acceptance. A failed comparison needs a rejection and a new revision. Preserve all three files and provenance with the review. Include the current version in the human's `cast approval-packet`. Story artwork waits for the human's explicit decision on that packet.
+
+## Acting review
+
+Check the smallest planned face crop in monochrome. Keep pupils distinct from shadow and preserve the mouth corners. Reject a rendition if tone conversion erases the expression on the approved sheet.

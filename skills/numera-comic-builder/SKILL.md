@@ -9,7 +9,7 @@ Start with a book directory, the source file, the selected physical pages or cha
 
 ## Check the host
 
-Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 0.1.1 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
+Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 2.0.0 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
 
 ## Start or resume a book
 
@@ -35,3 +35,7 @@ Use the actual requested range. Read the source worklist, check physical-page or
 Five distinct references fit the built-in host route. After human approval, bind each depicted character's current approved sheet and state. If the native preflight splits a page, submit the returned parts and their own references. Inspect accepted art for the specified identity, scene action and reading order. Let the actual request and result receipts determine what can be reused. [Story and style](references/story-and-style.md)
 
 Use `plan --manifest` to audit the adaptation. Use `build --manifest` when the reviewed composition manifest is ready. Check `resume`, the paired page proof and current editorial approval before export. Tell the reader which range was covered and which files were delivered. [Review and exports](references/review-and-exports.md)
+
+## Acting review
+
+Before approving a page, hide the lettering. Check whether a reader can identify the trigger, the reaction and the changed intent. Ask for a repair when consecutive faces repeat despite a turn in the source. Preserve the accepted master until the replacement passes review.

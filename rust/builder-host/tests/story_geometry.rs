@@ -448,14 +448,19 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
     );
     r["job_id"] = json!("local-acting");
     r["geometry"]["panels"][1]["visual_checks"] = json!([
+        {"kind":"expression","note":"Her pupils slide right before her head turns."},
+        {"kind":"posture","note":"One shoulder rises to protect her neck."},
         {"kind":"acting_beat","note":"She turns toward the latch after hearing it click."}
     ]);
     prepare(root, &put(root, "req.json", &r)?)?;
     let local = recipe(root, "local-acting", "diffsensei")?;
+    let direction = local["calls"][1]["kwargs"]["prompt"].as_str().unwrap();
+    assert!(direction.contains("Her pupils slide right before her head turns."));
+    assert!(direction.contains("One shoulder rises to protect her neck."));
     assert_eq!(
         local["calls"][1]["kwargs"]["prompt"]
             .as_str()
-            .and_then(|prompt| prompt.lines().nth(1)),
+            .and_then(|prompt| prompt.lines().nth(3)),
         Some(
             "She turns toward the latch after hearing it click. traveller aria. A wool coat. Daylight. Buttoned collar."
         )
@@ -472,7 +477,7 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
     assert_eq!(
         local["argv"].as_array().and_then(|args| args.last()),
         Some(&json!(
-            "Look over one shoulder.\nShe turns toward the latch after hearing it click."
+            "Look over one shoulder.\nHer pupils slide right before her head turns.\nOne shoulder rises to protect her neck.\nShe turns toward the latch after hearing it click."
         ))
     );
     Ok(())

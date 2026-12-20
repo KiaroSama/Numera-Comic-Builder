@@ -139,7 +139,6 @@ fn concurrent_lettering_edits_retain_every_acknowledged_region() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "gpu")]
 #[test]
 fn device_comparison_keeps_evidence_and_returns_validation_failure() -> Result<()> {
     use builder_render::raster::save_mask;
@@ -355,5 +354,19 @@ fn book_verification_classifies_validation_io_and_arguments() -> Result<()> {
     fs::write(&mask, valid_mask)?;
     fs::write(&manifest, valid_manifest)?;
     assert_eq!(invoke(root, &["verify"])?.status.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn cpu_doctor_does_not_enumerate_adapters() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for args in [["doctor", "--device", "cpu"], ["--device", "cpu", "doctor"]] {
+        let output = invoke(temp.path(), &args)?;
+        assert!(output.status.success());
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["device"]["selected"], "cpu");
+        assert_eq!(value["device"]["probed"], false);
+        assert!(value["device"].get("adapters").is_none());
+    }
     Ok(())
 }

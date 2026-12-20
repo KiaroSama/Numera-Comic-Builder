@@ -2,9 +2,13 @@ mod release;
 use anyhow::{Result, bail};
 use std::path::Path;
 fn main() -> Result<()> {
-    let cmd = std::env::args().nth(1).unwrap_or_default();
+    let mut args = std::env::args_os().skip(1).map(|arg| {
+        arg.into_string()
+            .map_err(|_| anyhow::anyhow!("Expected UTF-8 command arguments"))
+    });
+    let cmd = args.next().transpose()?.unwrap_or_default();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let arguments: Vec<String> = std::env::args().skip(2).collect();
+    let arguments: Vec<String> = args.collect::<Result<_>>()?;
     match cmd.as_str() {
         "release-stage" => release::stage(root, &arguments)?,
         "release-licenses" => release::licenses(&arguments)?,

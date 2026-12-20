@@ -77,3 +77,7 @@ Pass the physical base PNG and the following private ledger to the sibling skill
 - Use the six native names `face_front`, `face_three_quarter`, `face_profile`, `body_front`, `body_side`, `body_back`. For each, record its file/hash and measured top-left `[x/W, y/H, width/W, height/H]`. Preserve the same map for the companion renditions.
 
 First, have a separate viewer confirm the base sheet against the original evidence. For a prose-based design, compare the brief and the visible choices with the cited passages. Check the same anatomical side across views, especially the rear hair fastening, asymmetric items and clothing construction. Record the base digest, views, evidence and decision. A wrong or unsupported identity needs a corrected base or an explicit design decision before you commission color or sketch companions. After the rendition skill registers and checks all three physical sheets, show the selected packet to the human for explicit approval before preparing story artwork.
+
+## Acting review
+
+For a recurring lead, compare a restrained reaction with a strong one at the same angle. Keep facial landmarks stable as the eyelids, jaw and shoulder line change. Record any deliberate asymmetry so a later close-up preserves it.

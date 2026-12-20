@@ -264,8 +264,8 @@ fn host_metadata_travels_with_the_portable_installation() -> Result<()> {
     make_release(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &root)?;
     install(&root, &destination, false)?;
     let report = verify_plugins(&destination)?;
-    assert_eq!(report["families"], 12);
-    assert_eq!(report["manifests"], 15);
+    assert_eq!(report["families"], 13);
+    assert_eq!(report["manifests"], 17);
     for path in [
         ".copilot-plugin/plugin.json",
         ".cursor-plugin/marketplace.json",
@@ -273,6 +273,9 @@ fn host_metadata_travels_with_the_portable_installation() -> Result<()> {
         ".kimi-plugin/plugin.json",
         ".agents/plugins/marketplace.json",
         ".muse-plugin/plugin.json",
+        ".muse-plugin/marketplace.json",
+        ".hermes-plugin/plugin.yaml",
+        "com.github.copilot/commands/build.md",
         ".opencode/opencode.json",
         "gemini-extension.json",
         "package.json",
