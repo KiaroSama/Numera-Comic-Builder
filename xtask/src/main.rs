@@ -1,14 +1,21 @@
 mod release;
 use anyhow::{Result, bail};
+use clap::Parser;
 use std::path::Path;
+
+#[derive(Parser)]
+#[command(about = "Validate the plugin package or stage release assets")]
+struct Maintenance {
+    #[arg(value_parser = ["release-stage", "release-licenses", "verify-plugins", "verify-release"])]
+    cmd: Option<String>,
+    #[arg(trailing_var_arg = true)]
+    arguments: Vec<String>,
+}
+
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1).map(|arg| {
-        arg.into_string()
-            .map_err(|_| anyhow::anyhow!("Expected UTF-8 command arguments"))
-    });
-    let cmd = args.next().transpose()?.unwrap_or_default();
+    let Maintenance { cmd, arguments } = Maintenance::parse();
+    let cmd = cmd.unwrap_or_default();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let arguments: Vec<String> = args.collect::<Result<_>>()?;
     match cmd.as_str() {
         "release-stage" => release::stage(root, &arguments)?,
         "release-licenses" => release::licenses(&arguments)?,
@@ -22,7 +29,7 @@ fn main() -> Result<()> {
                 }
             }
         }
-        "" | "--help" | "-h" => {
+        "" => {
             println!("cargo run --package xtask -- verify-plugins | verify-release")
         }
         _ => bail!("Unknown maintenance command"),

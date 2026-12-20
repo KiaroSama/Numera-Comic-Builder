@@ -3237,6 +3237,7 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "builder-install",
+ "clap",
  "serde_json",
 ]
 
