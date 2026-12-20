@@ -1,5 +1,6 @@
 use crate::model::{self, Bounds, Map, MappedRegion, Snapshot};
 use anyhow::{Context, Result, ensure};
+use builder_gpu::PageComparator;
 use builder_render::{
     ComposedPage, EffectRenderer, FontFace, InkBounds, InkCanvas, ReaderTextEvidence, paint_shell,
     raster::Raster, require_visible_ink,
@@ -309,6 +310,7 @@ fn check_page(
     index: usize,
     p: &ComposedPage,
     fonts: &mut Fonts,
+    comparator: &mut PageComparator,
 ) -> Result<(Value, EffectRenderer)> {
     let map = s.map(p)?;
     if let Some(input) = &s.book.composition {
@@ -332,7 +334,7 @@ fn check_page(
         Some(EffectRenderer::Normalized)
     };
     EffectRenderer::verify_recorded(declared, |renderer| {
-        check_page_with(s, p, &map, fonts, renderer)
+        check_page_with(s, p, &map, fonts, renderer, comparator)
     })
 }
 
@@ -342,6 +344,7 @@ fn check_page_with(
     map: &Map,
     fonts: &mut Fonts,
     renderer: EffectRenderer,
+    comparator: &mut PageComparator,
 ) -> Result<Value> {
     let prefix = model::revision_dir(p);
     ensure!(
@@ -462,18 +465,7 @@ fn check_page_with(
         replay(&map.regions[i], painted).map(|_| ())
     })?;
     let stride = canvas.channels() * canvas.bytes_per_sample();
-    let mut changed = 0_u64;
-    for ((a, b), m) in clean
-        .pixels
-        .chunks_exact(stride)
-        .zip(canvas.pixels.chunks_exact(stride))
-        .zip(&support)
-    {
-        if a != b {
-            ensure!(*m > 0, "Unmasked pixel change");
-            changed += 1;
-        }
-    }
+    let changed = comparator.changed(&clean.pixels, &canvas.pixels, &support, stride)?;
     drop(clean);
     let lettered = Raster::load_verified(&s.path(&p.lettered)?, &p.lettered_sha256)?;
     ensure!(
@@ -510,6 +502,13 @@ pub(crate) fn verify_snapshot(s: &Snapshot) -> Result<Value> {
 }
 
 pub(crate) fn verify_with_renderers(s: &Snapshot) -> Result<(Value, Vec<EffectRenderer>)> {
+    verify_on(s, &mut PageComparator::default())
+}
+
+fn verify_on(
+    s: &Snapshot,
+    comparator: &mut PageComparator,
+) -> Result<(Value, Vec<EffectRenderer>)> {
     let mut fonts = Fonts::new();
     let (pages, renderers): (Vec<_>, Vec<_>) = s
         .book
@@ -518,7 +517,7 @@ pub(crate) fn verify_with_renderers(s: &Snapshot) -> Result<(Value, Vec<EffectRe
         .enumerate()
         .map(|(index, p)| {
             model::validated(
-                check_page(s, index, p, &mut fonts)
+                check_page(s, index, p, &mut fonts, comparator)
                     .with_context(|| format!("Verify page {}", p.id)),
             )
         })
@@ -546,6 +545,10 @@ pub(crate) fn verify_with_renderers(s: &Snapshot) -> Result<(Value, Vec<EffectRe
         renderers,
     ))
 }
+pub fn verify_with_device(book_dir: &Path, comparator: &mut PageComparator) -> Result<Value> {
+    Ok(verify_on(&Snapshot::open(book_dir)?, comparator)?.0)
+}
+
 pub fn verify(book_dir: &Path) -> Result<Value> {
     verify_snapshot(&Snapshot::open(book_dir)?)
 }

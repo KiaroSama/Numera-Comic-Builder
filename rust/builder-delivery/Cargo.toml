@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+builder-gpu = { path = "../builder-gpu", default-features = false }
 anyhow = "1"
 builder-core = { path = "../builder-core" }
 builder-render = { path = "../builder-render" }

@@ -15,4 +15,4 @@ pub use publication::{
     PublicationApproval, publication_status, record_repair, record_review,
     require_publication_approval,
 };
-pub use verify::verify;
+pub use verify::{verify, verify_with_device};

@@ -2,6 +2,8 @@
 #[cfg(feature = "hardware")]
 mod backend;
 mod read;
+mod replay;
+pub use replay::PageComparator;
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};

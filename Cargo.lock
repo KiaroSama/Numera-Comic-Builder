@@ -237,6 +237,7 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "builder-core",
+ "builder-gpu",
  "builder-render",
  "builder-store",
  "fontdue",

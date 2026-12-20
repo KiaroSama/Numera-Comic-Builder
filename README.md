@@ -131,10 +131,11 @@ numera-comic-builder --project my-book export --kind editable --output delivery/
 
 ### Local compute
 
-Use `--device cpu` to skip adapter discovery and compare pixels in software even without the GPU feature. On a GPU-enabled build, `--device gpu` requires hardware for `device-check`. Run `doctor --device gpu` to check for a candidate. A successful comparison with nonzero `gpu_tiles` confirms execution. The default `auto` can fall back to CPU. Check `fallback_reason` and `selected_device`.
+Use `--device cpu` to skip adapter discovery and compare pixels in software even without the GPU feature. On a GPU-enabled build, `--device gpu` requires hardware for pixel comparison in `compose`, `build`, `resume`, `verify` and `device-check`. A book reuses the same GPU pipeline across pages. Run `doctor --device gpu` to check for a candidate. A successful comparison with nonzero `gpu_tiles` confirms execution. The default `auto` keeps book verification on CPU and lets `device-check` try hardware with a CPU fallback. Check `fallback_reason` and `selected_device`.
 
 ```sh
 numera-comic-builder doctor --device cpu
+numera-comic-builder --project book verify --device gpu
 numera-comic-builder device-check --device gpu --clean clean.png --lettered lettered.png --mask mask.png
 ```
 

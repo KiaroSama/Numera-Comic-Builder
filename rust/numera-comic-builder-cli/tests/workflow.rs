@@ -332,6 +332,10 @@ fn import_to_paired_pdfs_preserves_source_links_and_review_state() -> Result<()>
     assert_eq!(composed["pages"][0]["unmasked_changed_pixels"], 0);
     assert!(composed["pages"][0]["changed_pixels"].as_u64().unwrap_or(0) > 0);
     assert_eq!(run(&["verify"])?, composed);
+    let cpu = run(&["verify", "--device", "cpu"])?;
+    assert_eq!(cpu["compute"]["selected_device"], "cpu");
+    assert_eq!(cpu["compute"]["gpu_tiles"], 0);
+    assert_eq!(cpu["pages"], composed["pages"]);
     let book_dir = root.join("book");
     let book: Value = serde_json::from_slice(&fs::read(book_dir.join("book.json"))?)?;
     let map = book["pages"][0]["text_map"]

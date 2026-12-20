@@ -144,14 +144,23 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
         }
         Command::Compose { manifest, out } => {
             let dir = out.unwrap_or(default_book);
+            let mut comparator = builder_gpu::PageComparator::new(&cli.device)?;
             builder_render::compose(&manifest, &dir)?;
-            builder_delivery::verify(&dir)?
+            let mut report = builder_delivery::verify_with_device(&dir, &mut comparator)?;
+            if cli.device != "auto" {
+                report["compute"] = comparator.report();
+            }
+            report
         }
         Command::Build { manifest, out } | Command::Resume { manifest, out } => {
             let dir = out.unwrap_or(default_book);
+            let mut comparator = builder_gpu::PageComparator::new(&cli.device)?;
             builder_render::compose(&manifest, &dir)?;
-            builder_delivery::verify(&dir)?;
-            let review = project::review_state(&root, &dir)?;
+            builder_delivery::verify_with_device(&dir, &mut comparator)?;
+            let mut review = project::review_state(&root, &dir)?;
+            if cli.device != "auto" {
+                review["compute"] = comparator.report();
+            }
             let state = if review["status"] == "approved" {
                 Status::Complete
             } else {
@@ -197,7 +206,17 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             finding,
             worker,
         } => project::repair(&root, &book.unwrap_or(default_book), &finding, &worker)?,
-        Command::Verify { book } => builder_delivery::verify(&book.unwrap_or(default_book))?,
+        Command::Verify { book } => {
+            let mut comparator = builder_gpu::PageComparator::new(&cli.device)?;
+            let mut report = builder_delivery::verify_with_device(
+                &book.unwrap_or(default_book),
+                &mut comparator,
+            )?;
+            if cli.device != "auto" {
+                report["compute"] = comparator.report();
+            }
+            report
+        }
         Command::Export {
             book,
             output,
