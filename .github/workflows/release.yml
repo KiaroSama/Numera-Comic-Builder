@@ -123,6 +123,7 @@ jobs:
     needs: [gate, stage]
     if: needs.gate.outputs.channel == 'stable'
     runs-on: windows-2025
+    timeout-minutes: 12
     environment: numera-signing
     permissions:
       actions: read
@@ -141,7 +142,9 @@ jobs:
           digest-mismatch: error
       - name: Sign and verify both Windows executables with the Windows SDK
         shell: pwsh
+        timeout-minutes: 8
         env:
+          SIGNING_RUNNER: ${{ runner.environment }}
           SIGNING_PFX: ${{ secrets.NUMERA_SIGNING_PFX_BASE64 }}
           SIGNING_PASSWORD: ${{ secrets.NUMERA_SIGNING_PASSWORD }}
           CERTIFICATE_SHA256: ${{ vars.NUMERA_CERT_SHA256 }}
