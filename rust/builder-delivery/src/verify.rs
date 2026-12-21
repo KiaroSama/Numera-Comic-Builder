@@ -22,7 +22,6 @@ type Fonts = BTreeMap<String, Typeface>;
 fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
     let mut declared = BTreeMap::new();
     let styled = map.fonts.iter().any(|f| f.font_face.is_some());
-    let mut notices = BTreeMap::new();
     for entry in &map.fonts {
         let key = &entry.sha256;
         ensure!(
@@ -52,14 +51,6 @@ fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
                 "Font face or style does not match the declared font file"
             );
         }
-        notices.extend(entry.notices().iter().copied());
-    }
-    for (name, expected) in notices {
-        let actual = fs::read(snapshot.path(&format!("assets/fonts/{name}"))?)?;
-        ensure!(
-            builder_render::matches_font_notice(name, expected, &actual),
-            "Font notice differs from the distributed original: {name}"
-        );
     }
     for region in &map.regions {
         let recorded = declared
@@ -81,6 +72,22 @@ fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
                 region.region_id
             );
         }
+    }
+    Ok(())
+}
+
+fn check_font_notices(snapshot: &Snapshot, map: &Map) -> Result<()> {
+    let notices: BTreeMap<_, _> = map
+        .fonts
+        .iter()
+        .flat_map(|entry| entry.notices().iter().copied())
+        .collect();
+    for (name, expected) in notices {
+        let actual = fs::read(snapshot.path(&format!("assets/fonts/{name}"))?)?;
+        ensure!(
+            builder_render::matches_font_notice(name, expected, &actual),
+            "Font notice differs from the distributed original: {name}"
+        );
     }
     Ok(())
 }
@@ -238,6 +245,7 @@ pub(crate) fn visit_omitted_text(
     let clean = Raster::load_verified(&snapshot.path(&page.clean)?, &page.clean_sha256)?;
     let mut fonts = Fonts::new();
     load_fonts(snapshot, map, &mut fonts)?;
+    check_font_notices(snapshot, map)?;
     let mut layers = Vec::with_capacity(map.regions.len());
     for r in &map.regions {
         let extent = if let Some(b) = r.raster_support_px {
@@ -418,9 +426,6 @@ fn check_page(
     comparator: &mut PageComparator,
 ) -> Result<(Value, EffectRenderer)> {
     let map = s.map(p)?;
-    if let Some(input) = &s.book.composition {
-        check_editable_page(s, input, index, p, &map)?;
-    }
     map.validate_cuts()?;
     let has_effects = map
         .regions
@@ -431,9 +436,16 @@ fn check_page(
     } else {
         Some(EffectRenderer::Normalized)
     };
-    EffectRenderer::verify_recorded(declared, |renderer| {
+    let verified = EffectRenderer::verify_recorded(declared, |renderer| {
         check_page_with(s, p, &map, fonts, renderer, comparator)
-    })
+    })?;
+    // Preserve the independent replay's diagnostic even when supplemental
+    // notices or an embedded editing recipe are also incomplete or inconsistent.
+    check_font_notices(s, &map)?;
+    if let Some(input) = &s.book.composition {
+        check_editable_page(s, input, index, p, &map)?;
+    }
+    Ok(verified)
 }
 
 fn check_page_with(
