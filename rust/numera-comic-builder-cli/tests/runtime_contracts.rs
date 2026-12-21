@@ -6,6 +6,191 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[test]
+fn review_arguments_contract() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    builder_render::raster::save_mask(&root.join("art.png"), 2, 1, &[0, 255])?;
+    fs::write(
+        root.join("manifest.json"),
+        br#"{"title":"Decision fixture","pages":[{"id":"p1","art":"art.png"}]}"#,
+    )?;
+    builder_render::compose(&root.join("manifest.json"), &root.join("book"))?;
+    let query = invoke(root, &["review"])?;
+    assert_eq!(query.status.code(), Some(0));
+    let review: Value = serde_json::from_slice(&query.stdout)?;
+    fs::write(
+        root.join("evidence.json"),
+        serde_json::to_vec(&json!({
+            "reviewer":"fixture-reader", "book_digest":review["book_digest"],
+            "dependency_sha256":review["dependency_sha256"],
+            "observations":["Compared the paired images and their original source pixels."]
+        }))?,
+    )?;
+
+    let flags = [
+        ("--decision", "approved"),
+        ("--reviewer", "fixture-reader"),
+        ("--evidence", "evidence.json"),
+    ];
+    for subset in 1..7 {
+        let mut args = vec!["review"];
+        for (i, (flag, value)) in flags.iter().enumerate() {
+            if subset & (1 << i) != 0 {
+                args.extend([*flag, *value]);
+            }
+        }
+        let output = invoke(root, &args)?;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(!root.join("reviews/history/current.json").exists());
+    }
+    let invalid = invoke(
+        root,
+        &[
+            "review",
+            "--decision",
+            "approve",
+            "--reviewer",
+            "fixture-reader",
+            "--evidence",
+            "evidence.json",
+        ],
+    )?;
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!root.join("reviews/history/current.json").exists());
+    let approved = invoke(
+        root,
+        &[
+            "review",
+            "--decision",
+            "approved",
+            "--reviewer",
+            "fixture-reader",
+            "--evidence",
+            "evidence.json",
+        ],
+    )?;
+    assert!(
+        approved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approved.stderr)
+    );
+    let query: Value = serde_json::from_slice(&invoke(root, &["review"])?.stdout)?;
+    assert_eq!(query["status"], "approved");
+    assert_eq!(
+        query["history"].as_array().context("Review history")?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn text_change_count_contract() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let manifest = root.join("composition.json");
+    let regions = ["a", "b"]
+        .map(|id| json!({"id":id,"kind":"speech","text":"Before","x":0,"y":0,"w":40,"h":40}));
+    fs::write(
+        &manifest,
+        serde_json::to_vec(
+            &json!({"title":"Batch edit","pages":[{"id":"p","art":"art.png","regions":regions}]}),
+        )?,
+    )?;
+    let apply = |changes: Value| -> Result<Output> {
+        fs::write(root.join("changes.json"), serde_json::to_vec(&changes)?)?;
+        invoke(
+            root,
+            &[
+                "text",
+                "import",
+                "--manifest",
+                "composition.json",
+                "--changes",
+                "changes.json",
+            ],
+        )
+    };
+    let change = |id: &str, text: &str| json!({"page":"p","region":id,"text":text});
+    let initial = fs::read(&manifest)?;
+    let noop = apply(json!([change("a", "Before")]))?;
+    assert!(noop.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&noop.stdout)?["changed_regions"],
+        0
+    );
+    assert_eq!(fs::read(&manifest)?, initial);
+    for invalid in [
+        json!([change("a", "After"), change("a", "Other")]),
+        json!([change("a", "After"), change("missing", "Other")]),
+    ] {
+        assert!(!apply(invalid)?.status.success());
+        assert_eq!(fs::read(&manifest)?, initial);
+    }
+    let result = apply(json!([
+        change("a", "After"),
+        change("a", "After"),
+        change("b", "Other")
+    ]))?;
+    assert!(result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout)?["changed_regions"],
+        2
+    );
+    let saved: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    assert_eq!(saved["pages"][0]["regions"][0]["text"], "After");
+    assert_eq!(saved["pages"][0]["regions"][1]["text"], "Other");
+    Ok(())
+}
+
+#[test]
+fn command_log_context_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    assert!(
+        invoke(root, &["init", "--title", "Log fixture"])?
+            .status
+            .success()
+    );
+    for args in [
+        vec!["jobs", "list"],
+        vec!["cast", "list"],
+        vec!["reference", "list"],
+        vec![
+            "text",
+            "set",
+            "--manifest",
+            "missing-fixture-path.json",
+            "--page",
+            "p",
+            "--region",
+            "r",
+            "--text",
+            "private-test-sentinel",
+        ],
+    ] {
+        invoke(root, &args)?;
+        let log = fs::read_to_string(root.join("logs/builder.jsonl"))?;
+        let rows = log
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        let pair = &rows[rows.len() - 2..];
+        assert_eq!(pair[0]["run_id"], pair[1]["run_id"]);
+        for row in pair {
+            assert_eq!(row["command"], args[0]);
+            assert_eq!(row["action"], args[1]);
+            assert!(!row["action"].to_string().contains("private-test-sentinel"));
+            assert!(!row["action"].to_string().contains("missing-fixture-path"));
+        }
+    }
+    Ok(())
+}
+
 fn invoke(project: &Path, args: &[&str]) -> Result<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_numera-comic-builder"))
         .current_dir(project)
@@ -15,6 +200,77 @@ fn invoke(project: &Path, args: &[&str]) -> Result<Output> {
         .args(args)
         .stdin(Stdio::null())
         .output()?)
+}
+
+#[test]
+fn approved_studies_and_sheet_chroma_cli_contract() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::write(root.join("project.json"), b"{}")?;
+    fs::create_dir(root.join("assets"))?;
+    fs::write(root.join("assets/fixture"), b"asset")?;
+    let report = invoke(root, &["storage-report"])?;
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let report: Value = serde_json::from_slice(&report.stdout)?;
+    assert_eq!(report["logical_bytes"], 7);
+    assert_eq!(fs::read(root.join("assets/fixture"))?, b"asset");
+    assert!(!root.join("logs").exists());
+
+    builder_render::raster::save_mask(&root.join("sheet.png"), 2, 1, &[0, 255])?;
+    let original = fs::read(root.join("sheet.png"))?;
+    let chroma = invoke(root, &["cast", "sheet-chroma", "--image", "sheet.png"])?;
+    assert!(chroma.status.success());
+    let chroma: Value = serde_json::from_slice(&chroma.stdout)?;
+    assert_eq!(chroma["monochrome_authority_allowed"], true);
+    assert_eq!(chroma["unequal_visible_rgb_pixels"], 0);
+    assert_eq!(fs::read(root.join("sheet.png"))?, original);
+
+    fs::write(root.join("source.txt"), "A room stood empty.")?;
+    let imported = invoke(root, &["import", "--input", "source.txt"])?;
+    assert!(
+        imported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let imported: Value = serde_json::from_slice(&imported.stdout)?;
+    let scope = json!({"project_id":"fixture-gallery","source_sha256":imported["source_digest"],"cast_ids":[]});
+    fs::write(root.join("scope.json"), serde_json::to_vec(&scope)?)?;
+    let approval_packet = invoke(root, &["cast", "approval-packet", "--scope", "scope.json"])?;
+    assert!(
+        approval_packet.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approval_packet.stderr)
+    );
+    fs::write(root.join("packet.json"), &approval_packet.stdout)?;
+    let packet: Value = serde_json::from_slice(&approval_packet.stdout)?;
+    let gallery = invoke(
+        root,
+        &[
+            "cast",
+            "gallery",
+            "--scope",
+            "packet.json",
+            "--output",
+            "gallery.html",
+        ],
+    )?;
+    assert!(
+        gallery.status.success(),
+        "{}",
+        String::from_utf8_lossy(&gallery.stderr)
+    );
+    let gallery: Value = serde_json::from_slice(&gallery.stdout)?;
+    assert_eq!(gallery["packet_sha256"], packet["packet_sha256"]);
+    let html = fs::read_to_string(root.join("gallery.html"))?;
+    assert!(html.contains(packet["packet_sha256"].as_str().context("Packet digest")?));
+    assert!(!root.join("reviews/history/current.json").exists());
+    Ok(())
 }
 
 #[test]
@@ -367,6 +623,63 @@ fn cpu_doctor_does_not_enumerate_adapters() -> Result<()> {
         assert_eq!(value["device"]["selected"], "cpu");
         assert_eq!(value["device"]["probed"], false);
         assert!(value["device"].get("adapters").is_none());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "gpu"))]
+#[test]
+fn non_gpu_build_contract() -> Result<()> {
+    let status = builder_gpu::doctor();
+    assert_eq!(status["status"], "feature_disabled");
+    assert_eq!(status["probed"], false);
+    device_comparison_keeps_evidence_and_returns_validation_failure()
+}
+
+#[test]
+fn device_contract_contract() -> Result<()> {
+    cpu_doctor_does_not_enumerate_adapters()?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    builder_render::raster::save_mask(&root.join("art.png"), 2, 1, &[0, 255])?;
+    fs::write(
+        root.join("manifest.json"),
+        br#"{"title":"Device fixture","pages":[{"id":"p1","art":"art.png"}]}"#,
+    )?;
+    let comparator = builder_gpu::PageComparator::new("auto")?;
+    assert_eq!(comparator.report()["selected_device"], "cpu");
+    assert_eq!(comparator.report()["gpu_tiles"], 0);
+    let run = |args: &[&str], expected: i32, compute: bool| -> Result<()> {
+        let output = invoke(root, args)?;
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout)?;
+        if compute {
+            assert_eq!(result["compute"]["selected_device"], "cpu");
+            assert_eq!(result["compute"]["gpu_tiles"], 0);
+        } else {
+            assert!(result.get("compute").is_none());
+        }
+        Ok(())
+    };
+    run(&["compose", "--manifest", "manifest.json"], 0, false)?;
+    run(&["verify"], 0, false)?;
+    run(&["verify", "--device", "cpu"], 0, true)?;
+    run(&["resume", "--manifest", "manifest.json"], 4, false)?;
+    run(
+        &["resume", "--manifest", "manifest.json", "--device", "cpu"],
+        4,
+        true,
+    )?;
+    #[cfg(not(feature = "gpu"))]
+    for cmd in ["doctor", "verify"] {
+        let output = invoke(root, &[cmd, "--device", "gpu"])?;
+        assert_eq!(output.status.code(), Some(3));
+        assert!(String::from_utf8(output.stderr)?.contains("blocked_capability"));
     }
     Ok(())
 }

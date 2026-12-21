@@ -12,7 +12,8 @@ use tools::Tools;
 
 const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_FRAME: usize = 1024 * 1024;
-const MAX_RESULT: usize = 1024 * 1024;
+// This limit counts UTF-8 bytes in the tool's text body before JSON-RPC escaping.
+const MAX_RESULT_TEXT_BYTES: usize = 1024 * 1024;
 
 pub fn serve(project: &Path) -> Result<()> {
     serve_io(project, None, io::stdin().lock(), io::stdout().lock())
@@ -137,7 +138,7 @@ impl Session {
                         true,
                     ),
                 };
-                let result = if body.len() > MAX_RESULT {
+                let result = if body.len() > MAX_RESULT_TEXT_BYTES {
                     json!({"isError":true,"content":[{"type":"text","text":"Result exceeds the MCP output limit; inspect the project locally."}]})
                 } else {
                     json!({"isError":is_error,"content":[{"type":"text","text":body}]})

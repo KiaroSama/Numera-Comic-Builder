@@ -20,7 +20,7 @@ The eight shortcuts under `com.github.copilot/commands/` mirror `commands/`. The
 
 ## Host discovery
 
-The 2.0.0 checkout includes 16 JSON files and one YAML manifest covering 13 formats and their marketplaces. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
+The 2.1.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 13 formats and their marketplaces. It ships five authoring skills and eight command shortcuts. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
 
 | Format | Files under the package root | How to load |
 | --- | --- | --- |
@@ -54,6 +54,12 @@ codex plugin add numera-comic-builder@numera-comic-builder-tools
 
 Factory Droid and Qwen Code can use the Claude-compatible marketplace. For Grok Build, use the portable directory. See the [Kiro instructions](../dev.kiro/INSTRUCTIONS.md) and [Hermes setup](../.hermes-plugin/INSTALL.md) for their local loading options.
 
+### Check the loaded version
+
+From the intended portable root, run `./bin/numera-comic-builder --json doctor --device cpu`. Compare its `version` and `source_commit` with the version in `config/plugin.json` and the release commit. On Windows use `bin\numera-comic-builder.exe`. Source builds without a source stamp can report `null` for `source_commit`.
+
+In the host, inspect the source path for each of the five loaded skills. For example, Codex `skills/list` reports the source from the active app-server context. Compare the current source file with the corresponding packaged `SKILL.md`. If the loaded files, descriptor version and executable match the same release, record that release and the client version. If the host points to an older cached package (such as 0.1.1) while the portable root reports 2.1.0, the versions differ. If the client does not expose source paths or the source commit is unknown, record discovery or binary provenance as indeterminate until the evidence is available. Restart a fresh session after an explicitly approved update to the selected plugin or project installation and repeat the check.
+
 ## Project skills
 
 Choose an existing workspace outside the package. From the extracted release, preview the destination first. The second command copies the skills into that workspace.
@@ -85,19 +91,27 @@ For an offline copy, keep the portable package nearby. Links to the recovery and
 
 For a user-wide install, manually copy all five directories from `skills/` into the folder your client reads. Common locations include `~/.agents/skills/` for Devin, `~/.kimi-code/skills/` for Kimi Code, `~/.vibe/skills/` for Vibe, `~/.trae/skills/` for Trae and `~/.nanobot/workspace/skills/` for Nanobot. Check for existing copies first. Keep the full directory tree so `numera-comic-builder/references/` stays beside its `SKILL.md`. Reopen the client and check that each skill appears once.
 
-## Verification history
+## Discovery evidence
 
-Claude Code 2.1.346 validated the expanded package on Linux x86_64 and listed all five skills, Humanizer and the eight commands. The validator flagged the missing catalog icon and indicated that the web catalog refuses packages containing executables. Use Claude Code for the portable package. Check discovery separately in each client.
+Historical observations from the 2.0.0 release, recorded December 20, 2026. The isolated Linux x64 profiles listed below used packaged skills and did not submit provider prompts. No native discovery check for the 2.1.0 package is claimed by these results. The extracted portable executable is the expected binary location, but the discovery checks did not establish which executable the hosts would invoke.
 
-The following local checks used isolated Linux x86_64 profiles and the packaged skill files. They did not submit prompts to a provider.
+| Host family | Version and checked artifact | Discovery method | Outcome |
+| --- | --- | --- | --- |
+| Agent Plugins | 1.0.0 manifest | Schema validation only | Unverified native discovery |
+| Claude Code | 2.1.346, 2.0.0 package | Validator and skill list | Verified for that client/package |
+| Codex | 0.172.0-alpha.2, 2.0.0 package | App server `skills/list` after local marketplace install | Verified for that client/package |
+| Cursor | Manifest only | Static inventory | Unverified native discovery |
+| Antigravity | Manifest only | Schema validation | Unverified native discovery |
+| GitHub Copilot CLI | 1.0.125, 2.0.0 package | `copilot --plugin-dir . plugin list --json` | Verified plugin enabled, skill discovery unverified |
+| Devin | Descriptor only | Static inventory | Unverified native discovery |
+| Kimi Code | Descriptor only | Static inventory | Unverified native discovery |
+| Hermes | YAML descriptor only | Static inventory | Unverified native discovery |
+| Muse | Descriptors only | Static inventory | Unverified native discovery |
+| OpenCode | 1.19.6, 2.0.0 package | `opencode debug skill` | Verified for that client/package |
+| Pi | 1.10.0, 2.0.0 package | SDK resource loader | Verified for that client/package |
+| Gemini CLI | 0.73.0, 2.0.0 package | `gemini skills list --all` after trusted extension link | Verified for that client/package |
 
-| Client | Check |
-| --- | --- |
-| Codex CLI 0.172.0-alpha.2 | Installed from the local marketplace. The app server returned all five skills on `skills/list`. |
-| Copilot CLI 1.0.125 | `copilot --plugin-dir . plugin list --json` listed the enabled external plugin at version 2.0.0. |
-| Gemini CLI 0.73.0 | Validated and linked the extension in a trusted test workspace. All five names appeared as enabled in `gemini skills list --all`. |
-| OpenCode 1.19.6 | `opencode debug skill` listed all five names from the package root. |
-| Pi 1.10.0 | The SDK resource loader read the local package and returned five names without diagnostics. |
+Claude Code also listed Humanizer and eight commands. It flagged a missing catalog icon and indicated that the web catalog refuses packages containing executables. Record a new dated row with client version, package version, actual skill source, discovery method, executable path class (checkout, portable root, cache, or unknown) and outcome for each additional native check.
 
 Earlier checks on Linux x86_64 on November 30, 2026 used the following versions.
 
@@ -110,6 +124,8 @@ Earlier checks on Linux x86_64 on November 30, 2026 used the following versions.
 Separate native fixtures exercised the standalone storyboard and lettering procedures. The checks above cover package structure and discovery. Actual image generation needs a live run.
 
 ## Portable installation
+
+The installer recognizes the recorded file lists for 0.1.0, 2.0.0 and 2.1.0. If the receipt conflicts with the inventory, it stops before changing files. A dry run reports `old_version`, `new_version` and `receipt_changed` even when the payload stays the same. A successful result with `cleanup_pending: true` means the change has already taken effect. Read `cleanup_message`, resolve the reported problem and let the next modifying operation finish cleanup.
 
 The release directory contains its executable under `bin/`, the package allowlist, metadata and skill files. Install, update and uninstall take an explicit destination and support a dry run. The embedded package name and version must match the manifests. Installation checks every owned file before replacing it. A collision on the first install leaves the destination as it was. Update and uninstall require a receipt that identifies the package, its file list and its platform binary, with a SHA-256 digest for every entry.
 

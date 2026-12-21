@@ -115,6 +115,8 @@ Use a central `tracing` policy with UTC RFC 3339 timestamps and serialized level
 
 Never put credentials, headers, access tokens or signed URLs into logs, including debug output. Do not log full private book content by default. Necessary prompts/source evidence belong in controlled project artifacts. Secrets stay in environment/OS/host storage with only references in manifests.
 
+The log records the top-level command and, for nested commands, an optional action taken from the fixed subcommand vocabulary. The dispatch and completion rows share a run ID and action. The action contains no arguments or provider payloads.
+
 Bound decoded pixels, XML expansion, archive entries/size/nesting and decompression. Reject traversal, absolute archive paths, case-collision overwrites and unexpected executable behavior. Treat source documents as data, never execute macros/scripts, and do not shell-interpolate novel text or paths. Deterministic tests run with external network disabled. Make the configured route and submitted assets inspectable.
 
 ## 19. Meaningful Reference Adoption

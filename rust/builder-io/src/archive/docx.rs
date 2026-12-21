@@ -81,6 +81,8 @@ fn read_paragraphs(
             tag(*n, "t") && n.text().is_some_and(|s| !s.trim().is_empty())
                 || tag(*n, "footnoteReference")
                 || tag(*n, "endnoteReference")
+                || tag(*n, "noBreakHyphen")
+                || tag(*n, "softHyphen")
         })
         .filter_map(containing_paragraph)
         .map(|p| p.id())
@@ -112,7 +114,13 @@ fn read_paragraphs(
         if !picture
             && !matches!(
                 markup,
-                "t" | "tab" | "br" | "cr" | "footnoteReference" | "endnoteReference"
+                "t" | "tab"
+                    | "br"
+                    | "cr"
+                    | "footnoteReference"
+                    | "endnoteReference"
+                    | "noBreakHyphen"
+                    | "softHyphen"
             )
         {
             continue;
@@ -150,6 +158,8 @@ fn read_paragraphs(
             "t" => text.push_str(n.text().unwrap_or("")),
             "tab" => text.push('\t'),
             "br" | "cr" => text.push('\n'),
+            "noBreakHyphen" => text.push('\u{2011}'),
+            "softHyphen" => text.push('\u{00ad}'),
             "footnoteReference" | "endnoteReference" => {
                 let id = n
                     .attributes()

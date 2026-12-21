@@ -5,7 +5,7 @@ use crate::{
     output::Directory,
     raster::{Raster, file_sha, reader_sha, sha, write_mask},
     require_visible_ink, safe_asset,
-    text_sheets::write_text_sheets,
+    text_sheets::{SHEET_V2_MARKER, write_text_sheets},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{self, BufReader, BufWriter, Seek, Write},
+    io::{self, BufReader, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -26,19 +26,29 @@ struct Revision<'a> {
     face_record: Vec<Value>,
     id: String,
     versioned_effects: bool,
+    modern_lettering: bool,
+    legacy_layout: bool,
+    layout_plate: Option<&'a crate::layout::PlateBinding>,
 }
 
 pub(crate) fn render_one(
     base: &Path,
-    page_dir: &Directory,
-    font_dir: &Directory,
+    (page_dir, font_dir): (&Directory, &Directory),
     p: &PageInput,
     fonts: &FontSet,
     evidence: &PageEvidence,
     archived: Option<&crate::archived::ArchivedPage<'_>>,
+    layout_plate: Option<&crate::layout::PlateBinding>,
 ) -> Result<ComposedPage> {
     let input = safe_asset(base, &p.art)?;
     let art_hash = file_sha(&input)?;
+    if let Some(plate) = layout_plate {
+        ensure!(
+            art_hash == plate.sha256,
+            "Plate changed for page {}; re-layout the book",
+            p.id
+        );
+    }
     let occlusions: Vec<_> = p
         .regions
         .iter()
@@ -93,6 +103,18 @@ pub(crate) fn render_one(
             &fonts.get(FontFace::BarlowSemiboldItalic).hash,
         ))?)
     };
+    // The historical renderer recorded right alignment while centering it.
+    // Give new right-aligned revisions a distinct identity without changing all
+    // pre-existing left/center revision identifiers.
+    let uses_right = p
+        .regions
+        .iter()
+        .any(|region| region.align.as_deref() == Some("right"));
+    let modern_lettering = archived.map_or(uses_right, |source| source.modern_lettering);
+    let legacy_layout = archived.is_some_and(|source| !source.modern_lettering);
+    if uses_right && archived.is_none() {
+        id = sha(&serde_json::to_vec(&("right-alignment-v2", &id))?);
+    }
     let parent = page_dir.make_dir("revisions")?;
     let has_effects = p.regions.iter().any(|r| r.effect.is_some());
     let mut saved;
@@ -119,6 +141,9 @@ pub(crate) fn render_one(
         face_record,
         id,
         versioned_effects,
+        modern_lettering,
+        legacy_layout,
+        layout_plate,
     };
     let declared = (versioned_effects || !has_effects).then_some(EffectRenderer::Normalized);
     if let Some(dir) = saved {
@@ -295,12 +320,19 @@ fn check_sheets(
     page: &PageInput,
     map: &Value,
     stage: bool,
-) -> Result<[String; 2]> {
+) -> Result<([String; 2], bool)> {
     let names = ["text-map.csv", "text-map.md"];
+    let modern = if stage {
+        true
+    } else {
+        let mut marker = [0; SHEET_V2_MARKER.len()];
+        let mut file = dir.read(names[1])?;
+        file.read_exact(&mut marker).is_ok() && marker == SHEET_V2_MARKER.as_bytes()
+    };
     if stage {
         let mut csv = BufWriter::new(dir.create_file(names[0])?);
         let mut md = BufWriter::new(dir.create_file(names[1])?);
-        write_text_sheets(&mut csv, &mut md, page, map)?;
+        write_text_sheets(&mut csv, &mut md, page, map, modern)?;
         csv.flush()?;
         md.flush()?;
         csv.get_ref().sync_all()?;
@@ -308,7 +340,7 @@ fn check_sheets(
     }
     let mut csv = HashWriter::default();
     let mut md = HashWriter::default();
-    write_text_sheets(&mut csv, &mut md, page, map)?;
+    write_text_sheets(&mut csv, &mut md, page, map, modern)?;
     let expected = [hex::encode(csv.0.finalize()), hex::encode(md.0.finalize())];
     for (name, hash) in names.into_iter().zip(&expected) {
         ensure!(
@@ -316,7 +348,7 @@ fn check_sheets(
             "Readable text sheet differs from the rendered revision in {name}"
         );
     }
-    Ok(expected)
+    Ok((expected, modern))
 }
 
 fn check_mask(dir: &Directory, w: u32, h: u32, mask: &[u8], stage: bool) -> Result<String> {
@@ -351,8 +383,22 @@ impl Revision<'_> {
         let art_hash = &self.art.1;
         let face_record = &self.face_record;
         let mut page = read_original(dir, "art.png", &self.art, stage)?;
+        if stage {
+            ensure!(
+                !crate::raster::requires_color_normalization(&page.info),
+                "Page {} HDR/CICP artwork requires explicit color normalization before composition",
+                p.id
+            );
+        }
         let w = page.info.width;
         let h = page.info.height;
+        if let Some(plate) = self.layout_plate {
+            ensure!(
+                (w, h) == (plate.width, plate.height),
+                "Plate dimensions changed for page {}; re-layout the book",
+                p.id
+            );
+        }
         validate_regions(p, w, h)?;
         for r in &p.regions {
             lettering::paint_shell(&mut page, r);
@@ -375,7 +421,15 @@ impl Revision<'_> {
                     .map(|asset| read_original(&layers, &occlusion_name, asset, stage))
                     .transpose()?;
                 let font = self.fonts.get(FontFace::for_region(r));
-                lettering::letter(target, r, font, n, occlusion.as_ref(), renderer)
+                lettering::letter(
+                    target,
+                    r,
+                    font,
+                    n,
+                    occlusion.as_ref(),
+                    renderer,
+                    self.legacy_layout,
+                )
             };
         let mut ink_layers = Vec::with_capacity(p.regions.len());
         let mut target = InkCanvas::full(&mut page, &mut mask);
@@ -428,18 +482,20 @@ impl Revision<'_> {
         if self.versioned_effects {
             map["effect_renderer"] = json!(EffectRenderer::Normalized);
         }
+        if self.modern_lettering {
+            map["lettering_version"] = json!(2);
+        }
         let map_sha = check_json(dir, "text-map.json", &map, stage)?;
-        let [csv_sha, md_sha] = check_sheets(dir, p, &map, stage)?;
-        check_json(
-            dir,
-            "manifest.json",
-            &json!({"schema_version":1,"page_id":p.id,"revision":revision,"art_sha256":art_hash,
-                "clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,"source_pages":p.source_pages,
-                "bits_per_component":page.info.bit_depth as u8,"color_type":format!("{:?}",page.info.color_type),
-                "text_map_sha256":map_sha,"text_map_md_sha256":md_sha,"text_map_csv_sha256":csv_sha,
-                "mask_sha256":mask_sha,"unmasked_changed_pixels":0,"changed_pixels":changed,"width":w,"height":h}),
-            stage,
-        )?;
+        let ([csv_sha, md_sha], modern_sheet) = check_sheets(dir, p, &map, stage)?;
+        let mut manifest = json!({"schema_version":1,"page_id":p.id,"revision":revision,"art_sha256":art_hash,
+            "clean_sha256":clean_sha256,"lettered_sha256":lettered_sha256,"source_pages":p.source_pages,
+            "bits_per_component":page.info.bit_depth as u8,"color_type":format!("{:?}",page.info.color_type),
+            "text_map_sha256":map_sha,"text_map_md_sha256":md_sha,"text_map_csv_sha256":csv_sha,
+            "mask_sha256":mask_sha,"unmasked_changed_pixels":0,"changed_pixels":changed,"width":w,"height":h});
+        if modern_sheet {
+            manifest["text_sheet_version"] = json!(2);
+        }
+        check_json(dir, "manifest.json", &manifest, stage)?;
         let entry = ComposedPage {
             id: p.id.clone(),
             title: p.title.clone(),

@@ -162,25 +162,36 @@ impl FontFace {
     }
 }
 
-fn verify_asset(dir: &Directory, name: &str, bytes: &[u8]) -> Result<()> {
-    // Older Windows checkouts could embed the Barlow notice with CRLF line endings.
-    let legacy = (name == "OFL.txt").then(|| {
-        let mut crlf = Vec::new();
-        for &byte in bytes {
-            if byte == b'\n' {
-                crlf.push(b'\r');
-            }
-            crlf.push(byte);
+/// The exact historical Windows Barlow notice is an accepted immutable asset.
+pub fn matches_font_notice(name: &str, expected: &[u8], actual: &[u8]) -> bool {
+    if actual == expected {
+        return true;
+    }
+    if name != "OFL.txt" || expected != BARLOW_NOTICES[0].1 {
+        return false;
+    }
+    let mut crlf = Vec::with_capacity(expected.len());
+    for &byte in expected {
+        if byte == b'\n' {
+            crlf.push(b'\r');
         }
-        crlf
-    });
-    let max = legacy.as_ref().map_or(bytes.len(), Vec::len);
+        crlf.push(byte);
+    }
+    actual == crlf
+}
+
+fn verify_asset(dir: &Directory, name: &str, bytes: &[u8]) -> Result<()> {
+    let max = if name == "OFL.txt" {
+        bytes.len() * 2
+    } else {
+        bytes.len()
+    };
     let mut actual = Vec::new();
     dir.read(name)?
         .take(max as u64 + 1)
         .read_to_end(&mut actual)?;
     ensure!(
-        actual == bytes || legacy.as_ref() == Some(&actual),
+        matches_font_notice(name, bytes, &actual),
         "Immutable font asset differs: {name}"
     );
     Ok(())

@@ -214,9 +214,7 @@ fn color_description(source: &Source) -> Result<Option<ColorDescription>> {
     let reader = decoder.read_info()?;
     let info = reader.info();
     ensure!(
-        info.coding_independent_code_points.is_none()
-            && info.mastering_display_color_volume.is_none()
-            && info.content_light_level.is_none(),
+        !crate::raster::requires_color_normalization(info),
         "HDR/CICP artwork requires explicit color normalization"
     );
     let gray = matches!(

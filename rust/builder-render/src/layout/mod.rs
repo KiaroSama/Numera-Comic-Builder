@@ -272,6 +272,81 @@ fn render(
     ))
 }
 
+pub(crate) struct PlateBinding {
+    pub sha256: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Read the generated receipt before the compositor publishes new page pointers.
+/// Manual composition inputs omit both receipt fields.
+pub(crate) fn plate_bindings(
+    base: &Path,
+    input: &crate::CompositionInput,
+    raw: &serde_json::Value,
+) -> Result<std::collections::BTreeMap<String, PlateBinding>> {
+    let mut bindings = std::collections::BTreeMap::new();
+    let path = raw.get("layout_receipt");
+    let hash = raw.get("layout_receipt_sha256");
+    if path.is_none() && hash.is_none() {
+        return Ok(bindings);
+    }
+    let path = path
+        .and_then(serde_json::Value::as_str)
+        .context("Missing layout receipt path; re-layout the book")?;
+    let hash = hash
+        .and_then(serde_json::Value::as_str)
+        .context("Missing layout receipt digest; re-layout the book")?;
+    let receipt: serde_json::Value = serde_json::from_reader(
+        crate::raster::verified_reader(&crate::safe_asset(base, path)?, hash)
+            .context("Layout receipt changed; re-layout the book")?,
+    )?;
+    let records = receipt["pages"]
+        .as_array()
+        .context("Invalid layout receipt pages; re-layout the book")?;
+    ensure!(
+        receipt["schema_version"] == 1 && records.len() == input.pages.len(),
+        "Layout receipt does not cover the composition; re-layout the book"
+    );
+    for page in &input.pages {
+        let record = records
+            .iter()
+            .find(|record| record["page_id"] == page.id)
+            .with_context(|| {
+                format!(
+                    "Missing layout receipt for page {}; re-layout the book",
+                    page.id
+                )
+            })?;
+        ensure!(
+            record["art"] == page.art,
+            "Plate path changed for page {}; re-layout the book",
+            page.id
+        );
+        let sha256 = record["sha256"]
+            .as_str()
+            .context("Missing layout plate digest")?
+            .to_owned();
+        let width = record["width"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .context("Invalid layout plate width")?;
+        let height = record["height"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .context("Invalid layout plate height")?;
+        bindings.insert(
+            page.id.clone(),
+            PlateBinding {
+                sha256,
+                width,
+                height,
+            },
+        );
+    }
+    Ok(bindings)
+}
+
 /// Serialize layout generation and in-place lettering edits in one directory.
 pub fn lock_layout(directory: &Path) -> Result<File> {
     lock_layout_after(directory, || Ok(()))

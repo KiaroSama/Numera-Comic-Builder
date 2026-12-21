@@ -85,6 +85,40 @@ fn rtl_crops_keep_native_16bit_samples_and_normalized_bands() -> Result<()> {
     Ok(())
 }
 #[test]
+fn layout_receipt_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let hash = sample(root)?;
+    let plan = root.join("plan.json");
+    let layout = root.join("layout");
+    let book = root.join("book");
+    fs::write(
+        &plan,
+        serde_json::to_vec(
+            &json!({"title":"Receipt","pages":[{"id":"p","rows":[{"panels":[{"id":"panel","art":"fixture.png","sha256":hash}]}]}]}),
+        )?,
+    )?;
+    prepare_layout(&plan, &layout)?;
+    let input = layout.join("composition.json");
+    builder_render::compose(&input, &book)?;
+    let intact = fs::read(book.join("book.json"))?;
+    let raw: Value = serde_json::from_slice(&fs::read(&input)?)?;
+    let receipt = layout.join(raw["layout_receipt"].as_str().unwrap());
+    let original = fs::read(&receipt)?;
+    fs::write(&receipt, b"wrong receipt")?;
+    assert!(builder_render::compose(&input, &book).is_err());
+    assert_eq!(fs::read(book.join("book.json"))?, intact);
+    fs::write(&receipt, original)?;
+    let art = layout.join(raw["pages"][0]["art"].as_str().unwrap());
+    let mut raster = Raster::load(&art)?;
+    raster.pixels[0] ^= 1;
+    raster.save(&art)?;
+    assert!(builder_render::compose(&input, &book).is_err());
+    assert_eq!(fs::read(book.join("book.json"))?, intact);
+    Ok(())
+}
+
+#[test]
 fn job_assembly_checks_accepted_hash_crop_and_clip() -> Result<()> {
     let d = tempfile::tempdir()?;
     let r = d.path();

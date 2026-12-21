@@ -109,6 +109,20 @@ jobs:
         if: matrix.platform != 'linux-x64'
         shell: pwsh
         run: cargo test --workspace --all-targets --all-features --locked --target $env:MATRIX_TARGET --no-fail-fast
+      - name: Verify software-only features in isolation
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in numera-comic-builder builder-gpu; do
+            cargo tree --locked --no-default-features -p "$package" -e normal --prefix none > "$RUNNER_TEMP/$package.tree"
+            if grep -Eq '^wgpu ' "$RUNNER_TEMP/$package.tree"; then
+              echo "Unexpected hardware backend in $package"
+              exit 1
+            fi
+          done
+          cargo test --locked --no-default-features -p builder-gpu --test verification gpu_mode_is_strict
+          cargo test --locked --no-default-features -p numera-comic-builder --test runtime_contracts non_gpu_build_contract
       - name: Test the packages outside the Linux x64 product suites
         if: matrix.platform == 'linux-x64'
         run: >-
@@ -287,6 +301,10 @@ jobs:
       pages: write
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - name: Render measured workspace function coverage
         env:
           percent: ${{ needs.coverage.outputs.percent }}
@@ -315,3 +333,25 @@ jobs:
         with:
           path: badge
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Verify published coverage for this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERCENT: ${{ needs.coverage.outputs.percent }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            if [[ "$current" != "$GITHUB_SHA" ]]; then
+              echo "A newer main revision superseded this badge."
+              exit 0
+            fi
+            url="https://kiarosama.github.io/Numera-Comic-Builder/coverage.svg?sha=$GITHUB_SHA&attempt=$attempt"
+            if curl --proto '=https' --fail --silent --show-error --max-time 12 --max-filesize 16384 \
+                -o "$RUNNER_TEMP/coverage.svg" "$url" &&
+              bash .github/scripts/coverage.sh verify-badge badge/coverage.svg "$RUNNER_TEMP/coverage.svg" "$PERCENT" "$GITHUB_SHA"; then
+              exit 0
+            fi
+            if (( attempt < 12 )); then sleep 8; fi
+          done
+          echo "::error::Published coverage did not match the measured revision"
+          exit 1

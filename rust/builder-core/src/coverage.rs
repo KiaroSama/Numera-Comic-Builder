@@ -40,6 +40,9 @@ pub struct CoverageReport {
     pub mapped_source_spans: usize,
     pub unmapped_span_ids: Vec<String>,
     pub reviewed_excluded_span_ids: Vec<String>,
+    /// Historical links are retained as evidence but do not count towards active coverage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_historical_span_ids: Vec<String>,
     pub pending_regions: Vec<String>,
     pub editorial_status: String,
 }
@@ -164,11 +167,15 @@ pub fn review_coverage(
         source_page_count: valid_pages.len(),
         mapped_source_pages: linked_pages.len(),
         unmapped_pages: valid_pages.difference(&linked_pages).copied().collect(),
-        source_span_count: span_pages.len(),
-        mapped_source_spans: linked_spans.len(),
+        source_span_count: span_pages.len() - exclusions.len(),
+        mapped_source_spans: linked_spans.difference(&exclusions).count(),
         unmapped_span_ids: span_pages
             .keys()
             .filter(|id| !linked_spans.contains(*id) && !exclusions.contains(*id))
+            .map(|id| (*id).to_owned())
+            .collect(),
+        linked_historical_span_ids: linked_spans
+            .intersection(&exclusions)
             .map(|id| (*id).to_owned())
             .collect(),
         reviewed_excluded_span_ids: exclusions.into_iter().map(str::to_owned).collect(),

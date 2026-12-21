@@ -295,3 +295,79 @@ fn renaming_a_legacy_book_does_not_reproject_unedited_lettering() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn font_maintenance_contract() -> Result<()> {
+    // Capture the shaping inputs and positions that future engine trials must
+    // preserve or replay through a versioned legacy path.
+    let mut signatures = Vec::new();
+    for face in [
+        FontFace::BarlowSemibold,
+        FontFace::BarlowSemiboldItalic,
+        FontFace::DejaVuSansRegular,
+        FontFace::DejaVuSansBold,
+        FontFace::DejaVuSansOblique,
+        FontFace::DejaVuSansBoldOblique,
+        FontFace::ComicNeueRegular,
+        FontFace::ComicNeueBold,
+        FontFace::ComicNeueBoldItalic,
+        FontFace::BangersRegular,
+        FontFace::KalamBold,
+    ] {
+        let font = rustybuzz::Face::from_slice(face.bytes(), 0).context("Missing shaping data")?;
+        for text in [
+            "AV office",
+            "Cafe\u{0301} - 123",
+            "\u{0633}\u{0644}\u{0627}\u{0645}",
+        ] {
+            let mut input = rustybuzz::UnicodeBuffer::new();
+            input.push_str(text);
+            input.guess_segment_properties();
+            let shaped = rustybuzz::shape(&font, &[], input);
+            let glyphs: Vec<_> = shaped
+                .glyph_infos()
+                .iter()
+                .zip(shaped.glyph_positions())
+                .map(|(glyph, position)| {
+                    (
+                        glyph.glyph_id,
+                        glyph.cluster,
+                        position.x_advance,
+                        position.y_advance,
+                        position.x_offset,
+                        position.y_offset,
+                    )
+                })
+                .collect();
+            assert!(!glyphs.is_empty());
+            signatures.push((face, sha(face.bytes()), text, font.units_per_em(), glyphs));
+        }
+    }
+    let fingerprint = sha(&serde_json::to_vec(&signatures)?);
+    assert_eq!(
+        fingerprint,
+        "71b2a16043e4b2823b07082bdf21696051b2be1de47a0623844109099ee4f4ac"
+    );
+    // The historical archive binds line placement, masks, image bytes and
+    // approved book digests to the currently shipped fonts. The separate
+    // roundtrip test exercises editing and reconstruction of these same books.
+    let dir = tempfile::tempdir()?;
+    let bytes = include_bytes!("fixtures/projective-replay.zip");
+    zip::ZipArchive::new(Cursor::new(bytes.as_slice()))?.extract(dir.path())?;
+    for case in ["raw-horizon", "norm-sign", "raw-overlap", "norm-overlap"] {
+        let root = dir.path().join(case);
+        let book = root.join("book");
+        for face in [FontFace::BarlowSemibold, FontFace::BarlowSemiboldItalic] {
+            let bytes = face.bytes();
+            fs::write(
+                book.join("assets/fonts")
+                    .join(format!("{}.ttf", sha(bytes))),
+                bytes,
+            )?;
+        }
+        let original = fs::read(book.join("book.json"))?;
+        assert_eq!(verify(&book)?["book_sha256"], sha(&original), "{case}");
+        require_publication_approval(&root, &book)?;
+    }
+    Ok(())
+}

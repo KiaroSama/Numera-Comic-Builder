@@ -6,7 +6,43 @@ use args::{Cli, Command, Job, RefAction, TextAction};
 use clap::Parser;
 use runtime::{RunLog, Status, error_payload};
 use serde_json::{Value, json};
-use std::{fs, process::ExitCode};
+use std::{fs, path::Path, process::ExitCode};
+
+fn coverage_pending(root: &Path, book: &Path, error: &anyhow::Error) -> Value {
+    json!({
+        "book":book,
+        "status":"needs_coverage",
+        "coverage_ready":false,
+        "coverage_error":builder_store::sanitize_diagnostic(&format!("{error:#}")),
+        "next_step":"Correct the ordered story mapping and resolve pending source regions. Preview the audit and replace the coverage report only after a successful run.",
+        "coverage_path":book.join("plans/coverage.json"),
+        "next_command":format!(
+            "numera-comic-builder --project \"{}\" --json plan --manifest \"{}\"",
+            root.display(), book.join("plans/story.json").display()
+        )
+    })
+}
+
+fn review_status(root: &Path, book: &Path) -> Result<Value> {
+    let mut review = project::review_state(root, book)?;
+    review["book"] = json!(book);
+    match builder_delivery::coverage_readiness(root, book) {
+        Ok(()) => review["coverage_ready"] = json!(true),
+        Err(error) => {
+            let pending = coverage_pending(root, book, &error);
+            for key in [
+                "coverage_ready",
+                "coverage_error",
+                "coverage_path",
+                "next_step",
+                "next_command",
+            ] {
+                review[key] = pending[key].clone();
+            }
+        }
+    }
+    Ok(review)
+}
 
 fn execute(cli: Cli) -> Result<(Value, Status)> {
     if matches!(&cli.cmd, Command::InstallSkills { .. }) && cli.project.is_none() {
@@ -29,17 +65,22 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             builder_io::apply_ocr(&root, &receipt)?;
             json!({"status":"receipt_applied"})
         }
-        Command::Inspect => {
+        Command::Inspect { book } => {
             let mut v = json!({"project":project::read(&root.join("project.json"))?});
             if root.join("sources/extraction/current.json").is_file() {
                 v["source"] = serde_json::to_value(builder_io::inspect(&root)?)?
             }
-            if default_book.join("book.json").is_file() {
-                v["book"] = project::review_state(&root, &default_book)?
+            if let Some(book) = book {
+                v["book_path"] = json!(book);
+                v["book"] = review_status(&root, &book)?;
+            } else if default_book.join("book.json").is_file() {
+                v["book_path"] = json!(default_book);
+                v["book"] = review_status(&root, &default_book)?;
             }
             v
         }
         Command::Mcp { .. } => unreachable!("Handled by the stdio entrypoint"),
+        Command::StorageReport => builder_host::storage_report(&root)?,
         Command::Doctor => {
             let gpu = if cli.device == "cpu" {
                 json!({"selected":"cpu","probed":false,"cpu_reference":true,"remote_generation_accelerated":false})
@@ -64,6 +105,10 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             })
         }
         Command::Cast { action } => match action {
+            args::CastAction::Gallery { scope, output } => {
+                builder_host::cast_review_gallery(&root, &scope, &output)?
+            }
+            args::CastAction::SheetChroma { image } => builder_host::sheet_chroma(&image)?,
             args::CastAction::ReferencePlan { manifest } => {
                 builder_host::cast_reference_plan(&root, &manifest)?
             }
@@ -94,6 +139,15 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
                 reason,
             } => builder_host::approve_identity_override(&root, &manifest, &human_id, &reason)?,
         },
+        Command::SceneReport {
+            storyboard,
+            reviews,
+        } => builder_core::scene_report(
+            &builder_io::inspect(&root)?,
+            &root,
+            &storyboard,
+            reviews.as_deref(),
+        )?,
         Command::Plan {
             manifest,
             storyboard,
@@ -157,7 +211,15 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             let mut comparator = builder_gpu::PageComparator::new(&cli.device)?;
             builder_render::compose(&manifest, &dir)?;
             builder_delivery::verify_with_device(&dir, &mut comparator)?;
-            let mut review = project::review_state(&root, &dir)?;
+            let mut review = match builder_delivery::coverage_readiness(&root, &dir) {
+                Ok(()) => {
+                    let mut ready = project::review_state(&root, &dir)?;
+                    ready["book"] = json!(dir);
+                    ready["coverage_ready"] = json!(true);
+                    ready
+                }
+                Err(error) => coverage_pending(&root, &dir, &error),
+            };
             if cli.device != "auto" {
                 review["compute"] = comparator.report();
             }
@@ -198,7 +260,7 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
                     &evidence.context("Artifact-bound observations required")?,
                 )?
             } else {
-                project::review_state(&root, &dir)?
+                review_status(&root, &dir)?
             }
         }
         Command::Repair {
@@ -225,13 +287,27 @@ fn execute(cli: Cli) -> Result<(Value, Status)> {
             kind,
         } => {
             let dir = book.unwrap_or(default_book);
+            let filename = output
+                .file_name()
+                .and_then(|v| v.to_str())
+                .context("Missing publication filename")?;
+            let disclosure = builder_export::describe_output(
+                &dir,
+                filename,
+                kind.as_deref(),
+                &edition,
+                &quality,
+            )?;
+            if let Some(warning) = disclosure["warning"].as_str() {
+                eprintln!("{warning}");
+            }
             let approval = builder_delivery::require_publication_approval(&root, &dir)?;
             if let Some(k) = kind {
                 builder_delivery::bundle(&approval, &output, &k)?
             } else {
                 builder_export::export(&approval, &output, &edition, &quality)?
             }
-            json!({"output":output,"bytes":fs::metadata(&output)?.len(),"edition":edition,"quality":quality})
+            json!({"output":output,"bytes":fs::metadata(&output)?.len(),"edition":edition,"quality":quality,"disclosure":disclosure})
         }
         Command::VerifyPlugins { source } => builder_install::verify_plugins(&source)?,
         Command::InstallSkills {

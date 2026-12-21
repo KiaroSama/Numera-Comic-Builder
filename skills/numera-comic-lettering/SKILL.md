@@ -46,6 +46,11 @@ Keep the physical trim and planned fold when fitting copy. If a line crowds the 
 ```sh
 numera-comic-builder compose --manifest composition.json
 numera-comic-builder verify
+```
+
+For an imported source, write the ordered mapping to `book/plans/story.json` with the current source digest, matching page IDs, source pages and retained span IDs. Save `numera-comic-builder --json plan --manifest book/plans/story.json` to `book/plans/coverage.json`. Resolve pending regions and unmapped source text. A source-free book skips these files. If composition uses `--out proof`, keep the plans under `proof/plans/` and pass `--book proof` to verify, review and export. An incomplete source-linked build or resume exits 4.
+
+```sh
 numera-comic-builder review
 ```
 

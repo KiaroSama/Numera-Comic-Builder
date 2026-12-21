@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::Path};
+use std::{collections::BTreeMap, fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 pub fn read(path: &Path) -> Result<Value> {
     serde_json::from_slice(
@@ -96,16 +96,20 @@ pub fn text_changes(manifest: &Path, changes: &Value) -> Result<Value> {
         .context("Text changes must be a JSON array")?;
     ensure!(!parts.is_empty(), "No text changes supplied");
     let _lock = builder_render::lock_layout_after(directory, || {
-        apply_text_changes(&mut read(manifest)?, parts)
+        apply_text_changes(&mut read(manifest)?, parts).map(|_| ())
     })?;
     // The first edit may have raced with a writer while validating the initial input.
     let mut data = read(manifest)?;
-    apply_text_changes(&mut data, parts)?;
-    write(manifest, &data)?;
-    Ok(json!({"changed_regions":parts.len(),"artwork_regenerated":false}))
+    let changed = apply_text_changes(&mut data, parts)?;
+    if changed > 0 {
+        write(manifest, &data)?;
+    }
+    Ok(json!({"changed_regions":changed,"artwork_regenerated":false}))
 }
 
-fn apply_text_changes(data: &mut Value, parts: &[Value]) -> Result<()> {
+fn apply_text_changes(data: &mut Value, parts: &[Value]) -> Result<usize> {
+    let mut targets = BTreeMap::new();
+    let mut changed = 0;
     for part in parts {
         let page = part["page"].as_str().context("Missing page identifier")?;
         let region = part["region"]
@@ -113,6 +117,13 @@ fn apply_text_changes(data: &mut Value, parts: &[Value]) -> Result<()> {
             .context("Missing region identifier")?;
         let text = part["text"].as_str().context("Missing new text")?;
         ensure!(text.chars().count() <= 8192, "Text is too long");
+        if let Some(previous) = targets.insert((page, region), text) {
+            ensure!(
+                previous == text,
+                "Conflicting edits for page {page}, region {region}"
+            );
+            continue;
+        }
         let p = data["pages"]
             .as_array_mut()
             .context("Missing pages")?
@@ -125,10 +136,13 @@ fn apply_text_changes(data: &mut Value, parts: &[Value]) -> Result<()> {
             .iter_mut()
             .find(|r| r["id"] == region)
             .ok_or_else(|| anyhow!("Unknown region {region}"))?;
-        r["text"] = json!(text);
+        if r["text"] != text {
+            r["text"] = json!(text);
+            changed += 1;
+        }
     }
     let _: builder_render::CompositionInput = serde_json::from_value(data.clone())?;
-    Ok(())
+    Ok(changed)
 }
 pub fn prepare_plan(root: &Path) -> Result<Value> {
     let index = builder_io::inspect(root)?;

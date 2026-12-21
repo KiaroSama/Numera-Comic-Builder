@@ -172,12 +172,12 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
             by_ordinal.insert(ordinal.unwrap_or(id), region);
         }
     }
-    let reviewed: HashMap<_, _> = previous
-        .spans
-        .iter()
-        .filter(|s| !raw(s))
-        .filter_map(|s| Some((s.locator["region"].as_str()?, s)))
-        .collect();
+    let mut reviewed: HashMap<&str, Vec<&SourceSpan>> = HashMap::new();
+    for span in previous.spans.iter().filter(|s| !raw(s)) {
+        if let Some(region) = span.locator["region"].as_str() {
+            reviewed.entry(region).or_default().push(span);
+        }
+    }
     let fresh_raw: HashMap<_, _> = fresh.spans.iter().map(|s| (s.id.as_str(), s)).collect();
     let base_ids: HashSet<_> = previous
         .spans
@@ -207,6 +207,7 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
             && region.resolution.is_some()
     });
     let mut candidates = Vec::new();
+    let mut reopened = HashSet::new();
     for (index, region) in fresh.review_regions.iter_mut().enumerate() {
         let found = old_regions
             .get(region.id.as_str())
@@ -229,6 +230,26 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
         let Some(old) = same_region.or_else(|| aggregate.filter(|_| single_image)) else {
             continue;
         };
+        // A legacy combined ruby review cannot determine which words precede
+        // an embedded image. Reopen that region and retain the old revision.
+        if old.locator["markup"] == "ruby"
+            && reviewed.get(old.id.as_str()).is_some_and(|spans| {
+                spans.len() == 1
+                    && spans[0].locator["replaces"]
+                        .as_array()
+                        .is_some_and(|targets| {
+                            fresh
+                                .image_positions
+                                .iter()
+                                .any(|p| p.preceding_spans > 0 && p.preceding_spans < targets.len())
+                        })
+            })
+        {
+            if let Some(spans) = reviewed.get(old.id.as_str()) {
+                reopened.extend(spans.iter().map(|span| span.id.as_str()));
+            }
+            continue;
+        }
         if !(unchanged_images && unchanged_text) {
             if !region.locator["asset"].is_string() {
                 continue;
@@ -240,8 +261,10 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
             {
                 Some("illustration_only" | "blank") => {}
                 Some("transcribed") => {
-                    if let Some(&span) = reviewed.get(old.id.as_str()) {
-                        candidates.push((index, old, span));
+                    if let Some(spans) = reviewed.get(old.id.as_str())
+                        && let [span] = spans.as_slice()
+                    {
+                        candidates.push((index, old, *span));
                     }
                     continue;
                 }
@@ -255,6 +278,41 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
         let region = &mut fresh.review_regions[index];
         retained.insert(old.id.as_str(), region.id.clone());
         region.resolution.clone_from(&old.resolution);
+    }
+    // A correction of a reopened combined reading depends on the same
+    // unresolved evidence. Its stored receipt remains in immutable history.
+    while !reopened.is_empty() {
+        let dependent: Vec<_> = retained
+            .keys()
+            .copied()
+            .filter(|id| {
+                reviewed.get(id).is_some_and(|spans| {
+                    spans.iter().any(|span| {
+                        span.locator["replaces"].as_array().is_some_and(|targets| {
+                            targets
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .any(|target| reopened.contains(target))
+                        })
+                    })
+                })
+            })
+            .collect();
+        reopened.clear();
+        for old_id in dependent {
+            if let Some(current_id) = retained.remove(old_id) {
+                if let Some(region) = fresh
+                    .review_regions
+                    .iter_mut()
+                    .find(|region| region.id == current_id)
+                {
+                    region.resolution = None;
+                }
+                if let Some(spans) = reviewed.get(old_id) {
+                    reopened.extend(spans.iter().map(|span| span.id.as_str()));
+                }
+            }
+        }
     }
     if let Some(old) = aggregate
         && !retained.contains_key(old.id.as_str())
@@ -278,11 +336,12 @@ fn restore_page(previous: &SourcePage, fresh: &mut SourcePage, rtf: bool) {
     }
     let mut suppressed = HashSet::new();
     for region in retained.keys() {
-        if let Some(ids) = reviewed
-            .get(region)
-            .and_then(|s| s.locator["replaces"].as_array())
-        {
-            suppressed.extend(ids.iter().filter_map(Value::as_str));
+        if let Some(spans) = reviewed.get(region) {
+            for span in spans {
+                if let Some(ids) = span.locator["replaces"].as_array() {
+                    suppressed.extend(ids.iter().filter_map(Value::as_str));
+                }
+            }
         }
     }
     if !unchanged_text {

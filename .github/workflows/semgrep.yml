@@ -17,7 +17,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Scan Rust and workflow files
+      - name: Compare tracked Rust and workflow inputs with the scan report
+        shell: sh
         run: |
-          semgrep scan --config p/rust --config p/github-actions \
-            --strict --error --verbose --metrics=off --disable-version-check rust .github/workflows
+          set -eu
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, sys
+          def check_report(files, report, exit_code):
+              scanned = {pathlib.Path(p).as_posix() for p in report["paths"]["scanned"]}
+              missing = set(files) - scanned
+              extra = scanned - set(files)
+              print(f"Tracked {len(files)}, scanned {len(scanned)}")
+              for name in sorted(missing):
+                  print("Missing", name)
+              for name in sorted(extra):
+                  print("Unexpected", name)
+              for finding in report["results"]:
+                  path = pathlib.Path(finding["path"])
+                  scope = "fixture" if "tests" in path.parts or path.name == "tests.rs" else "source"
+                  print(scope, finding["check_id"], path, finding["start"]["line"])
+              if missing or extra or report["errors"] or report["results"] or exit_code:
+                  sys.exit("Review incomplete scan or findings")
+
+          root = pathlib.Path.cwd()
+          listing = subprocess.check_output([
+              "git", "-c", f"safe.directory={root}", "ls-files", "-z", "--",
+              "*.rs", ".github/workflows/*.yml", ".github/workflows/*.yaml",
+          ])
+          files = sorted(os.fsdecode(p) for p in listing.split(b"\0") if p)
+          if not files or not any(p.startswith("xtask/") for p in files):
+              sys.exit("Missing tracked scan inputs")
+          scan = subprocess.run([
+              "semgrep", "scan", "--config", "p/rust", "--config", "p/github-actions",
+              "--strict", "--error", "--metrics=off", "--disable-version-check",
+              "--json", "--no-git-ignore", "--", *files,
+          ], stdout=subprocess.PIPE, check=False)
+          report = json.loads(scan.stdout)
+          check_report(files, report, scan.returncode)
+          PY

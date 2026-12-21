@@ -8,11 +8,8 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 marker="<!-- numera-release $GITHUB_SHA ci=$CI_RUN "
 release_names | LC_ALL=C sort > "$scratch/expected"
-case "$CHANNEL:$RELEASE_TAG" in
-  trial:v0.1.0) prerelease=true ;;
-  stable:2.0) prerelease=false ;;
-  *) exit 1 ;;
-esac
+[[ $CHANNEL == stable && $RELEASE_TAG == 2.1 ]]
+prerelease=false
 [[ $ASSET_ID =~ ^[1-9][0-9]*$ && $CI_RUN =~ ^[1-9][0-9]*$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 
 check_tag() {
@@ -81,10 +78,8 @@ check_complete() {
   jq -r '.[]|select(.name!="SHA256SUMS" and .name!="SHA256SUMS.sig")|
     [.name,(.digest|ltrimstr("sha256:"))]|@tsv' "$scratch/assets" | LC_ALL=C sort | \
     awk -F '\t' '{print $2 "  " $1}' | cmp - "$dir/SHA256SUMS"
-  if [[ $CHANNEL == stable ]]; then
-    for name in publisher-cert.pem publisher-key.pem publisher.json SHA256SUMS.sig; do read_asset "$name" "$dir"; done
-    verify_identity "$dir"
-  fi
+  for name in publisher-cert.pem publisher-key.pem publisher.json SHA256SUMS.sig; do read_asset "$name" "$dir"; done
+  verify_identity "$dir"
 }
 
 recover_package() {
@@ -109,11 +104,7 @@ check_tag
 releases=$(gh api --paginate --slurp "$api/releases?per_page=100" | jq -c --arg tag "$RELEASE_TAG" '[.[][]|select(.tag_name==$tag)]')
 jq -e 'length<=1' <<< "$releases" >/dev/null
 if [[ $(jq length <<< "$releases") == 0 ]]; then
-  if [[ $CHANNEL == trial ]]; then
-    trust="Unsigned trial builds for practical testing."
-  else
-    trust="Windows executables carry timestamped Authenticode signatures. Detached signatures cover every executable, archive and the checksum list."
-  fi
+  trust="Windows executables carry timestamped Authenticode signatures. Detached signatures cover every executable, archive and the checksum list."
   notes=$(printf '%s\n\nCommit %s\n\nBuild evidence: %s/%s/actions/runs/%s\n\nRelease notes: %s/%s/blob/%s/docs/release.md\n\n%sartifact=%s -->' \
     "$trust" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$CI_RUN" \
     "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$marker" "$ASSET_ID")
@@ -128,8 +119,6 @@ release_id=$(jq -er .id <<< "$release")
 jq -e --arg tag "$RELEASE_TAG" --argjson pre "$prerelease" '.tag_name==$tag and .prerelease==$pre' <<< "$release" >/dev/null
 if [[ $(jq -r .draft <<< "$release") == false ]]; then
   check_complete
-  # A published trial predates the workflow marker. Its existing public bytes stay untouched.
-  if [[ $CHANNEL == trial ]]; then jq -e --arg sha "$GITHUB_SHA" '.body|contains($sha)' <<< "$release" >/dev/null; fi
   exit 0
 fi
 original=$(jq -er --arg marker "$marker" \
@@ -151,7 +140,7 @@ while read -r name; do
 done < "$scratch/expected"
 check_complete
 check_tag
-if [[ $prerelease == true ]]; then latest=false; else latest=true; fi
+latest=true
 jq -n --arg latest "$latest" '{draft:false,make_latest:$latest}' | \
   gh api --method PATCH "$api/releases/$release_id" --input - | \
   jq -e --arg tag "$RELEASE_TAG" --argjson pre "$prerelease" '.tag_name==$tag and .prerelease==$pre and .draft==false' >/dev/null

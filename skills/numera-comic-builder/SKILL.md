@@ -9,7 +9,7 @@ Start with a book directory, the source file, the selected physical pages or cha
 
 ## Check the host
 
-Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 2.0.0 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
+Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 2.1.0 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
 
 ## Start or resume a book
 

@@ -38,6 +38,179 @@ fn fixture(root: &Path) -> Result<()> {
     fs::write(root.join("layout.json"), serde_json::to_vec(&spec)?)?;
     Ok(())
 }
+
+#[test]
+fn epub_clock_contract() -> Result<()> {
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fixture(root)?;
+    let book = root.join("book");
+    compose(&root.join("layout.json"), &book)?;
+    let index = book.join("book.json");
+    let modified = SystemTime::UNIX_EPOCH + Duration::new(946_684_800, 123_456_789);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&index)?
+        .set_modified(modified)?;
+    let approval = support::approve(root, &book)?;
+    let original = fs::read(&index)?;
+    let actual_mtime = fs::metadata(&index)?.modified()?;
+    assert_eq!(
+        actual_mtime
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_secs(),
+        946_684_800
+    );
+    // Respect the runner's environment without mutating it. The unit fixture
+    // exercises every override and fallback case explicitly.
+    let expected = match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+            .filter(|date| (-262_143..=262_142).contains(&date.year()))
+            .map(|date| {
+                let year = match date.year() {
+                    y if y < 0 => format!("-{:04}", y.unsigned_abs()),
+                    y if y >= 10_000 => format!("+{y}"),
+                    y => format!("{y:04}"),
+                };
+                format!(
+                    "{year}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+                    date.month() as u8,
+                    date.day(),
+                    date.hour(),
+                    date.minute(),
+                    date.second()
+                )
+            }),
+        Err(_) => Some("2000-01-01T00:00:00Z".to_owned()),
+    };
+    let output = root.join("reader.epub");
+    let result = export(&approval, &output, "lettered", "high");
+    if let Some(expected) = expected {
+        result?;
+        let mut archive = zip::ZipArchive::new(File::open(output)?)?;
+        let mut opf = String::new();
+        archive.by_name("EPUB/book.opf")?.read_to_string(&mut opf)?;
+        let document = roxmltree::Document::parse(&opf)?;
+        let timestamp = document
+            .descendants()
+            .find(|n| n.attribute("property") == Some("dcterms:modified"))
+            .context("Missing EPUB date")?;
+        assert_eq!(timestamp.text(), Some(expected.as_str()));
+    } else {
+        assert!(result.is_err());
+        assert!(!output.exists());
+    }
+    assert_eq!(fs::read(&index)?, original);
+    assert_eq!(fs::metadata(&index)?.modified()?, actual_mtime);
+    Ok(())
+}
+
+#[test]
+fn epub_title_contract() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    fixture(d.path())?;
+    let input = d.path().join("layout.json");
+    let book = d.path().join("book");
+    let output = d.path().join("reader.epub");
+    let mut spec: serde_json::Value = serde_json::from_slice(&fs::read(&input)?)?;
+    fs::write(&output, b"previous delivery")?;
+    for title in ["", " \t\n"] {
+        spec["title"] = json!(title);
+        fs::write(&input, serde_json::to_vec(&spec)?)?;
+        compose(&input, &book)?;
+        let approval = support::approve(d.path(), &book)?;
+        let error = export(&approval, &output, "lettered", "high").unwrap_err();
+        assert!(format!("{error:#}").contains("title"));
+        assert_eq!(fs::read(&output)?, b"previous delivery");
+    }
+    Ok(())
+}
+#[test]
+fn accessible_epub_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    let book = root.join("book");
+    compose(&root.join("layout.json"), &book)?;
+    let index: Book = serde_json::from_reader(File::open(book.join("book.json"))?)?;
+    let page = &index.pages[0];
+    let payload = |edition: &str, digest: &str, text: &str| {
+        json!({
+            "page_id":page.id,"edition":edition,"revision":page.revision,"image_sha256":digest,
+            "language":"en","reading_direction":index.reading_direction,"text":text
+        })
+    };
+    let record = |description: serde_json::Value| {
+        json!({
+            "author":"writer","description":description,
+            "review":{"reviewer":"editor","decision":"approved","description":description}
+        })
+    };
+    let lettered = "Two friends meet. One says: A & B.";
+    let clean = "Two friends meet.";
+    let mut sidecar = json!({"schema_version":1, "descriptions":[
+        record(payload("lettered", &page.lettered_sha256, lettered)),
+        record(payload("clean", &page.clean_sha256, clean))
+    ]});
+    let path = book.join("plans/epub-descriptions.json");
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(&path, serde_json::to_vec(&sidecar)?)?;
+    let read_alt = |output: &Path| -> Result<String> {
+        let mut zip = zip::ZipArchive::new(File::open(output)?)?;
+        let mut html = String::new();
+        zip.by_name("EPUB/pages/p000001.xhtml")?
+            .read_to_string(&mut html)?;
+        let document = roxmltree::Document::parse(&html)?;
+        let img = document
+            .descendants()
+            .find(|node| node.tag_name().name() == "img")
+            .context("Page image")?;
+        Ok(img
+            .attribute("alt")
+            .context("Image alternative")?
+            .to_owned())
+    };
+    let approval = support::approve(root, &book)?;
+    let reader = root.join("reader.epub");
+    let empty = root.join("clean.epub");
+    export(&approval, &reader, "lettered", "lossless")?;
+    export(&approval, &empty, "clean", "lossless")?;
+    assert_eq!(read_alt(&reader)?, lettered);
+    assert_eq!(read_alt(&empty)?, clean);
+
+    let bundle = root.join("editable.zip");
+    builder_delivery::bundle(&approval, &bundle, "editable")?;
+    let mut zip = zip::ZipArchive::new(File::open(bundle)?)?;
+    assert!(zip.by_name("plans/epub-descriptions.json").is_err());
+
+    let delivered = fs::read(&reader)?;
+    sidecar["descriptions"][0]["description"]["text"] = json!("Unreviewed replacement.");
+    fs::write(&path, serde_json::to_vec(&sidecar)?)?;
+    assert!(export(&approval, &reader, "lettered", "lossless").is_err());
+    assert_eq!(fs::read(&reader)?, delivered);
+    drop(approval);
+    let approval = support::approve(root, &book)?;
+    export(&approval, &reader, "lettered", "lossless")?;
+    assert_eq!(read_alt(&reader)?, page.title);
+    export(&approval, &empty, "clean", "lossless")?;
+    assert_eq!(read_alt(&empty)?, clean);
+
+    // A matching review of a different revision cannot leak into this edition.
+    drop(approval);
+    sidecar["descriptions"][1]["description"]["revision"] = json!("stale");
+    sidecar["descriptions"][1]["review"]["description"] =
+        sidecar["descriptions"][1]["description"].clone();
+    fs::write(&path, serde_json::to_vec(&sidecar)?)?;
+    let approval = support::approve(root, &book)?;
+    export(&approval, &empty, "clean", "lossless")?;
+    assert_eq!(read_alt(&empty)?, page.title);
+    Ok(())
+}
+
 #[test]
 fn both_editions_share_exact_16_bit_art_and_only_masked_ink_changes() -> Result<()> {
     let d = tempfile::tempdir()?;

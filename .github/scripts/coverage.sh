@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # Measure the full workspace on the hosted Linux x64 test runner.
 set -euo pipefail
+if [[ ${1-} == verify-badge ]]; then
+  [[ $# == 5 ]]
+  expected=$2 served=$3 percent=$4 sha=$5
+  [[ "$sha" =~ ^[0-9a-f]{40}$ && "$percent" =~ ^[0-9]{1,3}\.[0-9]{2}%$ ]]
+  # Pages serves a static copy. Requiring identical bytes also catches broken markup.
+  grep -Fq '<svg xmlns="http://www.w3.org/2000/svg"' "$served" || { echo 'Expected SVG content' >&2; exit 1; }
+  grep -Fq "<desc>Workspace function coverage at $sha</desc>" "$served" || { echo 'Stale commit' >&2; exit 1; }
+  grep -Fq "<title>coverage: $percent</title>" "$served" || { echo 'Incorrect title' >&2; exit 1; }
+  grep -Fq ">$percent</text>" "$served" || { echo 'Incorrect percentage' >&2; exit 1; }
+  cmp -s "$expected" "$served" || { echo 'Badge markup changed' >&2; exit 1; }
+  exit 0
+fi
 [[ $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
 tools=$(mktemp -d "$RUNNER_TEMP/coverage.XXXXXXXX")
 trap 'rm -rf -- "$tools"' EXIT

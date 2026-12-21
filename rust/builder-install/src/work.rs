@@ -316,7 +316,7 @@ pub(crate) fn create_stage(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn copy_verified(from: &Path, to: &Path, expected: &str) -> Result<()> {
-    let mut source = File::open(from)?;
+    let mut source = open_regular(from)?;
     let mut output = private_file(to)?;
     std::io::copy(&mut source, &mut output)?;
     output.set_permissions(source.metadata()?.permissions())?;

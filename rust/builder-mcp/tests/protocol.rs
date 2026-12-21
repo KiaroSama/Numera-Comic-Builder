@@ -37,6 +37,171 @@ fn tool(id: i32, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn mcp_result_size_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let file = temp.path().join("project.json");
+    let mut messages = hello();
+    messages.push(tool(2, "inspect", json!({})));
+    messages.push(request(3, "ping", json!({})));
+    fs::write(&file, br#"{"title":""}"#)?;
+    let small = run(temp.path(), None, &messages)?;
+    let overhead = small[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .len();
+    let limit = 1024 * 1024;
+    for size in [limit - 1, limit, limit + 1] {
+        let title = format!("é\"{}", "a".repeat(size - overhead - 4));
+        fs::write(&file, serde_json::to_vec(&json!({"title":title}))?)?;
+        let replies = run(temp.path(), None, &messages)?;
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[1]["id"], 2);
+        assert_eq!(replies[2]["id"], 3);
+        assert_eq!(replies[2]["result"], json!({}));
+        let body = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+        if size > limit {
+            assert_eq!(replies[1]["result"]["isError"], true);
+            assert!(body.contains("output limit"));
+            assert!(body.len() < 200);
+        } else {
+            assert_eq!(replies[1]["result"]["isError"], false);
+            assert_eq!(body.len(), size);
+            // The JSON-RPC envelope may contain extra escapes and is not the tool text limit.
+            assert_eq!(
+                serde_json::from_str::<Value>(body)?["project"]["title"],
+                title
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn preview_fixture(root: &Path, pages: usize) -> Result<()> {
+    fs::write(root.join("project.json"), b"{}")?;
+    fs::create_dir_all(root.join("exports"))?;
+    builder_render::raster::save_mask(&root.join("art.png"), 2, 1, &[0, 255])?;
+    let spec = root.join("compose.json");
+    let pages: Vec<_> = (0..pages)
+        .map(|n| json!({"id":format!("p{n}"),"art":"art.png"}))
+        .collect();
+    fs::write(
+        &spec,
+        serde_json::to_vec(
+            &json!({"title":"Preview fixture","publication_mode":"manual","pages":pages}),
+        )?,
+    )?;
+    builder_render::compose(&spec, &root.join("book"))?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn preview(root: &Path, output: Option<&Path>, filename: &str) -> Result<Value> {
+    let mut messages = hello();
+    messages.push(tool(2, "prepare_export", json!({"filename":filename})));
+    let replies = run(root, output, &messages)?;
+    let result = &replies[1]["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    Ok(serde_json::from_str(
+        result["content"][0]["text"].as_str().unwrap(),
+    )?)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn mcp_preview_contract() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    preview_fixture(root, 2)?;
+    let bound = Some(Path::new("exports"));
+    let disabled = preview(root, None, "reader.pdf")?;
+    assert_eq!(disabled["eligibility"], "disabled");
+    let png = preview(root, bound, "reader.png")?;
+    assert_eq!(png["eligibility"], "incompatible_format");
+    fs::write(root.join("exports/existing.pdf"), b"keep")?;
+    assert_eq!(
+        preview(root, bound, "existing.pdf")?["eligibility"],
+        "name_collision"
+    );
+    assert_eq!(
+        preview(root, bound, "new.pdf")?["eligibility"],
+        "approval_pending"
+    );
+    let single = tempdir()?;
+    preview_fixture(single.path(), 1)?;
+    let approval = support::approve(single.path(), &single.path().join("book"))?;
+    drop(approval);
+    let eligible = preview(single.path(), bound, "reader.png")?;
+    assert_eq!(eligible["eligibility"], "ready");
+    assert_eq!(eligible["disclosure"]["editions"], json!(["lettered"]));
+    assert!(!single.path().join("exports/reader.png").exists());
+    fs::write(single.path().join("exports/reader.png"), b"late winner")?;
+    let mut messages = hello();
+    messages.push(tool(2, "export", json!({"filename":"reader.png"})));
+    assert_eq!(
+        run(single.path(), bound, &messages)?[1]["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        fs::read(single.path().join("exports/reader.png"))?,
+        b"late winner"
+    );
+    assert_eq!(fs::read_dir(root.join("exports"))?.count(), 1);
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn mcp_filenames_contract() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    preview_fixture(root, 1)?;
+    let mut messages = hello();
+    messages.push(request(2, "tools/list", json!({})));
+    let replies = run(root, Some(Path::new("exports")), &messages)?;
+    let tools = replies[1]["result"]["tools"].as_array().unwrap();
+    let schema = &tools
+        .iter()
+        .find(|t| t["name"] == "prepare_export")
+        .unwrap()["inputSchema"]["properties"]["filename"];
+    assert!(schema["pattern"].is_string());
+    let desc = schema["description"].as_str().unwrap();
+    assert!(desc.contains("96") && desc.contains("COM") && desc.contains("webtoon"));
+    let max = format!("{}.pdf", "a".repeat(96));
+    for valid in ["Book_1.pdf", "a.cbz", "a.epub", "a.zip", "a.png", &max] {
+        preview(root, None, valid)?;
+    }
+    let over = format!("{}.pdf", "a".repeat(97));
+    for invalid in [
+        ".pdf",
+        "a.PDF",
+        "NUL.pdf",
+        "com0.pdf",
+        "LPT9.zip",
+        "../a.pdf",
+        "a/b.pdf",
+        "a b.pdf",
+        "a.webtoon.zip",
+        &over,
+    ] {
+        let mut messages = hello();
+        messages.push(tool(2, "prepare_export", json!({"filename":invalid})));
+        let replies = run(root, None, &messages)?;
+        let result = &replies[1]["result"];
+        assert_eq!(result["isError"], true, "{invalid}");
+        if invalid.ends_with(".webtoon.zip") {
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("CLI")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn read_only_session_negotiates_and_does_not_advertise_export() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
@@ -134,10 +299,7 @@ fn export_requires_bound_subdirectory_and_safe_new_filename() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
     let external = tempdir()?;
-    fs::write(root.join("project.json"), b"{}")?;
-    fs::create_dir(root.join("exports"))?;
-    fs::create_dir(root.join("book"))?;
-    fs::write(root.join("book/book.json"), b"{}")?;
+    preview_fixture(root, 1)?;
     assert!(run(root, Some(external.path()), &hello()).is_err());
     assert!(run(root, Some(root), &hello()).is_err());
     let mut m = hello();

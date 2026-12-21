@@ -80,6 +80,49 @@ fn accepts_the_same_original_idempotently_and_quarantines_a_changed_receipt() ->
     assert_eq!(accept(root, "courtyard-001", &p, &art)?, legacy_result);
     Ok(())
 }
+
+#[test]
+fn receipt_conflict_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let job = prepare(root, &put(root, "request.json", &request()?)?)?;
+    let (first, first_hash) = image(root)?;
+    let first_receipt = put(
+        root,
+        "first.json",
+        &receipt(&job["request_sha256"], &first_hash),
+    )?;
+    let approved = accept(root, "courtyard-001", &first_receipt, &first)?;
+    let other = root.join("other.png");
+    image::RgbImage::from_pixel(2, 3, image::Rgb([1, 1, 1])).save(&other)?;
+    let other_hash = hex::encode(Sha256::digest(fs::read(&other)?));
+    let other_receipt = put(
+        root,
+        "other.json",
+        &receipt(&job["request_sha256"], &other_hash),
+    )?;
+    let ledger = root.join("jobs/host/ledger.json");
+    let before = fs::read(&ledger)?;
+    assert!(accept(root, "courtyard-001", &other_receipt, &other).is_err());
+    assert!(
+        !root
+            .join(format!("assets/host-originals/{other_hash}.png"))
+            .exists()
+    );
+    assert!(
+        root.join(format!("jobs/host/quarantine/{other_hash}.original"))
+            .exists()
+    );
+    let retained = root.join(format!("assets/host-originals/{first_hash}.png"));
+    fs::remove_file(&retained)?;
+    assert_eq!(
+        accept(root, "courtyard-001", &first_receipt, &first)?,
+        approved
+    );
+    assert_eq!(fs::read(&retained)?, fs::read(first)?);
+    assert_eq!(fs::read(ledger)?, before);
+    Ok(())
+}
 #[test]
 fn unverified_reference_capacity_and_superseded_receipts_are_rejected() -> Result<()> {
     let d = tempdir()?;
@@ -445,5 +488,122 @@ fn loopback_bridge_accepts_a_deterministic_acknowledgement() -> Result<()> {
         .map_err(|_| anyhow::anyhow!("Fixture service panicked"))??;
     assert_eq!(success["state"], "submitted");
     assert_eq!(success["handle"], "fixture-24");
+    Ok(())
+}
+
+fn bridge_response(
+    root: &Path,
+    hash: &Value,
+    response: Value,
+    attempt: u32,
+) -> Result<Result<Value>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = format!("http://{}/jobs", listener.local_addr()?);
+    let hash = hash.clone();
+    let peer = std::thread::spawn(move || -> Result<()> {
+        let (mut stream, _) = listener.accept()?;
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut line = String::new();
+        let mut length = None;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = Some(value.trim().parse::<usize>()?);
+            }
+        }
+        let mut body = vec![0; length.ok_or_else(|| anyhow::anyhow!("Missing request length"))?];
+        reader.read_exact(&mut body)?;
+        let outgoing: Value = serde_json::from_slice(&body)?;
+        assert_eq!(outgoing["request_sha256"], hash);
+        assert_eq!(outgoing["attempt"], attempt);
+        let bytes = serde_json::to_vec(&response)?;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        )?;
+        stream.write_all(&bytes)?;
+        Ok(())
+    });
+    let result = submit_local(root, "courtyard-001", &endpoint);
+    peer.join()
+        .map_err(|_| anyhow::anyhow!("Fixture service panicked"))??;
+    Ok(result)
+}
+
+#[test]
+fn invalid_local_handle_contract() -> Result<()> {
+    for handle in ["", "  ", "https://local", "\n", &"a".repeat(513)] {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let mut req = request()?;
+        req["provider_id"] = json!("local");
+        req["route_model_id"] = json!("fixture-model");
+        let prepared = prepare(root, &put(root, "request.json", &req)?)?;
+        let hash = &prepared["request_sha256"];
+        assert!(
+            bridge_response(
+                root,
+                hash,
+                json!({"request_sha256":hash,"handle":handle}),
+                1
+            )?
+            .is_err()
+        );
+        let stored = &list(root)?["jobs"]["courtyard-001"];
+        assert_eq!(stored["state"], "unknown_outcome");
+        assert_eq!(stored["attempt"], 1);
+        assert_eq!(stored["handle"], Value::Null);
+    }
+    Ok(())
+}
+
+#[test]
+fn bridge_attempt_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut req = request()?;
+    req["provider_id"] = json!("local");
+    req["route_model_id"] = json!("fixture-model");
+    req["budget"] = json!({"book_images":6,"chapter_images":6,"max_attempts":4});
+    let prepared = prepare(root, &put(root, "request.json", &req)?)?;
+    let hash = &prepared["request_sha256"];
+    for attempt in 1..=4 {
+        let mut response = json!({"request_sha256":hash,"handle":format!("attempt-{attempt}")});
+        if attempt == 3 {
+            response["attempt"] = json!(1);
+        }
+        if attempt == 4 {
+            response["attempt"] = json!(4);
+        }
+        let result = bridge_response(root, hash, response, attempt)?;
+        let stored = list(root)?["jobs"]["courtyard-001"].clone();
+        if [1, 4].contains(&attempt) {
+            result?;
+            assert_eq!(stored["state"], "submitted");
+            assert_eq!(stored["handle"], format!("attempt-{attempt}"));
+        } else {
+            assert!(result.is_err());
+            assert_eq!(stored["state"], "unknown_outcome");
+            assert_eq!(stored["handle"], Value::Null);
+        }
+        assert_eq!(stored["attempt"], attempt);
+        if attempt < 4 {
+            reconcile(
+                root,
+                "courtyard-001",
+                &put(
+                    root,
+                    "failed.json",
+                    &json!({"request_sha256":hash,"state":"failed","attempt":attempt}),
+                )?,
+            )?;
+        }
+    }
     Ok(())
 }

@@ -92,7 +92,15 @@ impl Inventory {
                 Some("Inspect the original SVG without loading external resources".into()),
             )
         } else if let Ok((width, height, _, media_type)) = media::metadata(bytes) {
-            (Some(media_type), Some(width), Some(height), None)
+            (
+                Some(media_type),
+                Some(width),
+                Some(height),
+                Some(
+                    "Verify the retained image pixels before use; only its header was inspected"
+                        .into(),
+                ),
+            )
         } else {
             (
                 None,

@@ -46,6 +46,79 @@ fn json_file(path: &Path) -> Result<Value> {
     Ok(serde_json::from_reader(File::open(path)?)?)
 }
 #[test]
+fn editable_consistency_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let book = fixture(temp.path())?;
+    let index = book.join("book.json");
+    let original = fs::read(&index)?;
+    let data: Value = serde_json::from_slice(&original)?;
+    for mutation in ["text", "art", "order"] {
+        let mut changed = data.clone();
+        let page = &mut changed["composition"]["pages"][0];
+        match mutation {
+            "text" => page["regions"][0]["text"] = json!("Wrong words."),
+            "art" => page["art"] = json!("wrong.png"),
+            "order" => page["regions"].as_array_mut().unwrap().swap(0, 1),
+            _ => unreachable!(),
+        }
+        fs::write(&index, serde_json::to_vec(&changed)?)?;
+        assert!(verify(&book).is_err(), "accepted {mutation} mutation");
+    }
+    fs::write(&index, &original)?;
+    verify(&book)?;
+    let mut legacy = data;
+    legacy["composition"] = Value::Null;
+    fs::write(&index, serde_json::to_vec(&legacy)?)?;
+    verify(&book)?;
+    Ok(())
+}
+
+#[test]
+fn barlow_license_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let book = fixture(temp.path())?;
+    let notice = book.join("assets/fonts/OFL.txt");
+    let canonical = fs::read_to_string(&notice)?;
+    let legacy = canonical.replace("\r\n", "\n").replace("\n", "\r\n");
+    fs::write(&notice, &legacy)?;
+    compose(&temp.path().join("composition.json"), &book)?;
+    verify(&book)?;
+    let approval = support::approve(temp.path(), &book)?;
+    let output = temp.path().join("legacy.zip");
+    bundle(&approval, &output, "editable")?;
+    let mut zip = zip::ZipArchive::new(File::open(output)?)?;
+    let mut saved = Vec::new();
+    zip.by_name("assets/fonts/OFL.txt")?
+        .read_to_end(&mut saved)?;
+    assert_eq!(saved, legacy.as_bytes());
+    assert_eq!(fs::read(&notice)?, saved);
+    let mut changed = saved;
+    changed[0] ^= 1;
+    fs::write(&notice, changed)?;
+    assert!(verify(&book).is_err());
+    Ok(())
+}
+
+#[test]
+fn bundle_replay_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let book = fixture(temp.path())?;
+    let output = temp.path().join("book.zip");
+    let approval = support::approve(temp.path(), &book)?;
+    bundle(&approval, &output, "editable")?;
+    let original = fs::read(&output)?;
+    let index = json_file(&book.join("book.json"))?;
+    let page = book.join(index["pages"][0]["clean"].as_str().unwrap());
+    let mut pixels = Raster::load(&page)?;
+    pixels.pixels[0] ^= 1;
+    pixels.save(&page)?;
+    assert!(bundle(&approval, &output, "editable").is_err());
+    assert_eq!(fs::read(&output)?, original);
+    assert!(approval.check_current().is_err());
+    Ok(())
+}
+
+#[test]
 fn native_editable_roundtrip_preserves_both_page_editions() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let book = fixture(tmp.path())?;

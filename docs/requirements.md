@@ -8,7 +8,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | --- | --- |
 | R01 | The first-party runtime is a Rust CLI. It has project commands, file logging and portable installation. Windows and Linux x64/arm64 execution require results from the respective runners. |
 | R02 | Thirteen package formats point to one runtime and shared skills. Native loader coverage varies by host. [Compatibility](plugin-compatibility.md) |
-| R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](../rust/builder-io/src/) |
+| R03 | The intake library reads PDFs, common document formats, images and ordered image collections. Image-only narrative needs a transcription or a review disposition. [Source adapters](https://github.com/KiaroSama/Numera-Comic-Builder/tree/2.1/rust/builder-io/src) |
 | R04 | Unicode input, language and reading-order flags, and English publication settings are implemented. Persian and Japanese semantic and visual review depend on the reader or host. |
 | R05 | The planner supports a variable-length book, audits selected source span IDs, and prepares whole-page or per-panel image jobs from the layout. Correct characterization, event coverage and a faithful translation require editorial review. |
 | R06 | The importer retains embedded illustrations and the reference registry accepts supplied images by role. The editor identifies each subject and records the source and story period for each reference. Every depicted character needs an approved six-view color, monochrome and sketch set for the applicable appearance state before the panel or containing page starts. |
@@ -19,7 +19,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | R11 | Clean and lettered PNG editions share one original and revision. Both include the same empty balloon shells. The verifier reconstructs the editions and their detachable ink mask. |
 | R12 | JSON maps record regions, reading order, font identity, glyph placement, transformed ink support and optional occlusion. CSV and Markdown supply human-readable views. [Project format](project-format.md) |
 | R13 | The asset store preserves generation originals by hash. Composition starts from PNG working art and retains 8- or 16-bit samples. Foreign-format originals must be retained alongside any working conversion. |
-| R14 | PDF has low, medium, high, lossless and MAX modes. MAX writes uncompressed color and separate alpha samples. Lossless uses Flate and preserves sample precision. [PDF writer](../rust/builder-export/src/pdf.rs) |
+| R14 | PDF has low, medium, high, lossless and MAX modes. MAX writes uncompressed color and separate alpha samples. Lossless uses Flate and preserves sample precision. [PDF writer](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-export/src/pdf.rs) |
 | R15 | The native exporters write PNG collections, PDF, CBZ, fixed-layout EPUB, webtoon slices and editable ZIPs. Webtoon output requires a safe horizontal cut when a page exceeds the slice limit. |
 | R16 | Humanizer and writing guidance are packaged with the host skills. Meaning, voice, names and numbers still need comparison with the locked adaptation. [Skills](../skills/) |
 | R17 | Durable image jobs, attempt limits, explicit reconciliation, revision-bound reviews and bounded repair rounds are implemented. Some dependency invalidation and authenticated reviewer independence remain open. |
@@ -49,7 +49,7 @@ Numera Comic Builder began as a new Rust project. It has no earlier executable, 
 | A16 | Review evidence binds to an exact book and dependency digest. Unresolved repair ownership follows the book into a replacement revision. Reviewer identity is declared locally. |
 | A17 | The store compares expected revisions and composition publishes a final book index. Interrupted pointer diagnostics have a regression case. Final approval rechecks the current coverage and the supported editable supplements. |
 | A18 | The device checker reports backend, compares paired sample changes and handles forced-GPU failure. Hardware equivalence needs a run on a named device. |
-| A19 | The installer checks the package allowlist and 15 descriptors. Project installs support 13 client names and must preserve local edits. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
+| A19 | The installer checks the package allowlist and 17 descriptors (16 JSON and one YAML). Project installs support 13 client names and must preserve local edits. Native validation is documented separately for each host. [Plugin compatibility](plugin-compatibility.md) |
 | A20 | CLI logging records operational events. Regression cases exercise signed-URL, credential and input redaction on the CLI and MCP boundaries. Keep operational logs private. |
 | A21 | Installer tests cover portable ownership and transaction recovery. Real Windows Unicode paths, a locked executable and relocation need platform-specific evidence. |
 | A22 | Artifact acceptance records original bytes, provenance class, route and hashes. A named model claim requires its real service evidence. A fixture or manual import cannot establish that claim. |
@@ -105,7 +105,7 @@ The supplement includes three independent numbered lists. The product list takes
 
 | Product item | Disposition |
 | --- | --- |
-| 1–2 | R02, R03, R06 and R09 cover multiple graphic formats, 12 host formats, source intake and references. |
+| 1–2 | R02, R03, R06 and R09 cover multiple graphic formats, 13 host formats, source intake and references. |
 | 3–4 | The repository is Numera-Comic-Builder and the first-party runtime is Rust. |
 | 5–6 | R08 and R19 identify upstream methods, model adapters and optional local generation. A configured route needs an actual producing host. |
 | 7–8 | R04 and R16 cover multilingual intake, English publication and Humanizer. |

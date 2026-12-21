@@ -58,6 +58,105 @@ impl Fixture {
 }
 
 #[test]
+fn font_floor_contract() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut composition: Value = serde_json::from_slice(&fs::read(&f.plan)?)?;
+    composition["pages"][0]["regions"][0]["min_font_size"] = json!(21);
+    fs::write(&f.plan, serde_json::to_vec(&composition)?)?;
+    let error = compose(&f.plan, &f.book).unwrap_err();
+    assert!(format!("{error:#}").contains("minimum"));
+    assert_eq!(fs::read(f.book.join("book.json"))?, f.index);
+    Ok(())
+}
+
+#[test]
+fn text_alignment_contract() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut composition: Value = serde_json::from_slice(&fs::read(&f.plan)?)?;
+    let mut starts = Vec::new();
+    for alignment in ["left", "center", "right"] {
+        composition["pages"][0]["regions"][0]["align"] = json!(alignment);
+        fs::write(&f.plan, serde_json::to_vec(&composition)?)?;
+        compose(&f.plan, &f.book)?;
+        let book: Value = serde_json::from_slice(&fs::read(f.book.join("book.json"))?)?;
+        let map: Value = serde_json::from_slice(&fs::read(
+            f.book
+                .join(book["pages"][0]["text_map"].as_str().context("map")?),
+        )?)?;
+        assert_eq!(map["regions"][0]["alignment"], alignment);
+        starts.push(
+            map["regions"][0]["lines"][0]["baseline_px"]["x"]
+                .as_f64()
+                .context("baseline")?,
+        );
+    }
+    assert!(starts[0] < starts[1] && starts[1] < starts[2]);
+    composition["pages"][0]["regions"][0]["align"] = json!("unknown");
+    fs::write(&f.plan, serde_json::to_vec(&composition)?)?;
+    assert!(compose(&f.plan, &f.book).is_err());
+    Ok(())
+}
+
+#[test]
+fn editor_metadata_contract() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut input: Value = serde_json::from_slice(&fs::read(&f.plan)?)?;
+    input["editor_metadata"] = json!({"label":"Draft"});
+    input["pages"][0]["editor_metadata"] =
+        json!({"note":"Check lighting","private_path":"forbidden"});
+    input["pages"][0]["regions"][0]["editor_metadata"] = json!({"tags":["sound"]});
+    input["pages"][0]["regions"][0]["effect"]["editor_metadata"] = json!({"note":"Keep bend"});
+    input["pages"][0]["regions"][0]["local_path"] = json!("forbidden");
+    fs::write(&f.plan, serde_json::to_vec(&input)?)?;
+    compose(&f.plan, &f.book)?;
+    let book: Value = serde_json::from_slice(&fs::read(f.book.join("book.json"))?)?;
+    let composition = &book["composition"];
+    assert_eq!(composition["editor_metadata"]["label"], "Draft");
+    assert_eq!(
+        composition["pages"][0]["editor_metadata"],
+        json!({"note":"Check lighting"})
+    );
+    assert_eq!(
+        composition["pages"][0]["regions"][0]["editor_metadata"]["tags"],
+        json!(["sound"])
+    );
+    assert_eq!(
+        composition["pages"][0]["regions"][0]["effect"]["editor_metadata"]["note"],
+        "Keep bend"
+    );
+    assert!(
+        composition["pages"][0]["regions"][0]
+            .get("local_path")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn literal_text_maps_contract() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut input: Value = serde_json::from_slice(&fs::read(&f.plan)?)?;
+    let line = "A *[B]* `C`\nD ~~~";
+    input["pages"][0]["regions"][0]["text"] = json!(line);
+    input["pages"][0]["regions"][0]["font_size"] = json!(12);
+    input["pages"][0]["regions"][0]["min_font_size"] = json!(10);
+    input["pages"][0]["regions"][0]["effect"]["bend_px"] = json!(2);
+    fs::write(&f.plan, serde_json::to_vec(&input)?)?;
+    compose(&f.plan, &f.book)?;
+    let book: Value = serde_json::from_slice(&fs::read(f.book.join("book.json"))?)?;
+    let map = f
+        .book
+        .join(book["pages"][0]["text_map"].as_str().context("map")?);
+    let sheet = fs::read_to_string(map.with_file_name("text-map.md"))?;
+    assert!(sheet.contains("<!-- numera text map v2 -->"));
+    assert!(sheet.contains(line));
+    assert!(sheet.contains("Effective transform (pixel units)"));
+    assert!(sheet.contains("bend_px"));
+    compose(&f.plan, &f.book)?;
+    Ok(())
+}
+
+#[test]
 fn cache_text_map_missing() -> Result<()> {
     let f = Fixture::new()?;
     let map = f.revision.join("text-map.json");

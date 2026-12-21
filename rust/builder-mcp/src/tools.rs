@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const FILENAME_PATTERN: &str = r"^(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][0-9]|[Ll][Pp][Tt][0-9])\.)[A-Za-z0-9_-]{1,96}\.(?:pdf|cbz|epub|zip|png)$";
+
 pub(crate) struct Tools {
     project: PathBuf,
     output: Option<Output>,
@@ -69,7 +71,8 @@ impl Tools {
     pub fn list(&self) -> Vec<Value> {
         let empty = json!({"type":"object","properties":{},"additionalProperties":false});
         let export = json!({"type":"object","properties":{
-            "filename":{"type":"string","description":"One new filename with a publication extension."},
+            "filename":{"type":"string","pattern":FILENAME_PATTERN,"maxLength":101,
+                "description":"Use one filename with a 1–96 character ASCII stem (letters, digits, hyphens or underscores) and a lowercase pdf, cbz, epub, zip or png extension. CON, PRN, AUX, NUL, COM0–COM9 and LPT0–LPT9 are reserved, regardless of case. The .webtoon.zip format is CLI-only."},
             "edition":{"type":"string","enum":["lettered","clean"],"default":"lettered"},
             "quality":{"type":"string","enum":["low","medium","high","lossless","max"],"default":"lossless"}},
             "required":["filename"],"additionalProperties":false});
@@ -164,6 +167,24 @@ impl Tools {
                 );
                 let book = self.book()?;
                 let mut result = json!({"filename":opt.filename,"edition":opt.edition,"quality":opt.quality,"status":"preview"});
+                let index = read_json(&safe_asset(&book, "book.json")?)?;
+                let page_count = index["pages"]
+                    .as_array()
+                    .context("Book has no page list")?
+                    .len();
+                result["page_count"] = json!(page_count);
+                if name == "prepare_export" && opt.filename.ends_with(".png") && page_count != 1 {
+                    result["eligibility"] = json!("incompatible_format");
+                    result["reason"] = json!("Use a ZIP bundle for multiple PNG pages");
+                    return Ok(result);
+                }
+                result["disclosure"] = builder_export::describe_output(
+                    &book,
+                    &opt.filename,
+                    None,
+                    &opt.edition,
+                    &opt.quality,
+                )?;
                 if name == "export" {
                     let output = self.output.as_ref().context("Publishing is disabled")?;
                     let approval =
@@ -172,6 +193,31 @@ impl Tools {
                         output.publish(&approval, &opt.filename, &opt.edition, &opt.quality)?;
                     result["status"] = json!("exported");
                     result["bytes"] = json!(bytes);
+                    result["eligibility"] = json!("ready");
+                } else if let Some(output) = &self.output {
+                    if output.occupied(&opt.filename)? {
+                        result["eligibility"] = json!("name_collision");
+                        result["reason"] = json!("Output already exists");
+                    } else {
+                        match builder_delivery::publication_status(&self.project, &book) {
+                            Ok(review) if review["status"] == "approved" => {
+                                result["eligibility"] = json!("ready");
+                            }
+                            Ok(review) => {
+                                result["eligibility"] = json!("approval_pending");
+                                result["review_status"] = review["status"].clone();
+                            }
+                            Err(error) => {
+                                result["eligibility"] = json!("approval_pending");
+                                result["reason"] = json!(builder_store::sanitize_diagnostic(
+                                    &format!("{error:#}")
+                                ));
+                            }
+                        }
+                    }
+                } else {
+                    result["eligibility"] = json!("disabled");
+                    result["reason"] = json!("Publishing is disabled for this session");
                 }
                 Ok(result)
             }

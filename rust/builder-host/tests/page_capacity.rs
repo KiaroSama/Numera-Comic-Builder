@@ -38,6 +38,44 @@ fn plan(root: &Path) -> Result<Value> {
 }
 
 #[test]
+fn crop_preflight_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut spec = plan(root)?;
+    spec["fit"] = json!("cover");
+    spec["panels"][0]["crop"] = json!([1, 0, 4, 4]);
+    spec["panels"][1]["crop"] = json!([0, 0, 4, 4]);
+    let path = write(root, "crop.json", &spec)?;
+    assert!(page_preflight(root, &path).is_err());
+    assert!(page_prepare(root, &path).is_err());
+    assert_eq!(list(root)?["jobs"], json!({}));
+    spec["panels"][0]["crop"] = json!([0, 0, 4, 4]);
+    assert_eq!(
+        page_preflight(root, &write(root, "crop.json", &spec)?)?["mode"],
+        "panels"
+    );
+    spec["panels"][0]["crop"] = json!([1, 0, 4, 4]);
+    spec["base"]["canvas"]["accept_native_dimensions"] = json!(true);
+    assert_eq!(
+        page_preflight(root, &write(root, "crop.json", &spec)?)?["mode"],
+        "panels"
+    );
+    // Whole-page crops are checked against the independently known full canvas.
+    spec["base"]["canvas"]["accept_native_dimensions"] = json!(false);
+    spec["panels"][0]["crop"] = Value::Null;
+    spec["panels"][1]["crop"] = Value::Null;
+    spec["panels"][1]["references"] = json!([]);
+    spec["crop"] = json!([1, 0, 8, 4]);
+    assert!(page_preflight(root, &write(root, "crop.json", &spec)?).is_err());
+    spec["crop"] = json!([0, 0, 8, 4]);
+    assert_eq!(
+        page_preflight(root, &write(root, "crop.json", &spec)?)?["mode"],
+        "page"
+    );
+    Ok(())
+}
+
+#[test]
 fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_assembled()
 -> Result<()> {
     let dir = tempdir()?;

@@ -9,12 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub use manifests::verify_plugins;
 pub use skills::install_skills;
+pub use transaction::move_without_replacing;
 const RECEIPT: &str = ".numera-owned.json";
 const PACKAGE: &str = "numera-comic-builder";
 
@@ -108,7 +109,7 @@ fn allowed(s: &str) -> bool {
 pub(crate) fn contained_file(root: &Path, s: &str) -> Result<PathBuf> {
     ensure!(allowed(s), "Unrecognized package path {s}");
     let p = target(root, s)?;
-    ensure!(p.is_file(), "Missing packaged file {s}");
+    ensure!(work::regular(&p)?, "Missing packaged file {s}");
     Ok(p)
 }
 fn target(root: &Path, s: &str) -> Result<PathBuf> {
@@ -117,21 +118,29 @@ fn target(root: &Path, s: &str) -> Result<PathBuf> {
     let mut parts = Path::new(s).components().peekable();
     while let Some(part) = parts.next() {
         path.push(part);
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            ensure!(
-                !meta.file_type().is_symlink(),
-                "Links are unsupported in a portable installation: {s}"
-            );
-            ensure!(
-                parts.peek().is_none() || meta.is_dir(),
-                "A parent of this package path is not a directory: {s}"
-            );
-        }
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(
+            !meta.file_type().is_symlink(),
+            "Links are unsupported in a portable installation: {s}"
+        );
+        ensure!(
+            parts.peek().is_none() || meta.is_dir(),
+            "A parent of this package path is not a directory: {s}"
+        );
     }
     Ok(path)
 }
 pub(crate) fn file_list(root: &Path) -> Result<BTreeSet<String>> {
     let list = fs::read_to_string(contained_file(root, "install/skill-files.txt")?)?;
+    let files = parse_inventory(&list)?;
+    verify_inventory(&files, env!("CARGO_PKG_VERSION"))?;
+    Ok(files)
+}
+fn parse_inventory(list: &str) -> Result<BTreeSet<String>> {
     let mut files = BTreeSet::new();
     for entry in list
         .lines()
@@ -149,46 +158,99 @@ pub(crate) fn file_list(root: &Path) -> Result<BTreeSet<String>> {
     );
     Ok(files)
 }
-pub(crate) fn digest(path: &Path) -> Result<String> {
-    let mut f = File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    Ok(hex::encode(hash.finalize()))
+fn verify_inventory(files: &BTreeSet<String>, version: &str) -> Result<()> {
+    let compiled = match version {
+        env!("CARGO_PKG_VERSION") => include_str!("../../../install/skill-files.txt"),
+        "2.0.0" => include_str!("inventory-2.0.0.txt"),
+        "0.1.0" => include_str!("inventory-0.1.0.txt"),
+        _ => anyhow::bail!(
+            "Unsupported installed inventory version {version}; inspect ownership before maintenance"
+        ),
+    };
+    let required = parse_inventory(compiled)?;
+    ensure!(
+        files == &required,
+        "Package inventory differs for {version}. Missing: {:?}. Unexpected: {:?}",
+        required.difference(files).collect::<Vec<_>>(),
+        files.difference(&required).collect::<Vec<_>>()
+    );
+    Ok(())
 }
-fn load_receipt(dst: &Path) -> Result<Option<Installation>> {
+fn valid_digest(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+pub(crate) fn digest(path: &Path) -> Result<String> {
+    work::verified_digest(path)
+}
+fn load_receipt(dst: &Path) -> Result<Option<(Installation, String)>> {
     let path = target(dst, RECEIPT)?;
     if !path.try_exists()? {
         return Ok(None);
     }
-    ensure!(path.is_file(), "Invalid installation receipt");
-    let state: Installation = serde_json::from_slice(&fs::read(path)?)?;
+    let mut receipt_bytes = Vec::new();
+    work::open_regular(&path)?.read_to_end(&mut receipt_bytes)?;
+    let marker_digest = hex::encode(Sha256::digest(&receipt_bytes));
+    let state: Installation = serde_json::from_slice(&receipt_bytes)?;
     ensure!(
         state.package == PACKAGE
             && !state.version.trim().is_empty()
             && state.files.contains_key("install/skill-files.txt")
             && (state.files.contains_key("bin/numera-comic-builder")
                 || state.files.contains_key("bin/numera-comic-builder.exe"))
-            && state.files.iter().all(|(path, hash)| allowed(path)
-                && hash.len() == 64
-                && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+            && state
+                .files
+                .iter()
+                .all(|(path, hash)| allowed(path) && valid_digest(hash)),
         "Invalid installation receipt"
     );
-    Ok(Some(state))
+    let inventory = contained_file(dst, "install/skill-files.txt")?;
+    let mut bytes = Vec::new();
+    work::open_regular(&inventory)?.read_to_end(&mut bytes)?;
+    ensure!(
+        hex::encode(Sha256::digest(&bytes)) == state.files["install/skill-files.txt"],
+        "Installed inventory has changed"
+    );
+    let required = parse_inventory(std::str::from_utf8(&bytes)?)?;
+    verify_inventory(&required, &state.version)?;
+    let mut documented = required;
+    let binaries = ["bin/numera-comic-builder", "bin/numera-comic-builder.exe"];
+    let mut recorded = binaries
+        .iter()
+        .filter(|name| state.files.contains_key(**name));
+    let binary = recorded.next().context("Missing installed binary")?;
+    ensure!(
+        recorded.next().is_none(),
+        "Conflicting platform binaries in installation receipt"
+    );
+    documented.insert((*binary).to_owned());
+    for extra in [
+        format!("{binary}.sig"),
+        "notices/dependencies.spdx.json".into(),
+        "notices/rust-dependencies.txt".into(),
+    ] {
+        if state.files.contains_key(&extra) {
+            documented.insert(extra);
+        }
+    }
+    ensure!(
+        documented.iter().eq(state.files.keys()),
+        "Installation receipt does not match the recorded inventory"
+    );
+    Ok(Some((state, marker_digest)))
+}
+struct PendingPlan {
+    edits: Vec<transaction::Change>,
+    old_version: Option<String>,
+    old_marker: Option<String>,
 }
 fn plan_changes(
     destination: &Path,
     mode: &str,
     new_files: &BTreeMap<String, String>,
-) -> Result<Vec<transaction::Change>> {
+) -> Result<PendingPlan> {
     let old = load_receipt(destination)?;
     ensure!(
         mode == "install" || old.is_some(),
@@ -199,7 +261,10 @@ fn plan_changes(
         (mode == "install") == old.is_none(),
         "Use install for a new location and update or uninstall for an existing installation"
     );
-    let old_files = old.map(|o| o.files).unwrap_or_default();
+    let (old_files, old_version, old_marker) = match old {
+        Some((state, marker)) => (state.files, Some(state.version), Some(marker)),
+        None => (BTreeMap::new(), None, None),
+    };
     let mut edits = Vec::new();
     let paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).collect();
     for s in paths {
@@ -224,7 +289,11 @@ fn plan_changes(
             });
         }
     }
-    Ok(edits)
+    Ok(PendingPlan {
+        edits,
+        old_version,
+        old_marker,
+    })
 }
 
 fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -> Result<Value> {
@@ -307,11 +376,11 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
             lock.as_mut().context("Missing installation lock")?,
         )?;
     }
-    let mut edits = plan_changes(destination, mode, &new_files)?;
-    let result = json!({"operation":mode,"dry_run":dry_run,"changed_files":edits.iter().map(|e|e.path.to_owned()).collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION")});
-    if dry_run {
-        return Ok(result);
-    }
+    let PendingPlan {
+        mut edits,
+        old_version,
+        old_marker,
+    } = plan_changes(destination, mode, &new_files)?;
     let receipt = if source.is_some() {
         let state = Installation {
             package: PACKAGE.into(),
@@ -324,15 +393,13 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
     } else {
         None
     };
-    let marker = target(destination, RECEIPT)?;
-    let old_marker = if marker.is_file() {
-        Some(digest(&marker)?)
-    } else {
-        None
-    };
     let new_marker = receipt
         .as_ref()
         .map(|bytes| hex::encode(Sha256::digest(bytes)));
+    let mut result = json!({"operation":mode,"dry_run":dry_run,"changed_files":edits.iter().map(|e|e.path.to_owned()).collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION"),"receipt_changed":old_marker != new_marker,"old_version":old_version,"new_version":source.map(|_| env!("CARGO_PKG_VERSION"))});
+    if dry_run {
+        return Ok(result);
+    }
     if old_marker != new_marker {
         edits.push(transaction::Change {
             path: RECEIPT.into(),
@@ -341,7 +408,7 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
         });
     }
     if !edits.is_empty() {
-        transaction::commit(
+        let outcome = transaction::commit(
             destination,
             lock.as_mut().context("Missing installation lock")?,
             &payload,
@@ -349,6 +416,12 @@ fn apply(source: Option<&Path>, destination: &Path, dry_run: bool, mode: &str) -
             edits,
         )
         .context("Package transaction failed")?;
+        if let transaction::CommitOutcome::CleanupPending(error) = outcome {
+            result["cleanup_pending"] = json!(true);
+            result["cleanup_message"] = json!(format!(
+                "The package change is committed. Retry maintenance to finish cleanup: {error:#}"
+            ));
+        }
     }
     Ok(result)
 }

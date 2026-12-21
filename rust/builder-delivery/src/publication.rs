@@ -3,8 +3,8 @@ use crate::{
     model::{self, Snapshot},
     publication_coverage,
     publication_history::{
-        active_repairs, book_scope, has_observations, read_history, recorded_approval,
-        reviewed_evidence,
+        active_repairs, book_scope, has_new_observations, has_observations, read_history,
+        recorded_approval, reviewed_evidence,
     },
     verify::verify_with_renderers,
 };
@@ -183,6 +183,7 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
         "plans/story-bible.json",
         "plans/glossary.json",
         "plans/adaptation.json",
+        crate::epub_descriptions::PATH,
     ] {
         optional_file(&snapshot.root, path, &mut plans)?;
     }
@@ -283,8 +284,9 @@ fn check_publication(project: &Path, snapshot: &Snapshot, proof: &Value) -> Resu
 }
 
 pub fn record_repair(project: &Path, book: &Path, finding: &str, worker: &str) -> Result<Value> {
+    let finding = finding.trim();
     ensure!(
-        !finding.trim().is_empty() && !worker.trim().is_empty(),
+        !finding.is_empty() && !worker.trim().is_empty(),
         "Finding and worker identifiers are required"
     );
     let snapshot = Snapshot::open(book)?;
@@ -296,7 +298,9 @@ pub fn record_repair(project: &Path, book: &Path, finding: &str, worker: &str) -
         .filter(|event| {
             event["book_scope"] == deps.book_scope
                 && event["decision"] == "repair"
-                && event["finding"] == finding
+                && event["finding"]
+                    .as_str()
+                    .is_some_and(|saved| saved.trim() == finding)
         })
         .count();
     ensure!(
@@ -317,6 +321,9 @@ pub fn record_repair(project: &Path, book: &Path, finding: &str, worker: &str) -
     Ok(event)
 }
 
+/// Accepted editorial decisions for the receipt writer and command-line parser.
+pub const REVIEW_DECISIONS: [&str; 2] = ["approved", "changes_requested"];
+
 pub fn record_review(
     project: &Path,
     book: &Path,
@@ -325,7 +332,7 @@ pub fn record_review(
     evidence: &[u8],
 ) -> Result<Value> {
     ensure!(
-        matches!(decision, "approved" | "changes_requested"),
+        REVIEW_DECISIONS.contains(&decision),
         "Unknown review decision"
     );
     ensure!(!reviewer.trim().is_empty(), "Reviewer identity is required");
@@ -341,11 +348,14 @@ pub fn record_review(
             && document["dependency_sha256"] == dependency_sha256,
         "Review evidence does not match the current book, dependencies and reviewer"
     );
-    ensure!(
-        has_observations(&document),
-        "Expected specific review observations"
-    );
     let (parent, mut events) = read_history(&project)?;
+    let evidence_sha256 = builder_store::digest(evidence);
+    let recorded = decision == "approved"
+        && recorded_approval(&events, &deps.book_scope, &document, &evidence_sha256);
+    ensure!(
+        has_new_observations(&document) || (recorded && has_observations(&document)),
+        "Expected specific review observations in a nonblank note or observation field"
+    );
     let repairs = active_repairs(&project, &events, &deps.book_scope)?;
     if decision == "approved" {
         check_publication(&project, &snapshot, &structural)?;
@@ -356,11 +366,8 @@ pub fn record_review(
             "A repair requires a distinct reviewer"
         );
     }
-    let evidence_sha256 = builder_store::digest(evidence);
     let dependency_bytes = serde_json::to_vec(&deps)?;
-    if decision == "approved"
-        && recorded_approval(&events, &deps.book_scope, &document, &evidence_sha256)
-    {
+    if recorded {
         builder_store::restore_asset(&project, &dependency_sha256, &dependency_bytes)?;
         builder_store::restore_asset(&project, &evidence_sha256, evidence)?;
     } else {

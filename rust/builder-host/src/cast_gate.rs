@@ -20,7 +20,33 @@ pub(crate) fn identity_asset(view: &View, color: bool) -> Result<(&str, &str)> {
 }
 
 pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
-    let geometry_prompt = crate::story_geometry::instructions(r, l, root)?;
+    instructions_with_checks(
+        r,
+        l,
+        root,
+        &mut crate::human_review::Verification::default(),
+    )
+}
+
+pub(crate) fn instructions_with_checks(
+    r: &RenderJobRequest,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<String> {
+    let geometry_prompt = crate::story_geometry::instructions(r, l, root, checks)?;
+    let mut prompt = identity_instructions_with_checks(r, l, root, checks)?;
+    prompt.push_str(&geometry_prompt);
+    Ok(prompt)
+}
+
+// Validate the identities and human permission without constructing earlier shot prompts.
+pub(crate) fn identity_instructions_with_checks(
+    r: &RenderJobRequest,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<String> {
     ensure!(
         r.intent.is_some() || r.cast_ids.is_some(),
         "Declare visible cast_ids or specify the environment or character_sheet intent before rendering"
@@ -90,7 +116,7 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
                 .is_some_and(crate::cast_variants::reviewed),
             "This legacy cast revision lacks a three-rendition review"
         );
-        crate::cast_variants::verify(&v.sheet, root, false)?;
+        checks.sheet(&v.sheet, root)?;
         for t in v
             .sheet
             .views
@@ -159,7 +185,6 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
             .all(|rf| required.contains(&(rf.path.as_str(), rf.sha256.as_str()))),
         "An identity reference has no approved cast binding"
     );
-    prompt.push_str(&geometry_prompt);
-    crate::human_review::require(r, l, root)?;
+    crate::human_review::require(r, l, root, checks)?;
     Ok(prompt)
 }

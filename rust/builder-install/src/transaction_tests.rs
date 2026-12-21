@@ -201,7 +201,9 @@ fn abandoning_an_unpublished_plan_leaves_signature_ownership_to_the_next_plan() 
     assert!(!stage.exists());
     let mut files = BTreeMap::from([("README.md".to_string(), hash(b"Reader guide"))]);
     assert_eq!(
-        super::super::plan_changes(root, "install", &files)?.len(),
+        super::super::plan_changes(root, "install", &files)?
+            .edits
+            .len(),
         1
     );
     files.insert(signature.to_string(), hash(b"New package signature"));
@@ -370,5 +372,244 @@ fn reservation_readers_and_cleanup_reject_nonregular_markers() -> Result<()> {
     fs::create_dir(dir.join("reservation"))?;
     assert!(record.clear().is_err());
     assert!(dir.join("reservation").is_dir() && dir.join("saved-reservation").is_file());
+    Ok(())
+}
+
+#[test]
+fn journal_shape_contract_valid_transitions() -> Result<()> {
+    for (old, new) in [
+        (None, Some(hash(b"new"))),
+        (Some(hash(b"old")), Some(hash(b"new"))),
+        (Some(hash(b"old")), None),
+    ] {
+        let journal = Journal {
+            stage: ".numera-stage-test".into(),
+            changes: vec![Change {
+                path: "README.md".into(),
+                old,
+                new,
+            }],
+            copy_id: None,
+        };
+        journal.validate()?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn regular_recovery_files_contract_nonregular_socket() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("socket");
+    let _socket = std::os::unix::net::UnixListener::bind(&path)?;
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(current(&path));
+    });
+    let error = recv
+        .recv_timeout(std::time::Duration::from_secs(3))?
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("regular installer file"));
+    Ok(())
+}
+
+#[test]
+fn live_file_conflict_contract() -> Result<()> {
+    for rollback in [false, true] {
+        for event in ["create", "edit", "delete"] {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path();
+            let mut locked = lock(root)?;
+            let id = work::new_id();
+            let stage = work::stage_name(&mut locked, &id)?;
+            let prior = if event == "create" {
+                None
+            } else {
+                Some(hash(b"Prior"))
+            };
+            let next = Some(hash(b"Updated"));
+            let (old, new) = if rollback {
+                (next.clone(), prior.clone())
+            } else {
+                (prior.clone(), next.clone())
+            };
+            let journal = Journal {
+                stage,
+                copy_id: Some(id),
+                changes: vec![Change {
+                    path: "README.md".into(),
+                    old,
+                    new,
+                }],
+            };
+            let record = work::Record::save(root, &mut locked, journal)?;
+            let journal = &record.journal;
+            let stage = root.join(&journal.stage);
+            let path = root.join("README.md");
+            let prefix = if rollback { "old" } else { "new" };
+            fs::write(stage.join(format!("{prefix}-0")), b"Updated")?;
+            if prior.is_some() {
+                fs::write(&path, b"Prior")?;
+                fs::write(
+                    stage.join(if rollback { "new-0" } else { "old-0" }),
+                    b"Prior",
+                )?;
+            }
+            fs::write(root.join(JOURNAL), serde_json::to_vec(journal)?)?;
+            let err = journal
+                .replace_with(root, 0, prefix, next.as_deref(), |dst, step| {
+                    if step != LiveStep::BeforeClaim {
+                        return Ok(());
+                    }
+                    match event {
+                        "create" | "edit" => fs::write(dst, b"User edit")?,
+                        "delete" => fs::remove_file(dst)?,
+                        _ => unreachable!(),
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            assert!(!format!("{err:#}").is_empty());
+            if event == "create" {
+                assert_eq!(fs::read(&path)?, b"User edit");
+                fs::rename(&path, root.join("preserved-user-file"))?;
+            } else if event == "edit" {
+                let claim = fs::read_dir(root)?
+                    .filter_map(|entry| entry.ok())
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".numera-live-")
+                    })
+                    .context("Missing retained live claim")?;
+                assert_eq!(fs::read(claim.path())?, b"User edit");
+                fs::rename(claim.path(), root.join("preserved-user-file"))?;
+                fs::write(&path, b"Prior")?;
+            } else {
+                assert!(!path.exists());
+                fs::write(&path, b"Prior")?;
+            }
+            recover(root, &mut locked)?;
+            assert_eq!(current(&path)?, journal.changes[0].old);
+            if event != "delete" {
+                assert_eq!(fs::read(root.join("preserved-user-file"))?, b"User edit");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn live_file_conflict_contract_after_claim() -> Result<()> {
+    for rollback in [false, true] {
+        for removal in [false, true] {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path();
+            let mut locked = lock(root)?;
+            let id = work::new_id();
+            let stage = work::stage_name(&mut locked, &id)?;
+            let prior = Some(hash(b"Prior"));
+            let next = (!removal).then(|| hash(b"Updated"));
+            let (old, new) = if rollback {
+                (next.clone(), prior)
+            } else {
+                (prior, next.clone())
+            };
+            let record = work::Record::save(
+                root,
+                &mut locked,
+                Journal {
+                    stage,
+                    copy_id: Some(id),
+                    changes: vec![Change {
+                        path: "README.md".into(),
+                        old,
+                        new,
+                    }],
+                },
+            )?;
+            let journal = &record.journal;
+            let stage = root.join(&journal.stage);
+            let path = root.join("README.md");
+            let prefix = if rollback { "old" } else { "new" };
+            if !removal {
+                fs::write(stage.join(format!("{prefix}-0")), b"Updated")?;
+            }
+            fs::write(&path, b"Prior")?;
+            fs::write(
+                stage.join(if rollback { "new-0" } else { "old-0" }),
+                b"Prior",
+            )?;
+            fs::write(root.join(JOURNAL), serde_json::to_vec(journal)?)?;
+            assert!(
+                journal
+                    .replace_with(root, 0, prefix, next.as_deref(), |dst, step| {
+                        if step == LiveStep::BeforePublish {
+                            assert!(!dst.exists());
+                            fs::write(dst, b"Racing writer")?;
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+            );
+            assert_eq!(fs::read(&path)?, b"Racing writer");
+            assert!(journal.inspect_live_claims(root, 0)?);
+            assert!(recover(root, &mut locked).is_err());
+            fs::rename(&path, root.join("preserved-writer"))?;
+            recover(root, &mut locked)?;
+            assert_eq!(current(&path)?, journal.changes[0].old);
+            assert_eq!(fs::read(root.join("preserved-writer"))?, b"Racing writer");
+            assert!(!journal.inspect_live_claims(root, 0)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn committed_cleanup_contract() -> Result<()> {
+    for failure in [
+        CleanupStep::Journal,
+        CleanupStep::Stage,
+        CleanupStep::Reservation,
+    ] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let mut locked = lock(root)?;
+        fs::write(root.join("README.md"), b"Old version")?;
+        fs::write(root.join("new-source"), b"New version")?;
+        fs::write(root.join("private-note"), b"Keep")?;
+        let edits = vec![Change {
+            path: "README.md".into(),
+            old: Some(hash(b"Old version")),
+            new: Some(hash(b"New version")),
+        }];
+        let result = commit_with(
+            root,
+            &mut locked,
+            &BTreeMap::from([("README.md".into(), root.join("new-source"))]),
+            None,
+            edits,
+            |step| {
+                ensure!(
+                    std::mem::discriminant(&step) != std::mem::discriminant(&failure),
+                    "Injected cleanup failure"
+                );
+                Ok(())
+            },
+        )?;
+        assert!(
+            matches!(result, CommitOutcome::CleanupPending(ref error) if error.to_string().contains("Injected cleanup failure"))
+        );
+        assert_eq!(fs::read(root.join("README.md"))?, b"New version");
+        drop(locked);
+        assert!(pending(root)?);
+        let mut locked = lock(root)?;
+        recover(root, &mut locked)?;
+        drop(locked);
+        assert!(!pending(root)?);
+        assert_eq!(fs::read(root.join("README.md"))?, b"New version");
+        assert_eq!(fs::read(root.join("private-note"))?, b"Keep");
+    }
     Ok(())
 }

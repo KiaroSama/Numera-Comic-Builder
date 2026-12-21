@@ -129,7 +129,13 @@ fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &st
     }
     for (notice, expected) in notices {
         let path = format!("assets/fonts/{notice}");
-        z.file(&path, &s.path(&path)?, &raster::sha(expected))?;
+        let source = s.path(&path)?;
+        let bytes = fs::read(&source)?;
+        ensure!(
+            builder_render::matches_font_notice(notice, expected, &bytes),
+            "Font notice differs from the distributed original: {notice}"
+        );
+        z.file(&path, &source, &raster::sha(&bytes))?;
     }
     let mut fallback = json!({"title":s.book.title,"reading_direction":s.book.reading_direction,"dpi":s.book.dpi,"pages":inputs});
     if let Some(mode) = s.book.publication_mode {
@@ -156,6 +162,19 @@ fn editable(approval: &crate::PublicationApproval, z: &mut Packet<'_>, kind: &st
         "asset_sha256":z.hashes}))?;
     Ok(())
 }
+/// Names of supplemental files a native editable or PNG bundle can disclose.
+pub fn bundle_supplementary_files(book: &Path) -> Result<Vec<&'static str>> {
+    let mut present = Vec::new();
+    for &name in model::EDITABLE_SUPPLEMENTS {
+        if book.join(name).try_exists()? {
+            let path = builder_render::safe_asset(book, name)?;
+            ensure!(path.is_file(), "Invalid supplemental file: {name}");
+            present.push(name);
+        }
+    }
+    Ok(present)
+}
+
 /// Export `editable`, `png` (combined PNG package), or `webtoon` to a checked ZIP archive.
 pub fn bundle(approval: &crate::PublicationApproval, output: &Path, kind: &str) -> Result<()> {
     ensure!(

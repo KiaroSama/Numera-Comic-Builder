@@ -157,3 +157,131 @@ fn gpu_mode_is_strict_and_parity_can_be_required_on_a_hardware_runner() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn gpu_mode_is_strict_gpu_parity_contract() -> Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("clean.png");
+    let b = dir.path().join("lettered.png");
+    let m = dir.path().join("mask.png");
+    let (w, h) = (8193, 2);
+    let count = w as usize * h as usize;
+    let clean = vec![0; count * 8];
+    let mut painted = clean.clone();
+    painted[1] = 3; // RGB low byte.
+    painted[(count - 1) * 8 + 7] = 1; // 16-bit alpha alone, in the tail.
+    let mut mask = vec![0; count];
+    mask[0] = 255;
+    mask[count - 1] = 128;
+    png(&a, w, h, ColorType::Rgba, BitDepth::Sixteen, &clean)?;
+    png(&b, w, h, ColorType::Rgba, BitDepth::Sixteen, &painted)?;
+    png(&m, w, h, ColorType::Grayscale, BitDepth::Eight, &mask)?;
+
+    let cpu = check_page(&a, &b, &m, "cpu")?;
+    assert_eq!(cpu["changed_pixels"], 2);
+    assert_eq!(cpu["cpu_tiles"], 2);
+    assert_eq!(cpu["valid"], true);
+    let mut cpu_comparator = builder_gpu::PageComparator::new("cpu")?;
+    assert_eq!(cpu_comparator.changed(&clean, &painted, &mask, 8)?, 2);
+    assert_eq!(cpu_comparator.changed(&clean, &clean, &mask, 8)?, 0);
+
+    let required = std::env::var("NUMERA_TEST_GPU").as_deref() == Ok("1");
+    let auto = check_page(&a, &b, &m, "auto")?;
+    let parity = |expected: &serde_json::Value, actual: &serde_json::Value| {
+        for key in [
+            "valid",
+            "changed_pixels",
+            "mask_pixels",
+            "first_unmasked_change",
+            "unmasked_changed_pixels",
+        ] {
+            assert_eq!(actual[key], expected[key]);
+        }
+    };
+    parity(&cpu, &auto);
+    let mut gpu = if required || auto["selected_device"] == "gpu" {
+        let verified = check_page(&a, &b, &m, "gpu")?;
+        parity(&cpu, &verified);
+        assert_eq!(verified["gpu_tiles"], 2);
+        let mut comparator = builder_gpu::PageComparator::new("gpu")?;
+        assert_eq!(comparator.changed(&clean, &painted, &mask, 8)?, 2);
+        assert_eq!(comparator.changed(&clean, &clean, &mask, 8)?, 0);
+        assert_eq!(comparator.report()["gpu_tiles"], 4);
+        Some(comparator)
+    } else {
+        assert!(auto["fallback_reason"].is_string());
+        if doctor()["hardware_compute_candidate"] == false {
+            assert!(builder_gpu::PageComparator::new("gpu").is_err());
+        }
+        None
+    };
+
+    mask[count - 1] = 0;
+    png(&m, w, h, ColorType::Grayscale, BitDepth::Eight, &mask)?;
+    let cpu = check_page(&a, &b, &m, "cpu")?;
+    assert_eq!(cpu["valid"], false);
+    assert_eq!(
+        cpu["first_unmasked_change"],
+        serde_json::json!({"x":8192,"y":1})
+    );
+    assert!(cpu_comparator.changed(&clean, &painted, &mask, 8).is_err());
+    assert_eq!(cpu_comparator.changed(&clean, &clean, &mask, 8)?, 0);
+    if let Some(gpu) = &mut gpu {
+        let verified = check_page(&a, &b, &m, "gpu")?;
+        parity(&cpu, &verified);
+        assert_eq!(verified["gpu_tiles"], 2);
+        assert!(gpu.changed(&clean, &painted, &mask, 8).is_err());
+        assert_eq!(gpu.changed(&clean, &clean, &mask, 8)?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn gpu_readback_contract() -> Result<()> {
+    // Two pages span four complete work tiles and one short tail each.
+    let dir = tempdir()?;
+    let a = dir.path().join("clean.png");
+    let b = dir.path().join("lettered.png");
+    let m = dir.path().join("mask.png");
+    let (width, height) = (1024, 65);
+    let size = width as usize * height as usize;
+    let clean = vec![200; size];
+    let mut lettered = clean.clone();
+    lettered[size - 1] = 0;
+    let mask = vec![255; size];
+    png(
+        &a,
+        width,
+        height,
+        ColorType::Grayscale,
+        BitDepth::Eight,
+        &clean,
+    )?;
+    png(
+        &b,
+        width,
+        height,
+        ColorType::Grayscale,
+        BitDepth::Eight,
+        &lettered,
+    )?;
+    png(
+        &m,
+        width,
+        height,
+        ColorType::Grayscale,
+        BitDepth::Eight,
+        &mask,
+    )?;
+    let result = check_page(&a, &b, &m, "cpu")?;
+    assert_eq!(result["cpu_tiles"], 5);
+    assert_eq!(result["changed_pixels"], 1);
+    if std::env::var("NUMERA_TEST_GPU").as_deref() == Ok("1") {
+        let mut comparator = builder_gpu::PageComparator::new("gpu")?;
+        for _ in 0..2 {
+            assert_eq!(comparator.changed(&clean, &lettered, &mask, 1)?, 1);
+        }
+        assert_eq!(comparator.report()["gpu_tiles"], 10);
+    }
+    Ok(())
+}

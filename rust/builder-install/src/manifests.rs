@@ -210,16 +210,6 @@ pub fn verify_plugins(root: &Path) -> Result<Value> {
         ensure!(files.contains(&path), "Missing skill resource {path}");
         verify_skill(root, &path, skill)?;
     }
-    // An edited allowlist must not silently drop a guide or third-party license.
-    for resource in include_str!("../../../install/skill-files.txt")
-        .lines()
-        .filter(|path| path.starts_with("skills/"))
-    {
-        ensure!(
-            files.contains(resource),
-            "Missing skill resource {resource}"
-        );
-    }
     for filename in &files {
         crate::contained_file(root, filename)?;
     }

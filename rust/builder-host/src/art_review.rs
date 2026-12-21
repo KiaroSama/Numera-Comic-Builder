@@ -23,11 +23,18 @@ struct Observation {
     panel_id: String,
     check: usize,
     region: [f64; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observed_frame: Option<[f64; 4]>,
     passed: bool,
     note: String,
 }
 
-fn check_receipt(job: &Job, original: &str, receipt: &Receipt) -> Result<()> {
+fn check_receipt(
+    ledger: &Ledger,
+    job: &Job,
+    original: &str,
+    receipt: &Receipt,
+) -> Result<Vec<Value>> {
     ensure!(
         receipt.request_sha256 == job.request_sha256 && receipt.original_sha256 == original,
         "Art review does not match this request and original"
@@ -53,6 +60,13 @@ fn check_receipt(job: &Job, original: &str, receipt: &Receipt) -> Result<()> {
         found == expected && found.len() == receipt.observations.len(),
         "Provide one observation for every planned panel edge and acting beat"
     );
+    let mut warnings = Vec::new();
+    let crop = ledger
+        .page_plans
+        .values()
+        .flat_map(|plan| &plan.parts)
+        .find(|part| part.job_id == job.request.job_id && part.request_sha256 == job.request_sha256)
+        .and_then(|part| part.crop);
     for observation in &receipt.observations {
         ensure!(
             observation.passed,
@@ -60,7 +74,7 @@ fn check_receipt(job: &Job, original: &str, receipt: &Receipt) -> Result<()> {
             observation.panel_id,
             observation.check
         );
-        corners(observation.region).context("Invalid art observation region")?;
+        let region = corners(observation.region).context("Invalid art observation region")?;
         ensure!(
             !observation.note.trim().is_empty()
                 && observation.note.len() <= 1000
@@ -70,8 +84,48 @@ fn check_receipt(job: &Job, original: &str, receipt: &Receipt) -> Result<()> {
                     .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
             "Each art observation needs a specific, single-line note of at most 1000 bytes"
         );
+        let geometry = job
+            .request
+            .geometry
+            .as_ref()
+            .context("Missing planned geometry")?;
+        let frame = if let Some(frame) = observation.observed_frame {
+            corners(frame).context("Invalid observed panel frame")?
+        } else if job.request.panel.is_some() && crop.is_none() {
+            [0.0, 0.0, 1.0, 1.0]
+        } else {
+            let [x, y, w, h] = geometry
+                .planned_frame(&observation.panel_id)
+                .context("Missing planned panel frame")?;
+            let result = job.result.as_ref().context("Missing accepted original")?;
+            let width = result["receipt"]["width"]
+                .as_f64()
+                .filter(|n| *n > 0.0)
+                .context("Missing original width")?;
+            let height = result["receipt"]["height"]
+                .as_f64()
+                .filter(|n| *n > 0.0)
+                .context("Missing original height")?;
+            let [offset_x, offset_y, _, _] = crop.unwrap_or_default();
+            let x = f64::from(x) + f64::from(offset_x);
+            let y = f64::from(y) + f64::from(offset_y);
+            [
+                x / width,
+                y / height,
+                (x + f64::from(w)) / width,
+                (y + f64::from(h)) / height,
+            ]
+        };
+        if !(region[0] < frame[2]
+            && frame[0] < region[2]
+            && region[1] < frame[3]
+            && frame[1] < region[3])
+        {
+            warnings.push(json!({"panel_id":observation.panel_id,"check":observation.check,
+                "code":"observation_outside_panel", "message":"Evidence misses the panel frame; verify the intended frame or record its observed placement with a specific note"}));
+        }
     }
-    Ok(())
+    Ok(warnings)
 }
 
 pub(crate) fn require(ledger: &Ledger, job: &Job, original: &str) -> Result<Option<String>> {
@@ -87,7 +141,7 @@ pub(crate) fn require(ledger: &Ledger, job: &Job, original: &str) -> Result<Opti
         .art_reviews
         .get(&job.request.job_id)
         .with_context(|| format!("Job {} needs visual art review", job.request.job_id))?;
-    check_receipt(job, original, receipt)?;
+    check_receipt(ledger, job, original, receipt)?;
     Ok(Some(sha(&serde_json::to_vec(receipt)?)))
 }
 
@@ -116,7 +170,7 @@ pub fn art_review(project: &Path, job_id: &str, path: &Path) -> Result<Value> {
                 && sha(&bounded(&content(root, asset)?, 128 << 20)?) == original,
             "Accepted original changed for {job_id}"
         );
-        check_receipt(&job, original, &receipt)?;
+        let warnings = check_receipt(ledger, &job, original, &receipt)?;
         let digest = sha(&serde_json::to_vec(&receipt)?);
         if let Some(previous) = ledger.art_reviews.get(job_id) {
             ensure!(
@@ -126,6 +180,8 @@ pub fn art_review(project: &Path, job_id: &str, path: &Path) -> Result<Value> {
         } else {
             ledger.art_reviews.insert(job_id.to_owned(), receipt);
         }
-        Ok(json!({"job_id":job_id,"art_review_sha256":digest,"status":"reviewed"}))
+        Ok(
+            json!({"job_id":job_id,"art_review_sha256":digest,"status":"reviewed","warnings":warnings}),
+        )
     })
 }

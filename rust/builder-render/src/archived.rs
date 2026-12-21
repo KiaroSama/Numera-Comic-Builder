@@ -50,6 +50,62 @@ fn apply_serialized_fields(raw: &mut Value, typed: Value) {
     }
 }
 
+/// Preserve explicitly supported editorial annotations when rebuilding an index.
+/// Unknown local metadata is omitted, and its contents are never logged.
+pub(crate) fn retain_editor_metadata(raw: &Value, output: &mut Value) {
+    let mut omitted = raw.as_object().map_or(0, |fields| {
+        fields
+            .keys()
+            .filter(|key| {
+                output.get(key.as_str()).is_none()
+                    && !matches!(
+                        key.as_str(),
+                        "editor_metadata"
+                            | "font_face"
+                            | "balloon_shape"
+                            | "safe_cuts_y"
+                            | "layout_receipt"
+                            | "layout_receipt_sha256"
+                            | "preserve_color"
+                            | "publication_mode"
+                    )
+            })
+            .count()
+    });
+    let Some(metadata) = raw.get("editor_metadata") else {
+        if omitted != 0 {
+            eprintln!("Ignored {omitted} unsupported editor metadata fields");
+        }
+        return;
+    };
+    let Some(fields) = metadata.as_object() else {
+        eprintln!("Ignored unsupported editor metadata value");
+        return;
+    };
+    let mut retained = serde_json::Map::new();
+    for (key, value) in fields {
+        let valid = match key.as_str() {
+            "note" | "label" => value.is_string(),
+            "tags" => value
+                .as_array()
+                .is_some_and(|tags| tags.iter().all(Value::is_string)),
+            _ => {
+                omitted += 1;
+                continue;
+            }
+        };
+        if valid {
+            retained.insert(key.clone(), value.clone());
+        } else {
+            omitted += 1;
+        }
+    }
+    if omitted != 0 {
+        eprintln!("Ignored {omitted} unsupported editor metadata fields");
+    }
+    output["editor_metadata"] = Value::Object(retained);
+}
+
 fn canonical_input(raw: &Value, input: &CompositionInput) -> Result<Value> {
     let mut result = raw.clone();
     if raw.get("dpi").is_some() {
@@ -218,11 +274,16 @@ impl Archive {
             }
         }
         let marker = map.effect_renderer;
+        ensure!(
+            map.lettering_version.is_none_or(|version| version == 2),
+            "Unsupported archived lettering version"
+        );
         Ok(Some(ArchivedPage {
             entry,
             dir: Directory::existing(&safe_asset(&self.root, &prefix)?)?,
             prefix,
             marker,
+            modern_lettering: map.lettering_version == Some(2),
             hashes: &self.packet.asset_sha256,
         }))
     }
@@ -237,6 +298,7 @@ pub(crate) struct ArchivedPage<'a> {
     pub entry: &'a ComposedPage,
     pub dir: Directory,
     pub marker: Option<EffectRenderer>,
+    pub modern_lettering: bool,
     prefix: String,
     hashes: &'a BTreeMap<String, String>,
 }

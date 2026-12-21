@@ -29,6 +29,236 @@ fn write_json(root: &Path, name: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn simple_book(root: &Path, output: &str) -> Result<()> {
+    save_mask(&root.join("art.png"), 2, 1, &[0, 255])?;
+    write_json(
+        root,
+        "composition.json",
+        &json!({"title":"Manual fixture",
+        "publication_mode":"manual","pages":[{"id":"p1","art":"art.png"}]}),
+    )?;
+    cli(
+        root,
+        &[
+            "compose",
+            "--device",
+            "cpu",
+            "--manifest",
+            "composition.json",
+            "--out",
+            output,
+        ],
+        0,
+    )?;
+    Ok(())
+}
+
+fn approve_simple(root: &Path, output: &str, review: &Value) -> Result<Value> {
+    write_json(
+        root,
+        "review.json",
+        &json!({
+            "book_digest":review["book_digest"],"dependency_sha256":review["dependency_sha256"],
+            "reviewer":"fixture-reader","observations":["Compared the original and paired book page."]
+        }),
+    )?;
+    cli(
+        root,
+        &[
+            "review",
+            "--book",
+            output,
+            "--reviewer",
+            "fixture-reader",
+            "--decision",
+            "approved",
+            "--evidence",
+            "review.json",
+        ],
+        0,
+    )
+}
+
+#[test]
+fn coverage_before_review_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    cli(root, &["init", "--title", "Source fixture"], 0)?;
+    fs::write(root.join("source.txt"), "The clock stopped.")?;
+    let imported = cli(root, &["import", "--input", "source.txt"], 0)?;
+    let plan = cli(root, &["plan"], 0)?;
+    let spans = &plan["source_pages"][0]["span_ids"];
+    save_mask(&root.join("art.png"), 2, 1, &[0, 255])?;
+    write_json(
+        root,
+        "composition.json",
+        &json!({"title":"Source fixture","publication_mode":"source_linked",
+        "pages":[{"id":"p1","art":"art.png","source_pages":[1],"source_span_ids":spans}]}),
+    )?;
+    let run = || {
+        cli(
+            root,
+            &[
+                "resume",
+                "--device",
+                "cpu",
+                "--manifest",
+                "composition.json",
+                "--out",
+                "alternate",
+            ],
+            4,
+        )
+    };
+    let missing_story = run()?;
+    assert_eq!(missing_story["status"], "needs_coverage");
+    assert_eq!(missing_story["book"], "alternate");
+    assert!(
+        missing_story["coverage_error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("plans/story.json")
+    );
+    let preview = missing_story["next_command"]
+        .as_str()
+        .context("Missing preview")?;
+    assert!(preview.contains("plan --manifest") && !preview.contains('>'));
+    let report_path = Path::new("alternate").join("plans/coverage.json");
+    assert_eq!(missing_story["coverage_path"], json!(report_path));
+    assert!(missing_story.get("book_digest").is_none());
+    fs::create_dir(root.join("alternate/plans"))?;
+    fs::write(root.join(&report_path), b"previous report")?;
+    cli(
+        root,
+        &["plan", "--manifest", "alternate/plans/story.json"],
+        6,
+    )?;
+    assert_eq!(fs::read(root.join(&report_path))?, b"previous report");
+    fs::remove_file(root.join(&report_path))?;
+    write_json(
+        root,
+        "alternate/plans/story.json",
+        &json!({"source_digest":imported["source_digest"],"pages":[
+        {"id":"p1","source_pages":[1],"source_span_ids":spans}]}),
+    )?;
+    let missing_report = run()?;
+    assert!(
+        missing_report["coverage_error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("plans/coverage.json")
+    );
+    let coverage = cli(
+        root,
+        &["plan", "--manifest", "alternate/plans/story.json"],
+        0,
+    )?;
+    write_json(root, "alternate/plans/coverage.json", &coverage)?;
+    let review = run()?;
+    assert_eq!(review["status"], "needs_review");
+    approve_simple(root, "alternate", &review)?;
+    let result = cli(
+        root,
+        &[
+            "resume",
+            "--device",
+            "cpu",
+            "--manifest",
+            "composition.json",
+            "--out",
+            "alternate",
+        ],
+        0,
+    )?;
+    assert_eq!(result["status"], "approved");
+
+    let manual = tempfile::tempdir()?;
+    simple_book(manual.path(), "book")?;
+    assert_eq!(
+        cli(
+            manual.path(),
+            &[
+                "resume",
+                "--device",
+                "cpu",
+                "--manifest",
+                "composition.json"
+            ],
+            4
+        )?["status"],
+        "needs_review"
+    );
+    Ok(())
+}
+
+#[test]
+fn inspect_output_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    cli(root, &["init", "--title", "Manual fixture"], 0)?;
+    simple_book(root, "book")?;
+    simple_book(root, "alternate")?;
+    let review = cli(root, &["review", "--book", "alternate"], 0)?;
+    approve_simple(root, "alternate", &review)?;
+    let default = cli(root, &["inspect"], 0)?;
+    assert_eq!(default["book"]["status"], "needs_review");
+    let alternate = cli(root, &["inspect", "--book", "alternate"], 0)?;
+    assert_eq!(alternate["book"]["status"], "approved");
+    assert_eq!(alternate["book_path"], "alternate");
+    cli(root, &["inspect", "--book", "absent"], 6)?;
+    Ok(())
+}
+
+#[test]
+fn export_options_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    simple_book(root, "book")?;
+    let review = cli(root, &["review"], 0)?;
+    approve_simple(root, "book", &review)?;
+    for options in [
+        vec!["--kind", "editable", "--output", "bad.pdf"],
+        vec!["--edition", "unknown", "--output", "bad.zip"],
+        vec!["--quality", "unknown", "--output", "bad.zip"],
+        vec![
+            "--kind",
+            "editable",
+            "--edition",
+            "unknown",
+            "--output",
+            "bad.zip",
+        ],
+        vec![
+            "--kind",
+            "editable",
+            "--quality",
+            "unknown",
+            "--output",
+            "bad.zip",
+        ],
+    ] {
+        let mut args = vec!["export"];
+        args.extend(options);
+        cli(root, &args, 2)?;
+    }
+    assert!(!root.join("bad.pdf").exists());
+    assert!(!root.join("bad.zip").exists());
+    for (name, kind) in [
+        ("paired.zip", None),
+        ("editable.zip", Some("editable")),
+        ("reader.pdf", None),
+    ] {
+        let mut args = vec!["export", "--output", name];
+        if let Some(kind) = kind {
+            args.extend(["--kind", kind]);
+        }
+        let result = cli(root, &args, 0)?;
+        assert!(root.join(name).is_file());
+        assert!(result["disclosure"].is_object());
+    }
+    Ok(())
+}
+
 #[test]
 fn character_reference_keys_match_generation_and_legacy_rekey_keeps_the_evidence() -> Result<()> {
     let temp = tempfile::tempdir()?;

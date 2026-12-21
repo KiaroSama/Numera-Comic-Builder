@@ -4,7 +4,8 @@ use crate::page_types::{Fit, PageSpec, Panel, Part, Plan, Rect};
 use crate::storage::{bounded, content, document, sha, with_ledger};
 use crate::types::{CastBinding, Intent, Ledger, Reference, RenderJobRequest, State, Support};
 use crate::{
-    PromptTooLong, cast_gate, check_request, current, prepare_request, valid_hash, valid_id,
+    PromptTooLong, cast_gate, check_request, current, prepare_request_with_checks, valid_hash,
+    valid_id,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -151,7 +152,21 @@ fn part(req: &RenderJobRequest, rect: Rect, crop: Option<Rect>, ids: Vec<String>
     })
 }
 
-fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJobRequest>)> {
+pub(crate) fn check_crop([x, y, w, h]: Rect, width: u32, height: u32) -> Result<()> {
+    ensure!(
+        x.checked_add(w).is_some_and(|right| right <= width)
+            && y.checked_add(h).is_some_and(|bottom| bottom <= height),
+        "Cover crop exceeds the original canvas; replan the placement for its native dimensions"
+    );
+    Ok(())
+}
+
+fn layout(
+    spec: &PageSpec,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<(Plan, Vec<RenderJobRequest>)> {
     let base = &spec.base;
     ensure!(
         valid_id(&base.job_id)
@@ -221,7 +236,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 .join(", ")
         );
         check_request(&r, root).with_context(|| format!("Panel {}", p.id))?;
-        crate::upstream::effective_prompt(&r, l, root)
+        crate::upstream::effective_prompt_with_checks(&r, l, root, checks)
             .with_context(|| format!("Panel {}", p.id))?;
         for rf in &r.references {
             add_ref(&mut refs, rf, root)?;
@@ -266,7 +281,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
         }
         set_cast(&mut r, cast.into_values().collect());
         let candidate = check_request(&r, root)
-            .and_then(|()| crate::upstream::effective_prompt(&r, l, root))
+            .and_then(|()| crate::upstream::effective_prompt_with_checks(&r, l, root, checks))
             .and_then(|_| crate::provider::check_transport(&r, root));
         match candidate {
             Ok(()) => {
@@ -316,7 +331,7 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
     for request in &jobs {
         crate::authority::resolve(request, l, root)?;
     }
-    for p in &parts {
+    for (p, request) in parts.iter().zip(&jobs) {
         ensure!(
             (spec.fit == Fit::Cover) == p.crop.is_some(),
             "Supply an explicit crop for each cover placement and omit it for exact or contain"
@@ -330,6 +345,10 @@ fn layout(spec: &PageSpec, l: &Ledger, root: &Path) -> Result<(Plan, Vec<RenderJ
                 "Crop for {} must match its native placement",
                 p.job_id
             );
+            if !request.canvas.accept_native_dimensions {
+                check_crop([x, y, w, h], request.canvas.width, request.canvas.height)
+                    .with_context(|| format!("Crop for {}", p.job_id))?;
+            }
         }
     }
     ensure!(
@@ -372,7 +391,9 @@ fn output(plan: &Plan, jobs: &[RenderJobRequest]) -> Result<Value> {
 pub fn page_preflight(project: &Path, spec: &Path) -> Result<Value> {
     let spec: PageSpec = document(spec)?;
     with_ledger(project, false, |l, root, _| {
-        let (plan, jobs) = layout(&spec, l, root)?;
+        let mut checks = crate::human_review::Verification::scoped();
+        let (plan, jobs) = layout(&spec, l, root, &mut checks)?;
+        checks.finish(root)?;
         output(&plan, &jobs)
     })
 }
@@ -387,7 +408,8 @@ fn same_page(a: &Plan, b: &Plan) -> bool {
 pub fn page_prepare(project: &Path, spec: &Path) -> Result<Value> {
     let spec: PageSpec = document(spec)?;
     with_ledger(project, true, |l, root, _| {
-        let (plan, jobs) = layout(&spec, l, root)?;
+        let mut checks = crate::human_review::Verification::scoped();
+        let (plan, jobs) = layout(&spec, l, root, &mut checks)?;
         ensure!(
             l.page_plans.values().all(|q| !same_page(&plan, q)
                 || q.revision < plan.revision
@@ -396,8 +418,9 @@ pub fn page_prepare(project: &Path, spec: &Path) -> Result<Value> {
         );
         let out = output(&plan, &jobs)?;
         for r in jobs {
-            prepare_request(r, l, root)?;
+            prepare_request_with_checks(r, l, root, &mut checks)?;
         }
+        checks.finish(root)?;
         l.page_plans.insert(plan.plan_id.clone(), plan);
         Ok(out)
     })
@@ -424,6 +447,17 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
             cast_gate::instructions(&job.request, l, root)?;
             crate::authority::require_current(&job, l, root)?;
             let result = job.result.as_ref().context("Missing accepted job result")?;
+            if let Some(crop) = p.crop {
+                let width = result["receipt"]["width"]
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .context("Missing accepted original width")?;
+                let height = result["receipt"]["height"]
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .context("Missing accepted original height")?;
+                check_crop(crop, width, height)?;
+            }
             let path = result["original"]
                 .as_str()
                 .context("Missing original path")?;

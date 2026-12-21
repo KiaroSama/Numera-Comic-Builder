@@ -139,6 +139,13 @@ impl Shot {
 }
 
 impl StoryGeometry {
+    pub(crate) fn planned_frame(&self, panel_id: &str) -> Option<[u32; 4]> {
+        self.panels
+            .iter()
+            .find(|panel| panel.id == panel_id)
+            .map(|panel| panel.frame)
+    }
+
     pub(crate) fn has_panel_edge(&self) -> bool {
         self.panels.iter().any(Shot::has_panel_edge)
     }
@@ -286,7 +293,13 @@ pub(crate) fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
     Ok([x, y, (x + w).min(1.0), (y + h).min(1.0)])
 }
 
-fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Result<(Shot, usize)> {
+fn anchor_shot(
+    r: &RenderJobRequest,
+    a: &Anchor,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<(Shot, usize)> {
     let previous = current(l, &a.job_id)?;
     let p = &previous.request;
     let different_scope = p.chapter != r.chapter
@@ -305,6 +318,15 @@ fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Res
             && previous.request_sha256 == a.request_sha256,
         "Continuity anchor needs a different accepted current story job in this project"
     );
+    ensure!(
+        p.source_sha256 == r.source_sha256,
+        "Continuity anchor uses a different source; replan against the current source"
+    );
+    crate::check_request(p, root).context("Continuity anchor reference changed; replan")?;
+    crate::cast_gate::identity_instructions_with_checks(p, l, root, checks)
+        .context("Continuity anchor cast permission changed; replan")?;
+    crate::authority::require_current(&previous, l, root)
+        .context("Continuity anchor identity authority changed; replan")?;
     let result = previous
         .result
         .as_ref()
@@ -348,7 +370,12 @@ fn anchor_shot(r: &RenderJobRequest, a: &Anchor, l: &Ledger, root: &Path) -> Res
     Ok((shot, reference + 1))
 }
 
-pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Result<String> {
+pub(crate) fn instructions(
+    r: &RenderJobRequest,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<String> {
     let Some(g) = &r.geometry else {
         return Ok(String::new());
     };
@@ -371,7 +398,7 @@ pub(crate) fn instructions(r: &RenderJobRequest, l: &Ledger, root: &Path) -> Res
         );
     }
     let anchor_reference = if let Some(a) = &g.anchor {
-        let (s, reference) = anchor_shot(r, a, l, root)?;
+        let (s, reference) = anchor_shot(r, a, l, root, checks)?;
         writeln!(
             prompt,
             "Continuity reference {reference} shows panel {} at pixel frame {:?}: {}.",

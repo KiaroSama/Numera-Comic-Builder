@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
@@ -15,6 +15,29 @@ pub use diagnostics::sanitize_diagnostic;
 
 pub fn digest(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
+}
+
+/// Hash a bounded stream without buffering its contents.
+pub fn digest_reader(mut reader: impl Read, limit: u64) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    let mut remaining = limit;
+    loop {
+        let amount = remaining.saturating_add(1).min(buffer.len() as u64) as usize;
+        let count = match reader.read(&mut buffer[..amount]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok(hex::encode(hash.finalize()));
+        }
+        ensure!(
+            count as u64 <= remaining,
+            "Input exceeds the {limit}-byte limit"
+        );
+        remaining -= count as u64;
+        hash.update(&buffer[..count]);
+    }
 }
 
 fn valid_digest(key: &str) -> bool {
@@ -131,6 +154,21 @@ pub fn current<T: DeserializeOwned>(dir: &Path) -> Result<(String, T)> {
 
 /// Readers see a complete old or new generation. An expected revision protects edits against stale writers.
 pub fn publish<T: Serialize>(dir: &Path, value: &T, expected: Option<&str>) -> Result<String> {
+    publish_with_sync(dir, value, expected, |directory| {
+        #[cfg(unix)]
+        fs::File::open(directory)?.sync_all()?;
+        #[cfg(not(unix))]
+        let _ = directory;
+        Ok(())
+    })
+}
+
+fn publish_with_sync<T: Serialize>(
+    dir: &Path,
+    value: &T,
+    expected: Option<&str>,
+    sync_directory: impl Fn(&Path) -> io::Result<()>,
+) -> Result<String> {
     fs::create_dir_all(dir)?;
     let guard = OpenOptions::new()
         .create(true)
@@ -153,14 +191,19 @@ pub fn publish<T: Serialize>(dir: &Path, value: &T, expected: Option<&str>) -> R
     }
     let data = serde_json::to_vec_pretty(value)?;
     let key = digest(&data);
-    immutable(&dir.join("revisions").join(format!("{key}.json")), &data)?;
+    let revisions = dir.join("revisions");
+    let new_directory = !revisions.exists();
+    immutable(&revisions.join(format!("{key}.json")), &data)?;
     if previous.as_deref() != Some(&key) {
+        sync_directory(&revisions)?;
+        if new_directory {
+            sync_directory(dir)?;
+        }
         let bytes = serde_json::to_vec(&Pointer {
             revision: key.clone(),
         })?;
         stage(&path, &bytes)?.persist(&path).map_err(|e| e.error)?;
-        #[cfg(unix)]
-        std::fs::File::open(dir)?.sync_all()?;
+        sync_directory(dir)?;
     }
     Ok(key)
 }
@@ -194,6 +237,91 @@ mod tests {
             b"null",
         )?;
         assert!(current::<String>(tmp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn writer_contention_contract() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let parent = publish(tmp.path(), &"original", None)?;
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let writer = |payload| {
+                barrier.wait();
+                publish(tmp.path(), &payload, Some(&parent))
+            };
+            let first = scope.spawn(move || writer("first"));
+            let second = scope.spawn(move || writer("second"));
+            [
+                first.join().expect("writer panicked"),
+                second.join().expect("writer panicked"),
+            ]
+        });
+        let (winner, rejected) = match results {
+            [Ok(key), Err(error)] | [Err(error), Ok(key)] => (key, error),
+            outcome => panic!("Expected a single writer: {outcome:?}"),
+        };
+        assert!(rejected.to_string().contains("current revision changed"));
+        let (current_key, value) = current::<String>(tmp.path())?;
+        assert_eq!(current_key, winner);
+        assert!(matches!(value.as_str(), "first" | "second"));
+        assert_eq!(
+            fs::read(tmp.path().join("revisions").join(format!("{parent}.json")))?,
+            b"\"original\""
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn revision_durability_contract() -> Result<()> {
+        use std::cell::RefCell;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let old = publish(root, &"first", None)?;
+        let revisions = root.join("revisions");
+        let error = publish_with_sync(root, &"second", Some(&old), |dir| {
+            assert_eq!(dir, revisions);
+            Err(io::Error::other("injected sync failure"))
+        })
+        .expect_err("directory sync failure must stop publication");
+        assert!(error.to_string().contains("injected sync failure"));
+        assert_eq!(current::<String>(root)?.0, old);
+        let trace = RefCell::new(Vec::new());
+        let key = publish_with_sync(root, &"second", Some(&old), |dir| {
+            let current = current::<String>(root).map_err(io::Error::other)?;
+            trace.borrow_mut().push((dir.to_path_buf(), current.1));
+            Ok(())
+        })?;
+        assert_eq!(
+            trace.into_inner(),
+            [
+                (revisions, "first".into()),
+                (root.to_path_buf(), "second".into())
+            ]
+        );
+        assert_eq!(current::<String>(root)?.0, key);
+        Ok(())
+    }
+
+    #[test]
+    fn stream_story_assets_contract() -> Result<()> {
+        for bytes in [vec![], b"short".to_vec(), vec![42; 120_000]] {
+            assert_eq!(
+                digest_reader(bytes.as_slice(), bytes.len() as u64)?,
+                digest(&bytes)
+            );
+            assert!(
+                digest_reader(bytes.as_slice(), bytes.len().saturating_sub(1) as u64).is_err()
+                    || bytes.is_empty()
+            );
+        }
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("injected read failure"))
+            }
+        }
+        assert!(digest_reader(b"partial".as_slice().chain(Failing), 20).is_err());
         Ok(())
     }
 }

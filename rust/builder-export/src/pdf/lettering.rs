@@ -180,3 +180,121 @@ pub(super) fn verify(
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaled_pdf_work_contract() -> Result<()> {
+        // Width exercises both resampling paths and the unscaled MCU path.
+        let mut info = png::Info::with_size(2501, 32);
+        info.color_type = png::ColorType::Rgba;
+        let mut page = Raster {
+            info,
+            pixels: vec![255; 2501 * 32 * 4],
+        };
+        let (width, height) = (23, 11);
+        for y in 0..height {
+            for x in 0..width {
+                let offset = (y * 2501 + x) * 4;
+                page.pixels[offset..offset + 4].copy_from_slice(&[0, 0, 0, 128]);
+            }
+        }
+        let mut info = png::Info::with_size(width as u32, height as u32);
+        info.color_type = png::ColorType::Rgba;
+        let omitted = Raster {
+            info,
+            pixels: vec![255; width * height * 4],
+        };
+        let bounds = [0, 0, width as u32, height as u32];
+        assert!(differs_on_paper(&page, bounds, &omitted, [0, 0]));
+        for quality in [Quality::Low, Quality::Medium, Quality::High] {
+            let final_image = decoded(&jpeg(&page, quality)?)?;
+            assert!(differs_in_jpeg(
+                &page,
+                bounds,
+                &omitted,
+                [0, 0],
+                quality,
+                &final_image
+            )?);
+        }
+        Ok(())
+    }
+    #[test]
+    fn compare_scaled_page_reuse() -> Result<()> {
+        let mut info = png::Info::with_size(2501, 32);
+        info.color_type = png::ColorType::Rgba;
+        let mut page = Raster {
+            info,
+            pixels: vec![255; 2501 * 32 * 4],
+        };
+        let mut info = png::Info::with_size(50, 20);
+        info.color_type = png::ColorType::Rgba;
+        let omitted = Raster {
+            info,
+            pixels: vec![255; 50 * 20 * 4],
+        };
+        let boxes = [
+            [0, 0, 23, 11],
+            [9, 7, 42, 22],
+            [2480, 20, 2501, 32],
+            [300, 0, 349, 17],
+        ];
+        for [x, y, r, b] in boxes {
+            for row in y..b {
+                for col in x..r {
+                    let offset = ((row * 2501 + col) * 4) as usize;
+                    page.pixels[offset..offset + 4].copy_from_slice(&[10, 34, 60, 128]);
+                }
+            }
+        }
+        for (name, q) in [
+            ("low", Quality::Low),
+            ("medium", Quality::Medium),
+            ("lossless", Quality::Lossless),
+        ] {
+            let lossless = matches!(q, Quality::Lossless);
+            let reference = if lossless {
+                None
+            } else {
+                Some(decoded(&jpeg(&page, q)?)?)
+            };
+            for regions in [1, boxes.len()] {
+                let mut baseline = Vec::new();
+                for reuse in [false, true] {
+                    let started = std::time::Instant::now();
+                    let cache = (reuse && !lossless).then(|| paper_rgb(&page, 0, 0, 2501, 32));
+                    let mut verdicts = Vec::new();
+                    for &bounds in &boxes[..regions] {
+                        let [x, y, r, b] = bounds;
+                        let mut visible = differs_on_paper(&page, bounds, &omitted, [0, 0]);
+                        if let Some(reader) = &reference {
+                            let mut comparison = cache
+                                .clone()
+                                .unwrap_or_else(|| paper_rgb(&page, 0, 0, 2501, 32));
+                            let region = paper_rgb(&omitted, 0, 0, r - x, b - y);
+                            replace(&mut comparison, &region, i64::from(x), i64::from(y));
+                            let alternate = decoded(&encode(comparison, false, q)?)?;
+                            verdicts.push(alternate.into_raw());
+                            visible &= differs_in_jpeg(&page, bounds, &omitted, [0, 0], q, reader)?;
+                        }
+                        assert!(visible);
+                    }
+                    if reuse {
+                        assert_eq!(baseline, verdicts);
+                    } else {
+                        baseline = verdicts;
+                    }
+                    eprintln!(
+                        "quality={name} regions={regions} reuse={reuse} additional_cached_bytes={} elapsed_us={}",
+                        cache.as_ref().map_or(0, |x| x.as_raw().len()),
+                        started.elapsed().as_micros()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}

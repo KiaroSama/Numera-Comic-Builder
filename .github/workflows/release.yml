@@ -35,17 +35,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_TYPE" == tag && "$CI_RUN" =~ ^[1-9][0-9]*$ ]]
-          case "$GITHUB_REF_NAME" in
-            v0.1.0) channel=trial ;;
-            2.0) channel=stable ;;
-            *) echo 'Dispatch on an explicitly supported release tag.' >&2; exit 1 ;;
-          esac
+          [[ "$GITHUB_REF_NAME" == 2.1 ]]
+          channel=stable
           version="$(jq -er .version plugin.json)"
-          if [[ "$channel" == stable ]]; then
-            test "$version" = "2.0.0"
-          else
-            test "$GITHUB_REF_NAME" = "v$version"
-          fi
+          test "$version" = "2.1.0"
           test "$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p;}' Cargo.toml)" = "$version"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" | jq -e \
             --arg sha "$GITHUB_SHA" --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" \
@@ -53,13 +46,11 @@ jobs:
           jobs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs?per_page=100")"
           jq -e '[.[].jobs[]] | length>0 and all(.conclusion=="success")' <<< "$jobs"
           bash .github/scripts/release-scans.sh
-          if [[ "$channel" == stable ]]; then
-            jq -e -f .github/scripts/release-ci-jobs.jq <<< "$jobs"
-            gh api "repos/$GITHUB_REPOSITORY/environments/numera-signing" | jq -e \
-              '.deployment_branch_policy.custom_branch_policies==true and any(.protection_rules[]; .type=="required_reviewers" and (.reviewers|length)>0)'
-            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/environments/numera-signing/deployment-branch-policies?per_page=100" | jq -e \
-              --arg tag "$GITHUB_REF_NAME" 'any(.[].branch_policies[]; .type=="tag" and .name==$tag) and all(.[].branch_policies[]; .type=="tag" and .name==$tag)'
-          fi
+          jq -e -f .github/scripts/release-ci-jobs.jq <<< "$jobs"
+          gh api "repos/$GITHUB_REPOSITORY/environments/numera-signing" | jq -e \
+            '.deployment_branch_policy.custom_branch_policies==true and any(.protection_rules[]; .type=="required_reviewers" and (.reviewers|length)>0)'
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/environments/numera-signing/deployment-branch-policies?per_page=100" | jq -e \
+            --arg tag "$GITHUB_REF_NAME" 'any(.[].branch_policies[]; .type=="tag" and .name==$tag) and all(.[].branch_policies[]; .type=="tag" and .name==$tag)'
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
@@ -99,7 +90,7 @@ jobs:
           source .github/scripts/release-files.sh
           verify_ci_artifacts "$RUNNER_TEMP/ci-binaries"
           test -s Cargo.lock
-          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/metadata.json"
+          cargo metadata --all-features --format-version 1 --locked > "$RUNNER_TEMP/metadata.json"
           cargo run --locked --package xtask -- release-licenses "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/notices.txt"
           layouts="$RUNNER_TEMP/layouts"
           mkdir "$layouts"
@@ -159,12 +150,8 @@ jobs:
 
   package:
     needs: [gate, stage, sign_windows]
-    if: >-
-      ${{ !cancelled() && needs.gate.result == 'success' && needs.stage.result == 'success' &&
-      ((needs.gate.outputs.channel == 'stable' && needs.sign_windows.result == 'success') ||
-      (needs.gate.outputs.channel == 'trial' && needs.sign_windows.result == 'skipped')) }}
     runs-on: ubuntu-24.04
-    environment: ${{ needs.gate.outputs.channel == 'stable' && 'numera-signing' || 'numera-trial' }}
+    environment: numera-signing
     permissions:
       actions: read
       contents: read
@@ -204,8 +191,8 @@ jobs:
         id: package
         shell: bash
         env:
-          SIGNING_PFX: ${{ needs.gate.outputs.channel == 'stable' && secrets.NUMERA_SIGNING_PFX_BASE64 || '' }}
-          SIGNING_PASSWORD: ${{ needs.gate.outputs.channel == 'stable' && secrets.NUMERA_SIGNING_PASSWORD || '' }}
+          SIGNING_PFX: ${{ secrets.NUMERA_SIGNING_PFX_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.NUMERA_SIGNING_PASSWORD }}
           CERTIFICATE_SHA256: ${{ vars.NUMERA_CERT_SHA256 }}
         run: |
           set -euo pipefail
@@ -218,34 +205,30 @@ jobs:
             openssl dgst -sha256 -sign "$keys/private.pem" -passin env:SIGNING_PASSWORD -out "$1.sig" "$1"
             openssl dgst -sha256 -verify "$dist/publisher-key.pem" -signature "$1.sig" "$1"
           }
-          if [[ "$CHANNEL" == stable ]]; then
-            [[ -n "$SIGNING_PFX" && -n "$SIGNING_PASSWORD" && "$CERTIFICATE_SHA256" =~ ^[A-Fa-f0-9]{64}$ ]]
-            printf %s "$SIGNING_PFX" | base64 -d > "$keys/publisher.pfx"
-            openssl pkcs12 -in "$keys/publisher.pfx" -passin env:SIGNING_PASSWORD -clcerts -nokeys | openssl x509 -out "$dist/publisher-cert.pem"
-            openssl pkcs12 -in "$keys/publisher.pfx" -passin env:SIGNING_PASSWORD -nocerts -passout env:SIGNING_PASSWORD -out "$keys/private.pem"
-            rm "$keys/publisher.pfx"
-            unset SIGNING_PFX
-            openssl x509 -in "$dist/publisher-cert.pem" -noout -checkend 0
-            openssl x509 -in "$dist/publisher-cert.pem" -outform DER > "$keys/public.der"
-            echo "${CERTIFICATE_SHA256,,}  $keys/public.der" | sha256sum --check
-            openssl x509 -in "$dist/publisher-cert.pem" -noout -pubkey > "$dist/publisher-key.pem"
-            echo "certificate_sha256=${CERTIFICATE_SHA256,,}" >> "$GITHUB_OUTPUT"
-            jq --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
-              --arg ci "$CI_RUN" --arg fp "${CERTIFICATE_SHA256,,}" \
-              '{schema_version:1,product:.title,publisher:.author,repository:$repo,version:.version,
-                tag:$tag,commit:$sha,ci_run_id:$ci,certificate_sha256:$fp}' config/plugin.json > "$dist/publisher.json"
-          fi
+          [[ -n "$SIGNING_PFX" && -n "$SIGNING_PASSWORD" && "$CERTIFICATE_SHA256" =~ ^[A-Fa-f0-9]{64}$ ]]
+          printf %s "$SIGNING_PFX" | base64 -d > "$keys/publisher.pfx"
+          openssl pkcs12 -in "$keys/publisher.pfx" -passin env:SIGNING_PASSWORD -clcerts -nokeys | openssl x509 -out "$dist/publisher-cert.pem"
+          openssl pkcs12 -in "$keys/publisher.pfx" -passin env:SIGNING_PASSWORD -nocerts -passout env:SIGNING_PASSWORD -out "$keys/private.pem"
+          rm "$keys/publisher.pfx"
+          unset SIGNING_PFX
+          openssl x509 -in "$dist/publisher-cert.pem" -noout -checkend 0
+          openssl x509 -in "$dist/publisher-cert.pem" -outform DER > "$keys/public.der"
+          echo "${CERTIFICATE_SHA256,,}  $keys/public.der" | sha256sum --check
+          openssl x509 -in "$dist/publisher-cert.pem" -noout -pubkey > "$dist/publisher-key.pem"
+          echo "certificate_sha256=${CERTIFICATE_SHA256,,}" >> "$GITHUB_OUTPUT"
+          jq --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            --arg ci "$CI_RUN" --arg fp "${CERTIFICATE_SHA256,,}" \
+            '{schema_version:1,product:.title,publisher:.author,repository:$repo,version:.version,
+              tag:$tag,commit:$sha,ci_run_id:$ci,certificate_sha256:$fp}' config/plugin.json > "$dist/publisher.json"
           while read -r target; do
             root="$RUNNER_TEMP/layouts/$target"
             bin="$root/bin/numera-comic-builder"
             archive="$dist/numera-comic-builder-$RELEASE_TAG-$target"
             if [[ "$target" == *windows* ]]; then bin+=.exe; fi
-            if [[ "$CHANNEL" == stable ]]; then
-              if [[ "$target" == *windows* ]]; then
-                cp "$RUNNER_TEMP/signed-pe/$target/numera-comic-builder.exe" "$bin"
-              fi
-              sign "$bin"
+            if [[ "$target" == *windows* ]]; then
+              cp "$RUNNER_TEMP/signed-pe/$target/numera-comic-builder.exe" "$bin"
             fi
+            sign "$bin"
             find "$root" -type d -exec chmod 755 {} +
             find "$root" -type f -exec chmod 644 {} +
             chmod 755 "$bin"
@@ -259,19 +242,17 @@ jobs:
               tar -C "$root" --sort=name --owner=0 --group=0 --numeric-owner -cf - . | gzip -n -9 > "$archive"
               gzip -t "$archive"
             fi
-            if [[ "$CHANNEL" == stable ]]; then sign "$archive"; fi
+            sign "$archive"
           done < <(release_targets)
           cd "$dist"
           cp "$RUNNER_TEMP/layouts/x86_64-unknown-linux-gnu/notices/dependencies.spdx.json" dependencies.spdx.json
           find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > "$keys/checksums"
           mv "$keys/checksums" SHA256SUMS
           sha256sum -c SHA256SUMS
-          if [[ "$CHANNEL" == stable ]]; then
-            sign SHA256SUMS
-            cp SHA256SUMS "$keys/tampered"
-            printf x >> "$keys/tampered"
-            if openssl dgst -sha256 -verify publisher-key.pem -signature SHA256SUMS.sig "$keys/tampered"; then exit 1; fi
-          fi
+          sign SHA256SUMS
+          cp SHA256SUMS "$keys/tampered"
+          printf x >> "$keys/tampered"
+          if openssl dgst -sha256 -verify publisher-key.pem -signature SHA256SUMS.sig "$keys/tampered"; then exit 1; fi
           verify_directory "$dist"
       - name: Attest stable release archives
         if: needs.gate.outputs.channel == 'stable'

@@ -28,6 +28,19 @@ pub(super) fn readable_raster(bytes: &[u8]) -> bool {
 }
 
 fn frames(bytes: &[u8], sel: Selection, offset: usize) -> Result<Vec<(u32, u32, u8)>> {
+    frames_bounded(bytes, sel, offset, MAX_PAGES)
+}
+
+fn frames_bounded(
+    bytes: &[u8],
+    sel: Selection,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<(u32, u32, u8)>> {
+    let remaining = limit
+        .checked_sub(offset)
+        .filter(|n| *n > 0)
+        .context("Source exceeds the page limit")?;
     let (w, h, o, m) = metadata(bytes)?;
     if m != "image/tiff" {
         // Header metadata is enough to count an unselected page. A selected
@@ -40,6 +53,7 @@ fn frames(bytes: &[u8], sel: Selection, offset: usize) -> Result<Vec<(u32, u32, 
     let mut d = tiff::decoder::Decoder::new(Cursor::new(bytes))?;
     let mut out = vec![];
     loop {
+        ensure!(out.len() < remaining, "Source exceeds the page limit");
         let (width, height) = d.dimensions()?;
         ensure!(
             u64::from(width) * u64::from(height) <= MAX_PIXELS,
@@ -50,13 +64,13 @@ fn frames(bytes: &[u8], sel: Selection, offset: usize) -> Result<Vec<(u32, u32, 
             .unwrap_or(1);
         ensure!((1..=8).contains(&orientation), "Invalid TIFF orientation");
         out.push((width, height, orientation as u8));
-        ensure!(out.len() <= MAX_PAGES, "Too many TIFF frames");
         if sel.contains(offset + out.len()) {
             d.read_image().context("Cannot decode TIFF frame pixels")?;
         }
         if !d.more_images() {
             break;
         }
+        ensure!(out.len() < remaining, "Source exceeds the page limit");
         d.next_image()?;
     }
     Ok(out)
@@ -69,6 +83,19 @@ pub(super) fn append_image(
     offset: usize,
     pages: &mut Vec<SourcePage>,
 ) -> Result<usize> {
+    append_image_with(bytes, sel, label, offset, pages, |data| {
+        asset(project, data)
+    })
+}
+
+fn append_image_with(
+    bytes: &[u8],
+    sel: Selection,
+    label: &str,
+    offset: usize,
+    pages: &mut Vec<SourcePage>,
+    store: impl Fn(&[u8]) -> Result<String>,
+) -> Result<usize> {
     let fmt = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
         .format()
@@ -76,6 +103,7 @@ pub(super) fn append_image(
     let frame_data =
         frames(bytes, sel, offset).with_context(|| format!("Cannot read image {label}"))?;
     let count = frame_data.len();
+    let mut stored = None;
     for (i, (w, h, orientation)) in frame_data.into_iter().enumerate() {
         let n = offset + i + 1;
         if !sel.contains(n) {
@@ -84,14 +112,11 @@ pub(super) fn append_image(
         let mut p = SourcePage::new(n, label);
         let loc = json!({"member":label,"frame":i+1,"orientation":orientation,"coordinate_space":"encoded_pixels","rect":[0,0,w,h]});
         p.geometry = Some(loc.clone());
-        let key = picture(
-            &mut p,
-            project,
-            bytes,
-            fmt.to_mime_type(),
-            (w, h),
-            loc.clone(),
-        )?;
+        if stored.is_none() {
+            stored = Some(store(bytes)?);
+        }
+        let key = stored.as_deref().context("Missing stored scan asset")?;
+        attach_picture(&mut p, key, fmt.to_mime_type(), (w, h), loc.clone());
         review(
             &mut p,
             "Image page needs vision or reviewed OCR",
@@ -126,25 +151,25 @@ fn sort_digit(c: char) -> char {
     char::from(b'0' + ((c as u32 - first) % 10) as u8)
 }
 
-fn natural(a: &str, b: &str) -> Ordering {
-    fn chunks(s: &str) -> Vec<&str> {
-        let mut out = vec![];
-        let mut start = 0;
-        let mut prev = None;
-        for (i, c) in s.char_indices() {
-            let digit = c.is_ascii_digit();
-            if prev.is_some_and(|v| v != digit) {
-                out.push(&s[start..i]);
-                start = i;
-            }
-            prev = Some(digit)
+fn natural_key(s: &str) -> Vec<String> {
+    let folded: String = s.chars().map(sort_digit).collect();
+    let mut out = vec![];
+    let mut start = 0;
+    let mut prev = None;
+    for (i, c) in folded.char_indices() {
+        let digit = c.is_ascii_digit();
+        if prev.is_some_and(|v| v != digit) {
+            out.push(folded[start..i].to_lowercase());
+            start = i;
         }
-        out.push(&s[start..]);
-        out
+        prev = Some(digit)
     }
-    let ac = chunks(a);
-    let bc = chunks(b);
-    for (a, b) in ac.iter().zip(&bc) {
+    out.push(folded[start..].to_lowercase());
+    out
+}
+
+fn natural(ac: &[String], bc: &[String]) -> Ordering {
+    for (a, b) in ac.iter().zip(bc) {
         let ord = if a.as_bytes().first().is_some_and(u8::is_ascii_digit)
             && b.as_bytes().first().is_some_and(u8::is_ascii_digit)
         {
@@ -152,7 +177,7 @@ fn natural(a: &str, b: &str) -> Ordering {
             let right = b.trim_start_matches('0');
             left.len().cmp(&right.len()).then_with(|| left.cmp(right))
         } else {
-            a.to_lowercase().cmp(&b.to_lowercase())
+            a.cmp(b)
         };
         if ord != Ordering::Equal {
             return ord;
@@ -177,7 +202,7 @@ pub(super) fn ordered(members: Vec<String>, manifest: Option<&[u8]>) -> Result<V
     let mut keyed: Vec<_> = members
         .into_iter()
         .map(|name| {
-            let key: String = name.chars().map(sort_digit).collect();
+            let key = natural_key(&name);
             (key, name)
         })
         .collect();
@@ -268,9 +293,9 @@ pub(super) fn folder(
         let bytes = read_member_path(root, &label)?;
         consumed += bytes.len() as u64;
         ensure!(consumed <= MAX_FILE, "Image folder exceeds input limit");
+        total += append_image(&bytes, project, sel, &label, total, &mut pages)?;
         let path = original(project, &bytes)?;
         inventory.push(json!({"name":label,"original":path}));
-        total += append_image(&bytes, project, sel, &label, total, &mut pages)?;
     }
     Ok((serde_json::to_vec(&inventory)?, total, pages))
 }
@@ -402,4 +427,102 @@ pub(super) fn pdf(
         pages.push(page);
     }
     Ok((count, pages))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use tiff::encoder::{TiffEncoder, colortype::Gray8};
+
+    fn tiff() -> Result<Vec<u8>> {
+        let mut data = Cursor::new(Vec::new());
+        {
+            let mut writer = TiffEncoder::new(&mut data)?;
+            writer.write_image::<Gray8>(2, 1, &[40, 41])?;
+            writer.write_image::<Gray8>(1, 2, &[50, 51])?;
+        }
+        Ok(data.into_inner())
+    }
+
+    #[test]
+    fn scan_ceiling_contract() -> Result<()> {
+        let data = tiff()?;
+        let selection = Selection {
+            first: 1,
+            last: Some(1),
+        };
+        assert_eq!(frames_bounded(&data, selection, 1, 3)?.len(), 2);
+        assert!(frames_bounded(&data, selection, 1, 2).is_err());
+        assert!(
+            frames_bounded(
+                include_bytes!("../tests/fixtures/reaudit-readable-scan.png"),
+                selection,
+                2,
+                2
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tiff_storage_contract() -> Result<()> {
+        let data = tiff()?;
+        let stored = Cell::new(0);
+        let mut pages = Vec::new();
+        let count = append_image_with(
+            &data,
+            Selection {
+                first: 2,
+                last: Some(3),
+            },
+            "scan.tiff",
+            1,
+            &mut pages,
+            |bytes| {
+                stored.set(stored.get() + 1);
+                Ok(digest(bytes))
+            },
+        )?;
+        assert_eq!(count, 2);
+        assert_eq!(stored.get(), 1);
+        assert_eq!(pages[0].number, 2);
+        assert_eq!(pages[1].number, 3);
+        assert_eq!(pages[1].illustrations[0].locator["frame"], 2);
+        assert_ne!(pages[0].review_regions[0].id, pages[1].review_regions[0].id);
+        assert_eq!(
+            pages[0].illustrations[0].asset,
+            pages[1].illustrations[0].asset
+        );
+        let mut unselected = Vec::new();
+        append_image_with(
+            &data,
+            Selection {
+                first: 1,
+                last: Some(1),
+            },
+            "unselected.tiff",
+            1,
+            &mut unselected,
+            |_| panic!("Unselected member was stored"),
+        )?;
+        assert!(unselected.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn scan_sort_keys_contract() -> Result<()> {
+        let names = [
+            "A02.png",
+            "a2.png",
+            "a٢.png",
+            "a9.png",
+            "a１０.png",
+            "a10000000000000000000000.png",
+        ];
+        let input = names.iter().rev().map(|x| x.to_string()).collect();
+        assert_eq!(ordered(input, None)?, names);
+        Ok(())
+    }
 }

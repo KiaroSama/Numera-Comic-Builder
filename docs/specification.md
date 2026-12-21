@@ -30,7 +30,7 @@ For traceability, the SHA-256 of the original UTF-8 design document is `326a5cc4
 - Preserve original input/provider bytes and native-resolution lossless PNG masters. Export presets never overwrite masters.
 - Commit the **lettered PNG**, the **same page with empty balloons and no lettering/SFX text**, and its **page-specific text map** together.
 - Distinguish canonical model IDs from routing aliases. Support **`gemini-3.1-flash-image`**, **`gpt-image-2.6-sunburst`**, and optional local backends through verified capabilities.
-- Keep the five plugin formats shared with Revayat Comic and Numera Comic Colorizer and add seven more. All 12 use the same authoring skills and call one Rust executable.
+- Support 13 host formats, using the same five authoring skills and one Rust executable. See the [compatibility inventory](plugin-compatibility.md#host-discovery).
 - Every executable component and authored script logs timestamped **INFO**, **WARNING**, **ERROR**, and **DEBUG** events. Never log credentials or signed access URLs. All code comments are English; publication and machine-readable numbers use ASCII digits.
 - Prefer suitable hardware GPU execution. Explicit GPU requests must not silently become CPU execution. Distinguish local GPU computation from remote model inference.
 - Use **GPL-3.0-or-later** for first-party code; preserve third-party notices and verify code, model, font, and sample licenses separately.
@@ -555,7 +555,7 @@ Prefer text/layout repairs without image calls. If artwork changes, invalidate d
 
 ## 15. GPU Policy and Performance
 
-Implement `--device auto|gpu|cpu`. `auto` prefers suitable hardware for implemented kernels and logs fallback; `gpu` fails clearly if a required GPU path cannot run; `cpu` selects the reference path. Report adapter/backend/limits and actual accelerated operations. Software adapters are not hardware GPU execution.
+Support `--device auto|gpu|cpu`. The command determines the automatic selection. `doctor` in `auto` or `gpu` mode probes candidate devices. With `cpu`, it reports `probed: false`. `device-check` in `auto` mode tries hardware with a CPU fallback and reports selection, adapter, fallback reason and tile counters. `compose`, `build`, `resume` and `verify` use the CPU comparison path by default. With an explicit device those four commands report `compute.selected_device` and `compute.gpu_tiles`. `gpu` requires real hardware and fails visibly if it cannot complete the requested comparison. Software adapters are not hardware GPU execution.
 
 Use appropriate `wgpu` backends: DX12/Vulkan on Windows, Vulkan on Linux and Metal on macOS where supported by the build. Do not imply CUDA from `wgpu`. Accelerate useful raster composition, masks, tones, contact sheets and comparisons; IO, text shaping or small operations can remain CPU tasks. Local device choice does not accelerate a cloud image API.
 
@@ -580,7 +580,7 @@ Maintain a deterministic CPU reference. Final output kernels must meet the exact
 | Pi | `package.json` |
 | Gemini CLI | `gemini-extension.json` |
 
-Keep all 15 descriptors and marketplace files in sync with `config/plugin.json`. Validate each format according to its own rules. For instance, some clients expect a directory string where Claude accepts a list of paths. [Client setup and verification](plugin-compatibility.md) · [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
+Keep all 17 descriptors and marketplace files (16 JSON and one YAML) in sync with `config/plugin.json`. Validate each format according to its own rules. For instance, some clients expect a directory string where Claude accepts a list of paths. [Client setup and verification](plugin-compatibility.md) · [Pinned Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill/tree/af02401ac9124ff3ba97dcef4024b8d149408740) · [Pinned Colorizer](https://github.com/KiaroSama/Numera-Comic-Colorizer-Skill/tree/09a28718cbf49a1c9e35ac564536857231194905)
 
 One canonical `skills/numera-comic-builder/SKILL.md` links focused guides for intake, fidelity, bibles, images, layout, English text/SFX, pairing, coordinates, exports, review, concurrency, GPU and recovery. Keep the entrypoint concise and load relevant guides as needed.
 

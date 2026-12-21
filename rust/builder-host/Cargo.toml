@@ -19,3 +19,6 @@ url = "2"
 ureq = { version = "3", default-features = false, features = ["json"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 base64 = "0.23"
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"

@@ -45,9 +45,22 @@ pub enum Command {
         receipt: PathBuf,
     },
     /// Read the current project, source and book state.
-    Inspect,
+    Inspect {
+        /// Select a composed book directory (default PROJECT/book).
+        #[arg(long)]
+        book: Option<PathBuf>,
+    },
     /// Report runtime capabilities and host requirements.
     Doctor,
+    /// Report project storage by asset category without changing retained files.
+    StorageReport,
+    /// Compare optional fact-to-panel judgments with current scene evidence.
+    SceneReport {
+        #[arg(long)]
+        storyboard: PathBuf,
+        #[arg(long)]
+        reviews: Option<PathBuf>,
+    },
     /// Serve project inspection and book verification over stdio.
     Mcp {
         #[command(subcommand)]
@@ -116,11 +129,11 @@ pub enum Command {
     Review {
         #[arg(long)]
         book: Option<PathBuf>,
-        #[arg(long)]
+        #[arg(long, requires_all = ["decision", "evidence"])]
         reviewer: Option<String>,
-        #[arg(long)]
+        #[arg(long, requires_all = ["reviewer", "evidence"], value_parser = builder_delivery::REVIEW_DECISIONS)]
         decision: Option<String>,
-        #[arg(long)]
+        #[arg(long, requires_all = ["decision", "reviewer"])]
         evidence: Option<PathBuf>,
     },
     /// Record a repair assignment for an editorial finding.
@@ -143,11 +156,13 @@ pub enum Command {
         book: Option<PathBuf>,
         #[arg(long)]
         output: PathBuf,
+        /// Select clean or lettered for single-edition formats.
         #[arg(long, default_value = "lettered")]
         edition: String,
+        /// Select PDF quality (low, medium, high, lossless or max).
         #[arg(long, default_value = "max")]
         quality: String,
-        /// Pick editable, png or webtoon for ZIP bundles. Omit for PDF, CBZ and EPUB.
+        /// Pick editable, png or webtoon for a .zip output. Bundles include both editions.
         #[arg(long)]
         kind: Option<String>,
     },
@@ -271,7 +286,7 @@ pub enum Job {
         #[arg(long)]
         plan: String,
     },
-    /// Assemble the current verified originals into a native-size grayscale page.
+    /// Assemble verified originals at native size in grayscale, or RGB when the page plan sets preserve_color.
     AssemblePage {
         #[arg(long)]
         plan: String,
@@ -360,6 +375,18 @@ pub enum McpAction {
 
 #[derive(Subcommand)]
 pub enum CastAction {
+    /// Write an offline review gallery for the current cast approval packet.
+    Gallery {
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Check visible chroma in a PNG before registering a character sheet.
+    SheetChroma {
+        #[arg(long)]
+        image: PathBuf,
+    },
     /// Check the supplied images and identify which of the six views still need art.
     ReferencePlan {
         #[arg(long)]
@@ -391,8 +418,52 @@ pub enum CastAction {
 
 #[cfg(test)]
 mod tests {
-    use super::Cli;
-    use clap::{Command, CommandFactory};
+    use super::{CastAction, Cli, Command as CliCommand};
+    use clap::{Command, CommandFactory, Parser};
+
+    #[test]
+    fn approved_studies_cli_contract() {
+        let gallery = Cli::try_parse_from([
+            "builder",
+            "cast",
+            "gallery",
+            "--scope",
+            "scope.json",
+            "--output",
+            "gallery.html",
+        ])
+        .unwrap();
+        assert!(matches!(
+            gallery.cmd,
+            CliCommand::Cast {
+                action: CastAction::Gallery { .. }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from(["builder", "cast", "gallery", "--scope", "scope.json"]).is_err()
+        );
+        assert!(matches!(
+            Cli::try_parse_from(["builder", "storage-report"])
+                .unwrap()
+                .cmd,
+            CliCommand::StorageReport
+        ));
+    }
+
+    #[test]
+    fn assembly_help_contract() {
+        let root = Cli::command();
+        let help = root
+            .find_subcommand("jobs")
+            .unwrap()
+            .find_subcommand("assemble-page")
+            .unwrap()
+            .get_about()
+            .unwrap()
+            .to_string();
+        assert!(help.contains("grayscale"));
+        assert!(help.contains("preserve_color"));
+    }
 
     #[test]
     fn public_commands_explain_their_actions_in_help() {

@@ -63,6 +63,12 @@ pub(super) fn outside_narrative(el: ElementRef<'_>) -> bool {
 
 pub(super) fn image_link(el: ElementRef<'_>) -> Option<&str> {
     let value = el.value();
+    if value.name() == "object" {
+        return value.attr("data");
+    }
+    if value.name() == "svg" {
+        return None;
+    }
     if value.name() == "use" {
         // Resolving a drawing instance requires an SVG renderer.
         return None;
@@ -90,6 +96,35 @@ pub(super) fn image_link(el: ElementRef<'_>) -> Option<&str> {
         })
         .or_else(|| value.attr("xlink:href"))
         .or_else(|| value.attr("src"))
+}
+
+pub(super) fn opaque_drawing(el: ElementRef<'_>) -> bool {
+    let value = el.value();
+    if value.name() == "object" {
+        return value
+            .attr("type")
+            .is_some_and(|mime| mime.trim_ascii().to_ascii_lowercase().starts_with("image/"))
+            || value.attr("data").is_some_and(|path| {
+                let extension = super::extension(std::path::Path::new(
+                    path.split(['?', '#']).next().unwrap_or(""),
+                ));
+                super::media::image_ext(&extension) || extension == "svg"
+            });
+    }
+    value.name() == "svg"
+        && is_svg(el)
+        && el.descendants().filter_map(ElementRef::wrap).any(|part| {
+            is_svg(part)
+                && matches!(
+                    part.value().name(),
+                    "path" | "rect" | "circle" | "ellipse" | "line" | "polygon" | "polyline"
+                )
+                && !part
+                    .ancestors()
+                    .filter_map(ElementRef::wrap)
+                    .any(outside_narrative)
+                && !outside_narrative(part)
+        })
 }
 
 fn visible_annotation(part: ElementRef<'_>) -> Option<String> {
@@ -193,13 +228,23 @@ fn xml_after_doctype(content: &str) -> Option<&str> {
 // HTML's tree builder ignores the closing slash on non-void HTML elements.
 // Expand only real empty XML elements, leaving comments, quotes and foreign
 // content untouched. Use the ordinary tolerant reader for non-XML input.
-pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
+pub(super) enum EmptyElements {
+    Unchanged,
+    Expanded(String),
+    UnsafeFallback,
+}
+
+pub(super) fn expand_empty_elements(content: &str) -> EmptyElements {
     if !content.contains("/>") {
-        return None;
+        return EmptyElements::Unchanged;
     }
-    let xml = xml_after_doctype(content)?;
+    let Some(xml) = xml_after_doctype(content) else {
+        return EmptyElements::UnsafeFallback;
+    };
     let offset = content.len() - xml.len();
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let Ok(doc) = roxmltree::Document::parse(xml) else {
+        return EmptyElements::UnsafeFallback;
+    };
     let mut output = String::new();
     let mut point = offset;
     if offset != 0 {
@@ -237,18 +282,21 @@ pub(super) fn expand_empty_elements(content: &str) -> Option<String> {
             continue;
         }
         let end = offset + range.end - 2;
-        let qualified = raw[1..]
+        let Some(qualified) = raw[1..]
             .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()?;
+            .next()
+        else {
+            return EmptyElements::UnsafeFallback;
+        };
         output.push_str(&content[point..end]);
         output.push_str("></");
         output.push_str(qualified);
         output.push('>');
         point = offset + range.end;
     }
-    if point == offset {
-        return None;
+    if point == offset && offset == 0 {
+        return EmptyElements::Unchanged;
     }
     output.push_str(&content[point..]);
-    Some(output)
+    EmptyElements::Expanded(output)
 }

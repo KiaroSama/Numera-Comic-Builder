@@ -22,12 +22,10 @@ release_names() {
     if [[ $target == *windows* ]]; then suffix=zip; fi
     archive="numera-comic-builder-$RELEASE_TAG-$target.$suffix"
     printf '%s\n' "$archive"
-    if [[ $CHANNEL == stable ]]; then printf '%s\n' "$archive.sig"; fi
+    printf '%s\n' "$archive.sig"
   done < <(release_targets)
   printf '%s\n' dependencies.spdx.json SHA256SUMS
-  if [[ $CHANNEL == stable ]]; then
-    printf '%s\n' SHA256SUMS.sig publisher.json publisher-cert.pem publisher-key.pem
-  fi
+  printf '%s\n' SHA256SUMS.sig publisher.json publisher-cert.pem publisher-key.pem
 }
 
 verify_publisher() {
@@ -37,18 +35,16 @@ verify_publisher() {
     --arg fingerprint "$actual" --arg ci "$CI_RUN" --arg publisher "${GITHUB_REPOSITORY%%/*}" \
     '.schema_version == 1 and .product == "Numera Comic Builder" and .publisher == $publisher and
      .repository == $repo and .commit == $sha and .tag == $tag and
-     .version == (if $tag=="2.0" then "2.0.0" else ($tag|ltrimstr("v")) end) and .ci_run_id == $ci and .certificate_sha256 == $fingerprint' \
+     $tag == "2.1" and .version == "2.1.0" and .ci_run_id == $ci and .certificate_sha256 == $fingerprint' \
     "$dir/publisher.json" >/dev/null
 }
 
 verify_identity() {
   local dir=$1 actual
-  if [[ $CHANNEL == stable ]]; then
-    actual=$(openssl x509 -in "$dir/publisher-cert.pem" -outform DER | sha256sum | cut -d' ' -f1)
-    verify_publisher "$dir" "$actual"
-    openssl x509 -in "$dir/publisher-cert.pem" -noout -pubkey | cmp - "$dir/publisher-key.pem"
-    openssl dgst -sha256 -verify "$dir/publisher-key.pem" -signature "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"
-  fi
+  actual=$(openssl x509 -in "$dir/publisher-cert.pem" -outform DER | sha256sum | cut -d' ' -f1)
+  verify_publisher "$dir" "$actual"
+  openssl x509 -in "$dir/publisher-cert.pem" -noout -pubkey | cmp - "$dir/publisher-key.pem"
+  openssl dgst -sha256 -verify "$dir/publisher-key.pem" -signature "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"
 }
 
 verify_directory() {
@@ -61,9 +57,7 @@ verify_directory() {
       sha256sum "$name"
     done < <(release_names | LC_ALL=C sort)) | cmp - "$dir/SHA256SUMS"
   verify_identity "$dir"
-  if [[ $CHANNEL == stable ]]; then
-    for name in "$dir"/*.zip "$dir"/*.tar.gz; do
-      openssl dgst -sha256 -verify "$dir/publisher-key.pem" -signature "$name.sig" "$name"
-    done
-  fi
+  for name in "$dir"/*.zip "$dir"/*.tar.gz; do
+    openssl dgst -sha256 -verify "$dir/publisher-key.pem" -signature "$name.sig" "$name"
+  done
 }

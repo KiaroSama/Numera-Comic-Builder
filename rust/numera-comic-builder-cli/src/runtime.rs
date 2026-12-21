@@ -1,4 +1,4 @@
-use crate::args::Command;
+use crate::args::{CastAction, Command, Job, McpAction, RefAction, TextAction};
 use builder_store::sanitize_diagnostic;
 use serde_json::{Value, json};
 use std::{
@@ -91,11 +91,13 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init { .. } => "init",
         Command::Import { .. } => "import",
         Command::Ocr { .. } => "ocr",
-        Command::Inspect => "inspect",
+        Command::Inspect { .. } => "inspect",
         Command::Doctor => "doctor",
+        Command::StorageReport => "storage-report",
         Command::Mcp { .. } => "mcp",
         Command::Cast { .. } => "cast",
         Command::Reference { .. } => "reference",
+        Command::SceneReport { .. } => "scene-report",
         Command::Plan { .. } => "plan",
         Command::Jobs { .. } => "jobs",
         Command::Layout { .. } => "layout",
@@ -116,9 +118,56 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
+fn command_action(command: &Command) -> Option<&'static str> {
+    Some(match command {
+        Command::Jobs { action } => match action {
+            Job::LayoutTemplate { .. } => "layout-template",
+            Job::Brief { .. } => "brief",
+            Job::PreflightPage { .. } => "preflight-page",
+            Job::PreparePage { .. } => "prepare-page",
+            Job::PageAssets { .. } => "page-assets",
+            Job::AssemblePage { .. } => "assemble-page",
+            Job::Prepare { .. } => "prepare",
+            Job::ConfigureBudget { .. } => "configure-budget",
+            Job::BudgetStatus => "budget-status",
+            Job::List => "list",
+            Job::Payload { .. } => "payload",
+            Job::Reconcile { .. } => "reconcile",
+            Job::Accept { .. } => "accept",
+            Job::ArtReview { .. } => "art-review",
+            Job::SubmitLocal { .. } => "submit-local",
+        },
+        Command::Cast { action } => match action {
+            CastAction::Gallery { .. } => "gallery",
+            CastAction::SheetChroma { .. } => "sheet-chroma",
+            CastAction::ReferencePlan { .. } => "reference-plan",
+            CastAction::ApprovalPacket { .. } => "approval-packet",
+            CastAction::HumanApprove { .. } => "human-approve",
+            CastAction::Register { .. } => "register",
+            CastAction::Review { .. } => "review",
+            CastAction::List => "list",
+        },
+        Command::Reference { action } => match action {
+            RefAction::Add { .. } => "add",
+            RefAction::Rekey { .. } => "rekey",
+            RefAction::Override { .. } => "override",
+            RefAction::List => "list",
+        },
+        Command::Text { action } => match action {
+            TextAction::Set { .. } => "set",
+            TextAction::Import { .. } => "import",
+        },
+        Command::Mcp {
+            action: McpAction::Serve { .. },
+        } => "serve",
+        _ => return None,
+    })
+}
+
 pub(crate) struct RunLog {
     root: PathBuf,
     command: &'static str,
+    action: Option<&'static str>,
     run_id: String,
     start: Instant,
 }
@@ -128,6 +177,7 @@ impl RunLog {
         let log = Self {
             root: root.to_path_buf(),
             command: command_name(command),
+            action: command_action(command),
             run_id: format!(
                 "{}-{}",
                 std::process::id(),
@@ -159,11 +209,14 @@ impl RunLog {
             "run_id":self.run_id,"elapsed_ms":self.start.elapsed().as_millis() as u64,
             "exit_code":status.map(|v| v as u8)
         });
+        if let Some(action) = self.action {
+            row["action"] = json!(action);
+        }
         if let Some(diagnostic) = diagnostic {
             row["diagnostic"] = diagnostic.clone();
         }
         let line = row.to_string();
-        if self.command != "install-skills"
+        if !matches!(self.command, "install-skills" | "storage-report")
             && self.root.join("project.json").is_file()
             && append_log(&self.root, &line).is_err()
         {

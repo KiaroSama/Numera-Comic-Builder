@@ -41,7 +41,7 @@ fn digit(c: char) -> bool {
 }
 
 fn punctuation(c: char) -> bool {
-    matches!(c, '.' | '،' | '؛' | '؟' | ':' | '!' | '?' | ',')
+    matches!(c, '.' | '،' | '؛' | '؟' | ':' | '!' | '?' | ',' | '٫' | '٬')
 }
 
 fn supported(c: char) -> bool {
@@ -91,7 +91,21 @@ fn read_row(row: &[TextChar]) -> Option<String> {
     let mut line = String::new();
     let mut digits = Vec::new();
     let mut previous: Option<&TextChar> = None;
-    for glyph in row {
+    for (i, glyph) in row.iter().enumerate() {
+        let separator = matches!(glyph.char, '.' | ':' | '٫' | '٬')
+            && previous.is_some_and(|g| digit(g.char))
+            && row.get(i + 1).is_some_and(|g| digit(g.char));
+        if separator {
+            let right = previous?;
+            let left = &row[i + 1];
+            let right_gap = right.bbox.x - glyph.bbox.x - glyph.bbox.width;
+            let left_gap = glyph.bbox.x - left.bbox.x - left.bbox.width;
+            if right_gap > 0.16 * right.font_size.min(glyph.font_size)
+                || left_gap > 0.16 * left.font_size.min(glyph.font_size)
+            {
+                return None;
+            }
+        }
         let mut space = false;
         if let Some(right) = previous {
             let gap = right.bbox.x - glyph.bbox.x - glyph.bbox.width;
@@ -102,13 +116,13 @@ fn read_row(row: &[TextChar]) -> Option<String> {
             }
             space = gap > em * 0.16 && !punctuation(glyph.char);
         }
-        if space || !digit(glyph.char) {
+        if space || !(digit(glyph.char) || separator) {
             line.extend(digits.drain(..).rev());
         }
         if space {
             line.push(' ');
         }
-        if digit(glyph.char) {
+        if digit(glyph.char) || separator {
             digits.push(glyph.char);
         } else {
             line.push(glyph.char);
@@ -117,4 +131,34 @@ fn read_row(row: &[TextChar]) -> Option<String> {
     }
     line.extend(digits.into_iter().rev());
     Some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyphs(text: &str) -> Vec<TextChar> {
+        text.chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                let mut glyph = TextChar {
+                    char: ch,
+                    ..Default::default()
+                };
+                glyph.bbox.x = i as f32 * 10.0;
+                glyph.bbox.width = 10.0;
+                glyph
+            })
+            .collect()
+    }
+
+    #[test]
+    fn numeric_runs_contract() {
+        for text in ["12.34", "12:34", "۱۲.۳۴", "١٢:٣٤", "١٢٫٣٤", "۱۲۳۴"] {
+            assert_eq!(arabic_geometry(glyphs(text)).as_deref(), Some(text));
+        }
+        let mut ambiguous = glyphs("12.34");
+        ambiguous[4].bbox.x += 40.0;
+        assert!(arabic_geometry(ambiguous).is_none());
+    }
 }

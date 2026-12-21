@@ -3,9 +3,11 @@ mod art_review;
 mod artifact;
 mod authority;
 mod cast;
+mod cast_gallery;
 mod cast_gate;
 mod cast_types;
 mod cast_variants;
+pub use cast_variants::sheet_chroma;
 mod human_review;
 mod local;
 mod page_types;
@@ -14,6 +16,7 @@ mod provider;
 mod quota;
 mod reference_plan;
 mod storage;
+mod storage_report;
 pub mod story_geometry;
 pub mod types;
 mod upstream;
@@ -28,12 +31,14 @@ pub use art_review::art_review;
 pub use artifact::accept;
 pub use authority::{approve_identity_override, rekey_reference, validate_identity_window};
 pub use cast::{cast_list, cast_register, cast_review};
+pub use cast_gallery::cast_review_gallery;
 pub use human_review::{approval_packet, human_approve};
 pub use local::{UnresolvedSubmission, submit_local};
 pub use pages::{page_assets, page_preflight, page_prepare};
 pub use provider::{ProviderPreflightError, provider_request};
 pub use quota::{budget_status, configure_budget};
 pub use reference_plan::cast_reference_plan;
+pub use storage_report::storage_report;
 pub use story_geometry::geometry_recipe;
 pub use upstream::{beat_brief, layout_template};
 
@@ -214,6 +219,15 @@ pub(crate) fn current(l: &Ledger, id: &str) -> Result<Job> {
 }
 
 fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result<Job> {
+    prepare_request_with_checks(req, l, root, &mut human_review::Verification::default())
+}
+
+fn prepare_request_with_checks(
+    req: RenderJobRequest,
+    l: &mut Ledger,
+    root: &Path,
+    checks: &mut human_review::Verification,
+) -> Result<Job> {
     let hash = sha(&serde_json::to_vec(&req)?);
     if let Some(job) = l.jobs.get(&req.job_id) {
         ensure!(
@@ -224,10 +238,10 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
         if req.intent.is_some() || req.cast_ids.is_some() {
             check_request(&req, root)?;
             if matches!(job.state, State::Prepared | State::Failed) {
-                upstream::effective_prompt(&req, l, root)?;
+                upstream::effective_prompt_with_checks(&req, l, root, checks)?;
             } else {
                 // Replaying an already reserved or closed attempt only returns its saved state.
-                cast_gate::instructions(&req, l, root)?;
+                cast_gate::instructions_with_checks(&req, l, root, checks)?;
             }
         }
         authority::require_current(&job, l, root)?;
@@ -236,7 +250,7 @@ fn prepare_request(req: RenderJobRequest, l: &mut Ledger, root: &Path) -> Result
     check_request(&req, root)?;
     quota::check_identity(l, &req)?;
     provider::check_transport(&req, root)?;
-    upstream::effective_prompt(&req, l, root)?;
+    upstream::effective_prompt_with_checks(&req, l, root, checks)?;
     let identity_authority = authority::resolve(&req, l, root)?;
     quota::bind(l, root, &req)?;
     let job = Job {
@@ -269,6 +283,17 @@ pub fn list(project: &Path) -> Result<Value> {
     with_ledger(project, false, |l, _, _| Ok(json!({"jobs":l.jobs})))
 }
 
+pub(crate) fn validate_handle(handle: &str) -> Result<()> {
+    ensure!(
+        !handle.trim().is_empty()
+            && handle.len() <= 512
+            && !handle.contains("://")
+            && !handle.chars().any(char::is_control),
+        "Invalid opaque handle"
+    );
+    Ok(())
+}
+
 pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool) -> Result<Job> {
     update_ledger(project, |l, root, _| {
         use State::*;
@@ -297,13 +322,7 @@ pub(crate) fn observed(project: &Path, id: &str, obs: Observation, strict: bool)
             "Observation must identify attempt {attempt}"
         );
         if let Some(handle) = &obs.handle {
-            ensure!(
-                !handle.is_empty()
-                    && handle.len() <= 512
-                    && !handle.contains("://")
-                    && !handle.chars().any(char::is_control),
-                "Invalid opaque handle"
-            );
+            validate_handle(handle)?;
             if !reserving && let Some(old) = &job.handle {
                 ensure!(old == handle, "Observation changed an existing handle");
             }

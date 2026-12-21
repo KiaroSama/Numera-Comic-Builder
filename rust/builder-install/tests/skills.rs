@@ -103,3 +103,44 @@ fn copied_guide_links_stay_inside_the_skill_tree() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn portable_doc_links_contract() -> Result<()> {
+    let root = package();
+    let temp = tempfile::tempdir()?;
+    let allowlist = fs::read_to_string(root.join("install/skill-files.txt"))?;
+    for path in allowlist
+        .lines()
+        .filter(|p| !p.is_empty() && !p.starts_with('#'))
+    {
+        let dest = temp.path().join(path);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::copy(root.join(path), dest)?;
+    }
+    let staged = temp.path().canonicalize()?;
+    let mut checked = 0;
+    for path in allowlist.lines().filter(|p| p.ends_with(".md")) {
+        let doc = staged.join(path);
+        for link in fs::read_to_string(&doc)?.split("](").skip(1) {
+            let target = link.split([')', '#']).next().unwrap_or_default();
+            if target.is_empty() || target.contains(':') {
+                continue;
+            }
+            let resolved = doc
+                .parent()
+                .unwrap()
+                .join(target)
+                .canonicalize()
+                .map_err(|error| {
+                    anyhow::anyhow!("{path} links to missing packaged target {target}: {error}")
+                })?;
+            assert!(
+                resolved.starts_with(&staged),
+                "{path} links outside the release: {target}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    Ok(())
+}

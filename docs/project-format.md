@@ -42,7 +42,7 @@ The asset paths are relative to the composition manifest. Page IDs and region ID
 }
 ```
 
-Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](../rust/builder-render/src/lib.rs) · [Effect types](../rust/builder-render/src/effects.rs)
+Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-render/src/lib.rs) · [Effect types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-render/src/effects.rs)
 
 Select a manga face per region with `font_face`. Available choices include `comic_neue_regular`, `comic_neue_bold`, `comic_neue_bold_italic`, `bangers_regular` and `kalam_bold`. Set `balloon_shape: "oval"` to fit a framed region inside an ellipse. The option works in normalized layout plans and in native-pixel compositions. The JSON text map and editable composition preserve the explicit choice. An on-art region such as `sfx` or `on_art_text` has no shell.
 
@@ -111,3 +111,28 @@ The receipt binds the reviewer’s notes to the exact original and request. The 
 New warped pages include `effect_renderer: "normalized-projective-v1"` in the immutable text map. Their page revision ID includes this renderer identity. Pages without a text effect retain their existing IDs.
 
 Earlier releases saved both original and normalized projection arithmetic under the same ID. When reading or recomposing an existing revision, the builder replays its complete mask, region bounds and lettered pixels against the saved evidence. Publication uses the matching projection when checking text on the final PDF. Recomposition keeps a matching historical revision and approval. An unchanged editable archive carries the source revision, both edition images and their hashes. Composing its `composition.json` into an empty directory reproduces that edition, including the bytes of its book index. Editing the composition or its artwork creates a new revision for each changed page. A different book location or changed publication evidence requires its own review.
+
+## Scene review and storage
+
+Run `numera-comic-builder --project book --json scene-report --storyboard book/storyboard.json` to inspect individual facts alongside structural coverage. A panel can map a passage while leaving a detail unresolved. Keep this report private because it includes the fact text.
+
+For an optional review, pass `--reviews book/fact-reviews.json`. Supply a JSON array. Copy `fact_id`, `panel_id`, `source_sha256` and `page_sha256` from each relevant row. Add `reviewer`, `disposition` and a `note`. Choose `depicted`, `paraphrased`, `intentionally_omitted` or `unresolved`. Explain intentional omissions. If a courier asks for two bell strokes and the panel shows only the bell, mark the number of strokes unresolved until a reviewer accounts for it. Changed source evidence or a changed page can make a judgment stale. This report grants no approval and assigns no fidelity score.
+
+Run `numera-comic-builder --project book --json storage-report` for a read-only inventory. `logical_bytes` counts each managed path. `unique_digest_bytes` counts identical content once. `known_physical_file_bytes` counts the length of each identified file once, even if several names share it. These totals do not measure allocated disk blocks. `unknown_physical_logical_bytes` records paths without a reliable identifier. Check retention references and anomalies before drawing conclusions. Duplicate content can still be required by separate revisions. The report never deletes files.
+
+## Reviewed image descriptions for EPUB
+
+For a fixed-layout EPUB, put optional page descriptions in `plans/epub-descriptions.json` under the selected book before final editorial review. Each entry applies to one image in one edition. Keep `clean` descriptions independent of the lettered edition, and check them for dialogue that should stay out of the clean book.
+
+The file contains `schema_version` set to `1` and a `descriptions` array. Each entry has an `author`, a `description` object and an optional `review`. For example, a description of a clean page can read “Two friends meet on the station platform.” Use these fields to bind it to a real page.
+
+| Field | Value |
+| --- | --- |
+| `page_id`, `revision` | Current page ID and revision from the composed book |
+| `edition`, `image_sha256` | `clean` with the clean image digest or `lettered` with the lettered image digest |
+| `language`, `reading_direction` | `en` and the book’s current direction |
+| `text` | Nonblank description of this exact image |
+
+A different reviewer checks the image, text and reading order. Record the reviewer’s name in `review.reviewer`, their decision in `review.decision`, and a copy of the entire reviewed object in `review.description`. Only `approved` with an exact match can replace the page title in the image’s alternative text. An absent, stale or unapproved description falls back to the title. Correct a malformed file or duplicate page and edition before export. Editing the file changes the publication evidence, so run editorial review again.
+
+Inspect the exported XHTML, page order and navigation. Listen to both editions in a screen reader, checking the sequence, repeated titles and any accidental dialogue in the clean edition. Passing markup checks alone cannot establish accessibility.

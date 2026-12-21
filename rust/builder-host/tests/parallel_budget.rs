@@ -86,6 +86,42 @@ fn policy(root: &Path, book: &str, expected_revision: u64, budget: &Value) -> Re
 }
 
 #[test]
+fn manual_settlement_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let budget =
+        json!({"book_images":4,"chapter_images":4,"max_cost_usd":0.30,"max_image_cost_usd":0.10});
+    let active = make(root, "active", "book", "one", &budget)?;
+    let art = root.join("picture.png");
+    image::GrayImage::new(2, 3).save(&art)?;
+    let digest = hex::encode(Sha256::digest(fs::read(&art)?));
+    let mut receipt = json!({"request_sha256":active.hash,"attempt":1,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":digest,"width":2,"height":3,"reference_sha256":[],"cost_usd":0.0});
+    let path = root.join("receipt.json");
+    for state in [
+        "submission_intent",
+        "submitted",
+        "running",
+        "unknown_outcome",
+        "cancel_requested",
+    ] {
+        observe(root, &active, state)?;
+        let before = budget_status(root)?;
+        let jobs = list(root)?;
+        fs::write(&path, serde_json::to_vec(&receipt)?)?;
+        assert!(accept(root, &active.id, &path, &art).is_err());
+        assert_eq!(budget_status(root)?, before);
+        assert_eq!(list(root)?, jobs);
+    }
+    receipt["evidence"] = json!("host_reported");
+    receipt["cost_usd"] = json!(0.10);
+    fs::write(&path, serde_json::to_vec(&receipt)?)?;
+    let original = accept(root, &active.id, &path, &art)?;
+    assert_eq!(accept(root, &active.id, &path, &art)?, original);
+    assert_eq!(budget_status(root)?["usage"]["committed_cost_usd"], 0.10);
+    Ok(())
+}
+
+#[test]
 fn quota_book_identity_spoof_cannot_reset_an_existing_book() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();

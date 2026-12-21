@@ -208,14 +208,19 @@ struct Layout {
     glyphs: Vec<Placed>,
 }
 
-fn try_layout(face: &Typeface, r: &Region, size: f32) -> Result<Option<Layout>> {
+fn try_layout(
+    face: &Typeface,
+    r: &Region,
+    size: f32,
+    legacy_layout: bool,
+) -> Result<Option<Layout>> {
     let widths: &[f32] = if naked(&r.kind) || caption(&r.kind) {
         &[1.0]
     } else {
         &[1.0, 0.93, 0.86, 0.79, 0.72, 0.65]
     };
     for &fraction in widths {
-        if let Some(layout) = layout_at_width(face, r, size, fraction)? {
+        if let Some(layout) = layout_at_width(face, r, size, fraction, legacy_layout)? {
             return Ok(Some(layout));
         }
     }
@@ -227,6 +232,7 @@ fn layout_at_width(
     r: &Region,
     size: f32,
     fraction: f32,
+    legacy_layout: bool,
 ) -> Result<Option<Layout>> {
     let framed = !naked(&r.kind);
     let pady = if framed {
@@ -258,10 +264,10 @@ fn layout_at_width(
     let mut line_info = Vec::new();
     for line in lines {
         let (w, glyphs) = face.shape(&line, size);
-        let left = if r.align.as_deref() == Some("left") {
-            r.x as f32 + padx
-        } else {
-            r.x as f32 + (r.w as f32 - w) * 0.5
+        let left = match r.align.as_deref() {
+            Some("left") => r.x as f32 + padx,
+            Some("right") if !legacy_layout => r.x as f32 + r.w as f32 - padx - w,
+            _ => r.x as f32 + (r.w as f32 - w) * 0.5,
         };
         let mut glyph_info = Vec::new();
         for (id, dx, dy) in glyphs {
@@ -316,6 +322,7 @@ pub fn letter(
     order: usize,
     occlusion: Option<&Raster>,
     renderer: crate::EffectRenderer,
+    legacy_layout: bool,
 ) -> Result<(Value, Option<InkBounds>)> {
     ensure!(
         r.balloon_shape.is_none() || !naked(&r.kind),
@@ -326,6 +333,19 @@ pub fn letter(
     let mut size = r
         .font_size
         .unwrap_or_else(|| (canvas as f32 * 0.027).clamp(16.0, 70.0));
+    ensure!(
+        legacy_layout
+            || r.min_font_size
+                .is_none_or(|min| min.is_finite() && min <= size),
+        "Region {} minimum font size {:?} exceeds or conflicts with starting size {size}",
+        r.id,
+        r.min_font_size
+    );
+    ensure!(
+        legacy_layout || matches!(r.align.as_deref(), None | Some("left" | "center" | "right")),
+        "Unknown text alignment in region {}",
+        r.id
+    );
     let min = r
         .min_font_size
         .unwrap_or_else(|| (canvas as f32 * 0.016).clamp(11.0, 35.0))
@@ -336,7 +356,7 @@ pub fn letter(
         r.id
     );
     let layout = loop {
-        if let Some(layout) = try_layout(font, r, size)? {
+        if let Some(layout) = try_layout(font, r, size, legacy_layout)? {
             break layout;
         }
         if size <= min {

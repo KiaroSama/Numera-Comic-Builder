@@ -10,6 +10,14 @@ use std::{
 
 pub const MAX_PIXELS: usize = 64 * 1024 * 1024;
 
+/// HDR/CICP tags require an explicit color normalization before a new
+/// portable composition. Historical sample hashes keep their old definition.
+pub fn requires_color_normalization(info: &Info<'_>) -> bool {
+    info.coding_independent_code_points.is_some()
+        || info.mastering_display_color_volume.is_some()
+        || info.content_light_level.is_some()
+}
+
 pub struct Raster {
     pub info: Info<'static>,
     pub pixels: Vec<u8>,

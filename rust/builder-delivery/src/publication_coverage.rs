@@ -5,6 +5,17 @@ use builder_render::{PublicationMode, safe_asset};
 use serde_json::Value;
 use std::{fs, path::Path};
 
+/// Check the source mapping and coverage needed before a reviewer can approve a book.
+pub fn coverage_readiness(project: &Path, book: &Path) -> Result<()> {
+    let snapshot = Snapshot::open(book)?;
+    let project = fs::canonicalize(project)?;
+    ensure!(
+        snapshot.root != project && snapshot.root.starts_with(&project),
+        "The book must be inside its publication project"
+    );
+    require_current(&project, &snapshot)
+}
+
 pub(super) fn require_current(project: &Path, snapshot: &Snapshot) -> Result<()> {
     let source_dir = project.join("sources/extraction");
     if !source_dir.join("current.json").try_exists()? {
@@ -48,20 +59,21 @@ pub(super) fn require_current(project: &Path, snapshot: &Snapshot) -> Result<()>
         source.extraction_status == "extracted",
         "Publication source still needs review"
     );
-    let report: CoverageReport = model::read_json(
-        &safe_asset(&snapshot.root, "plans/coverage.json")
-            .context("Final publication requires current plans/coverage.json")?,
-    )
-    .context("Final publication requires a typed current coverage report")?;
     let plan_bytes = fs::read(
         safe_asset(&snapshot.root, "plans/story.json")
             .context("Final publication requires current plans/story.json")?,
-    )?;
+    )
+    .context("Final publication requires current plans/story.json")?;
     let plan: Value = serde_json::from_slice(&plan_bytes)?;
     ensure!(
         plan["source_digest"].as_str() == Some(source.source_digest.as_str()),
         "Publication story plan must name the current source digest"
     );
+    let report: CoverageReport = model::read_json(
+        &safe_asset(&snapshot.root, "plans/coverage.json")
+            .context("Final publication requires current plans/coverage.json")?,
+    )
+    .context("Final publication requires a typed current coverage report (plans/coverage.json)")?;
     let current = review_coverage(&source, &revision, &plan_bytes)?;
     ensure!(
         report == current,

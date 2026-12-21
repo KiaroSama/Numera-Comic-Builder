@@ -18,6 +18,8 @@ pub(super) struct Board {
     pub pages: Vec<Page>,
     #[serde(default)]
     pub approvals: Map<Approval>,
+    #[serde(default)]
+    pub sequence_approval: Option<Approval>,
 }
 fn default_style() -> String {
     "Monochrome manga ink and screentone".into()
@@ -68,7 +70,7 @@ pub(super) struct Beat {
     #[serde(default)]
     pub fact_ids: Vec<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(super) struct Page {
     pub id: String,
     pub panels: Vec<Panel>,

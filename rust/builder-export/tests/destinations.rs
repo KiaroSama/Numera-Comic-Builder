@@ -63,6 +63,45 @@ fn protected_book_and_project_files_survive_all_export_routes() -> Result<()> {
 }
 
 #[test]
+fn bundle_disclosure_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let book = book(temp.path(), 96)?;
+    for (name, explicit, expected_format, editions, editable) in [
+        ("plain.zip", None, "zip", 2, true),
+        ("plain.zip", Some("png"), "zip", 2, true),
+        ("book.zip", Some("editable"), "zip", 2, true),
+        ("book.webtoon.zip", None, "zip", 2, false),
+        ("page.png", None, "png", 1, false),
+        ("reader.pdf", None, "pdf", 1, false),
+        ("reader.epub", None, "epub", 1, false),
+        ("reader.cbz", None, "cbz", 1, false),
+    ] {
+        let description =
+            builder_export::describe_output(&book, name, explicit, "clean", "lossless")?;
+        assert_eq!(description["format"], expected_format);
+        assert_eq!(description["editions"].as_array().unwrap().len(), editions);
+        assert_eq!(description["editable_content"], editable);
+        assert_eq!(description["quality_applies"], expected_format == "pdf");
+        assert_eq!(description["text_maps"], expected_format == "zip");
+        assert!(!temp.path().join(name).exists());
+    }
+    let approval = support::approve(temp.path(), &book)?;
+    let path = temp.path().join("plain.zip");
+    builder_export::export(&approval, &path, "reader", "lossless")?;
+    let mut zip = zip::ZipArchive::new(File::open(path)?)?;
+    let manifest: Value = serde_json::from_reader(zip.by_name("bundle.json")?)?;
+    let index: Book = serde_json::from_reader(File::open(book.join("book.json"))?)?;
+    assert!(zip.by_name(&index.pages[0].clean).is_ok());
+    assert!(zip.by_name(&index.pages[0].lettered).is_ok());
+    assert!(zip.by_name("composition.json").is_ok());
+    assert_eq!(
+        manifest["supplementary_files"],
+        builder_export::describe_output(&book, "plain.zip", None, "reader", "lossless")?["supplementary_files"]
+    );
+    Ok(())
+}
+
+#[test]
 fn webtoon_filename_routes_to_verified_slices() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let book = book(temp.path(), 2100)?;

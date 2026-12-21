@@ -46,23 +46,21 @@ fn collect_references(
     let root = package.root_element();
     let mut legacy_ids = spine::items(root, "metadata", "meta")
         .filter(|n| n.attribute("name") == Some("cover"))
-        .filter_map(|n| n.attribute("content"))
+        .filter_map(|n| n.attribute("content").map(str::trim_ascii))
         .collect::<std::collections::BTreeSet<_>>();
     for item in spine::items(root, "manifest", "item") {
         if inventory.at_limit() {
             break;
         }
         let id = item.attribute("id").unwrap_or("");
-        let legacy = legacy_ids.remove(id);
+        let legacy = legacy_ids.remove(id.trim_ascii());
         let epub3 = item
             .attribute("properties")
             .is_some_and(|p| p.split_ascii_whitespace().any(|name| name == "cover-image"));
         let cover = legacy || epub3;
-        let href = item.attribute("href").unwrap_or("");
-        let mime = item.attribute("media-type");
-        let ext = extension(Path::new(href.split(['?', '#']).next().unwrap_or("")));
-        let image =
-            mime.is_some_and(|m| m.starts_with("image/")) || media::image_ext(&ext) || ext == "svg";
+        let normalized = spine::Item::from_node(item);
+        let mime = normalized.media_type.map(spine::mime_name);
+        let image = normalized.image();
         if !cover && !image {
             continue;
         }
@@ -72,7 +70,7 @@ fn collect_references(
             "package": opf,
             "item_id": bounded_id(id),
         });
-        let Ok(member) = member_target(opf, href) else {
+        let Ok(member) = member_target(opf, normalized.href) else {
             inventory.unresolved(
                 "An EPUB illustration points to an unavailable or external member",
                 locator,
@@ -80,7 +78,7 @@ fn collect_references(
             continue;
         };
         if image {
-            inventory.member_image(entries, out, &member, mime, locator)?;
+            inventory.member_image(entries, out, &member, mime.as_deref(), locator)?;
         } else if inspected_markup.insert(member.clone()) {
             cover_markup(entries, out, &member, locator, inventory)?;
         }
@@ -101,7 +99,8 @@ fn collect_references(
             break;
         }
         let locator = json!({"role":"epub_cover","declaration":"epub2_guide","package":opf});
-        let Ok(member) = member_target(opf, reference.attribute("href").unwrap_or("")) else {
+        let Ok(member) = member_target(opf, reference.attribute("href").unwrap_or("").trim_ascii())
+        else {
             inventory.unresolved(
                 "The EPUB cover guide points to an unavailable or external member",
                 locator,
@@ -158,7 +157,7 @@ fn cover_markup(
             "object"
                 if node
                     .attribute("type")
-                    .is_some_and(|m| m.starts_with("image/")) =>
+                    .is_some_and(|m| spine::mime_name(m).starts_with("image/")) =>
             {
                 node.attribute("data")
             }
@@ -168,7 +167,7 @@ fn cover_markup(
             found = true;
             source["cover_member"] = json!(member);
             source["byte_range"] = json!([range.start, range.end]);
-            match member_target(member, link) {
+            match member_target(member, link.trim_ascii()) {
                 Ok(target) => {
                     inventory.member_image(entries, out, &target, node.attribute("type"), source)?
                 }

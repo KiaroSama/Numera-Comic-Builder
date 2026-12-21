@@ -96,9 +96,7 @@ fn profile(page: &Raster) -> Result<Option<&[u8]>> {
     let inf = &page.info;
     let n = page.channels() - usize::from(page.has_alpha());
     ensure!(
-        inf.coding_independent_code_points.is_none()
-            && inf.mastering_display_color_volume.is_none()
-            && inf.content_light_level.is_none(),
+        !builder_render::raster::requires_color_normalization(inf),
         "HDR/CICP color metadata requires explicit normalization before PDF export"
     );
     if let Some(p) = inf.icc_profile.as_deref() {

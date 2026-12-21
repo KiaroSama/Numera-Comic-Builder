@@ -42,11 +42,9 @@ while IFS= read -r path; do
   cp --parents -- "$path" "$src/"
 done < install/skill-files.txt
 cp -- "$cli" "$src/bin/"
-# Keep the transaction active long enough to stop it on a busy runner.
-for ((i=0; i<128; i++)); do
-  path="commands/recovery-fixture-$i.md"
-  printf 'Fixture %s\n' "$i" > "$src/$path"
-  printf '%s\n' "$path" >> "$src/install/skill-files.txt"
+# Keep both checkpoints observable without adding paths to the compiled inventory.
+for path in LICENSE docs/verification.md; do
+  awk 'BEGIN { for (i=0; i<160000; i++) print "Recovery checkpoint fixture paragraph." }' >> "$src/$path"
 done
 at_checkpoint() {
   local phase=$1 dst=$2

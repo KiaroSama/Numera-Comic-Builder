@@ -43,7 +43,7 @@ A job in `unknown_outcome` or `cancel_requested` pauses new reservations for its
 
 ## Local service
 
-A configured service on a literal loopback IP can accept the typed Numera HTTP envelope through `jobs submit-local`. See [local protocol](local-service.md). The request’s book/chapter image limits, optional cost ceiling, and deadline run before submitting. Unknown past costs block a priced budget unless the previous attempts had explicit upper bounds. No network access is required to prepare or manually accept jobs.
+A configured service on a literal loopback IP can accept the typed Numera HTTP envelope through `jobs submit-local`. See [local protocol](local-service.md). The request’s book/chapter image limits, optional cost ceiling, and deadline run before submitting. Omit the cost ceiling for an uncapped request. If a ceiling is set, a total exactly equal to it is allowed. Manual work cannot settle a pending provider attempt. Unknown past costs block a priced budget unless the previous attempts had explicit upper bounds. No network access is required to prepare or manually accept jobs.
 
 ## Plan a page within the route's reference limit
 

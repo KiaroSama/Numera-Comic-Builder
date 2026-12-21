@@ -14,7 +14,7 @@ use builder_store::{asset, digest, immutable, publish};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::{Cursor, Read},
     path::Path,
@@ -115,15 +115,25 @@ fn picture(
     locator: Value,
 ) -> Result<String> {
     let key = asset(project, bytes)?;
+    attach_picture(page, &key, media_type, size, locator);
+    Ok(key)
+}
+
+fn attach_picture(
+    page: &mut SourcePage,
+    key: &str,
+    media_type: &str,
+    size: (u32, u32),
+    locator: Value,
+) {
     page.illustrations.push(Illustration {
         id: format!("p{:06}-i{:04}", page.number, page.illustrations.len() + 1),
-        asset: key.clone(),
+        asset: key.to_owned(),
         media_type: media_type.into(),
         width: size.0,
         height: size.1,
         locator,
     });
-    Ok(key)
 }
 fn original(project: &Path, data: &[u8]) -> Result<String> {
     let path = format!("sources/originals/{}", digest(data));
@@ -271,9 +281,35 @@ pub fn apply_ocr(project: &Path, receipt: &Path) -> Result<()> {
         });
     }
     let mut changed_pages = HashSet::new();
+    let mut region_pages = HashMap::new();
+    let mut known_receipts = HashSet::new();
+    let mut page_receipts = Vec::new();
+    for (page_index, page) in index.pages.iter().enumerate() {
+        let mut receipts = Vec::new();
+        for region in &page.review_regions {
+            ensure!(
+                region_pages.insert(region.id.clone(), page_index).is_none(),
+                "Duplicate OCR region ID"
+            );
+            if let Some(key) = region
+                .resolution
+                .as_ref()
+                .and_then(|r| r["receipt_digest"].as_str())
+            {
+                known_receipts.insert(key.to_owned());
+                receipts.push(key.to_owned());
+            }
+        }
+        page_receipts.push(receipts);
+    }
     for r in batch {
-        if let Some(page) = apply_receipt(project, &mut index, r)? {
+        if let Some(page) = apply_receipt(project, &mut index, r, &region_pages, &known_receipts)? {
             changed_pages.insert(page);
+            for digest in page_receipts[page].drain(..) {
+                known_receipts.remove(&digest);
+            }
+            page_receipts[page] = receipt_digests(&index.pages[page]);
+            known_receipts.extend(page_receipts[page].iter().cloned());
         }
     }
     for page in changed_pages {
@@ -291,7 +327,26 @@ fn active_text(span: &SourceSpan) -> bool {
         .is_empty()
 }
 
-fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Result<Option<usize>> {
+fn receipt_digests(page: &SourcePage) -> Vec<String> {
+    page.review_regions
+        .iter()
+        .filter_map(|r| {
+            Some(
+                r.resolution.as_ref()?["receipt_digest"]
+                    .as_str()?
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn apply_receipt(
+    project: &Path,
+    index: &mut SourceIndex,
+    r: OcrReceipt,
+    region_pages: &HashMap<String, usize>,
+    known_receipts: &HashSet<String>,
+) -> Result<Option<usize>> {
     ensure!(
         index.source_digest == r.source_digest,
         "OCR receipt belongs to a different source"
@@ -324,23 +379,20 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
     let bytes = serde_json::to_vec(&r)?;
     let receipt_digest = digest(&bytes);
     // An older receipt can name an ordinal superseded by a different kind of region.
-    if index
-        .pages
-        .iter()
-        .flat_map(|page| &page.review_regions)
-        .filter_map(|region| region.resolution.as_ref())
-        .any(|old| old["receipt_digest"] == receipt_digest)
-    {
+    if known_receipts.contains(&receipt_digest) {
         return Ok(None);
     }
-    for (page_index, page) in index.pages.iter_mut().enumerate() {
-        let Some(i) = page
+    ensure!(
+        !r.additional_text || r.disposition == "transcribed" && r.replaces_span_ids.is_empty(),
+        "Independent text must be a transcription without replacement targets"
+    );
+    if let Some(&page_index) = region_pages.get(&r.region_id) {
+        let page = &mut index.pages[page_index];
+        let i = page
             .review_regions
             .iter()
             .position(|region| region.id == r.region_id)
-        else {
-            continue;
-        };
+            .context("OCR region changed during batch")?;
         let reg = &page.review_regions[i];
         ensure!(
             reg.resolution.is_none(),
@@ -431,11 +483,40 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                 }
                 id
             };
-            let insertion = page
-                .spans
-                .iter()
-                .position(|s| ids.contains(s.id.as_str()))
-                .unwrap_or(page.spans.len());
+            let parts = if candidate
+                .as_ref()
+                .is_some_and(|c| c.method == "markup_ruby_base")
+                && page
+                    .image_positions
+                    .iter()
+                    .any(|p| p.preceding_spans > 0 && p.preceding_spans < replace_ids.len())
+            {
+                // The base reading is constructed from native slots. Rebuild
+                // each exact slot before suppressing native evidence.
+                let pieces = replace_ids
+                    .iter()
+                    .map(|id| {
+                        let source = page
+                            .spans
+                            .iter()
+                            .find(|s| &s.id == id)
+                            .context("Missing ruby base slot")?;
+                        Ok((source.transcription.trim().to_owned(), vec![id.clone()]))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(
+                    pieces
+                        .iter()
+                        .map(|(text, _)| text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        == reading,
+                    "Ruby reading has ambiguous inline boundaries; review native slots again"
+                );
+                pieces
+            } else {
+                vec![(reading.to_owned(), replace_ids.to_vec())]
+            };
             for existing in &mut page.spans {
                 if ids.contains(existing.id.as_str()) {
                     ensure!(
@@ -445,16 +526,28 @@ fn apply_receipt(project: &Path, index: &mut SourceIndex, r: OcrReceipt) -> Resu
                     existing.reading_text = Some(String::new());
                 }
             }
-            span(
-                page,
-                reading,
-                "reviewed_transcription",
-                &r.method,
-                json!({"region":r.region_id,"evidence":loc,"replaces":replace_ids,"candidate_sha256":r.candidate_sha256}),
-            );
-            let mut new_span = page.spans.pop().context("No reviewed text was produced")?;
-            new_span.id = span_id;
-            page.spans.insert(insertion, new_span);
+            let split = parts.len() > 1;
+            for (n, (piece, targets)) in parts.into_iter().enumerate() {
+                let insertion = page
+                    .spans
+                    .iter()
+                    .position(|s| targets.contains(&s.id))
+                    .unwrap_or(page.spans.len());
+                span(
+                    page,
+                    &piece,
+                    "reviewed_transcription",
+                    &r.method,
+                    json!({"region":r.region_id,"evidence":loc,"replaces":targets,"candidate_sha256":r.candidate_sha256}),
+                );
+                let mut new_span = page.spans.pop().context("No reviewed text was produced")?;
+                new_span.id = if split {
+                    format!("{span_id}-part{}", n + 1)
+                } else {
+                    span_id.clone()
+                };
+                page.spans.insert(insertion, new_span);
+            }
         }
         asset(project, &bytes)?;
         page.review_regions[i].resolution = Some(
@@ -497,4 +590,57 @@ fn read_member_path(base: &Path, relative: &str) -> Result<Vec<u8>> {
         "Local resource escapes document root"
     );
     bounded(fs::File::open(file)?, MAX_ENTRY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ocr_intent_contract_legacy_replay() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("scan.png");
+        let book = tmp.path().join("book");
+        fs::write(
+            &path,
+            include_bytes!("../tests/fixtures/reaudit-readable-scan.png"),
+        )?;
+        import(&path, &book, 1, None)?;
+        let dir = book.join("sources/extraction");
+        let (parent, mut index) = builder_store::current::<SourceIndex>(&dir)?;
+        let page = &mut index.pages[0];
+        span(page, "Original", "paragraph", "native", json!({}));
+        let original = page.spans[0].id.clone();
+        let region = page.review_regions[0].id.clone();
+        let receipt = OcrReceipt {
+            source_digest: index.source_digest.clone(),
+            region_id: region.clone(),
+            reviewer: "Editor".into(),
+            method: "Visual".into(),
+            transcription: Some("Correction".into()),
+            disposition: "transcribed".into(),
+            replaces_span_ids: vec![original.clone()],
+            additional_text: true,
+            candidate_sha256: None,
+        };
+        let bytes = serde_json::to_vec(&receipt)?;
+        let key = asset(&book, &bytes)?;
+        page.spans[0].reading_text = Some(String::new());
+        span(
+            page,
+            "Correction",
+            "reviewed_transcription",
+            "Visual",
+            json!({"region":region,"replaces":[original]}),
+        );
+        page.review_regions[0].resolution = Some(json!({"receipt_digest":key,
+            "reviewer":"Editor","method":"Visual","disposition":"transcribed"}));
+        publish_index(&dir, &mut index, &parent)?;
+        let before = builder_store::current::<SourceIndex>(&dir)?.0;
+        let file = tmp.path().join("receipt.json");
+        fs::write(&file, bytes)?;
+        apply_ocr(&book, &file)?;
+        assert_eq!(builder_store::current::<SourceIndex>(&dir)?.0, before);
+        Ok(())
+    }
 }

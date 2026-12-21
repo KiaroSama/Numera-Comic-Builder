@@ -70,6 +70,14 @@ impl Output {
         bail!("Export-directory pinning is unavailable on this platform")
     }
 
+    pub fn occupied(&self, filename: &str) -> Result<bool> {
+        match fs::symlink_metadata(self.anchor.join(filename)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub fn publish(
         &self,
         approval: &builder_delivery::PublicationApproval,
@@ -78,7 +86,7 @@ impl Output {
         quality: &str,
     ) -> Result<u64> {
         let target = self.anchor.join(filename);
-        ensure!(!target.try_exists()?, "Output already exists");
+        ensure!(!self.occupied(filename)?, "Output already exists");
         let stage = tempfile::Builder::new()
             .prefix(".numera-export-")
             .tempdir_in(&self.anchor)?;
@@ -94,6 +102,10 @@ impl Output {
 }
 
 pub(crate) fn filename(name: &str) -> Result<()> {
+    ensure!(
+        !name.ends_with(".webtoon.zip"),
+        "The .webtoon.zip route is available through CLI export only"
+    );
     let (stem, ext) = name
         .rsplit_once('.')
         .context("A publication filename needs an extension")?;

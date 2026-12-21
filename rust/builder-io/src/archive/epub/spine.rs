@@ -3,9 +3,9 @@ use super::*;
 use roxmltree::Node;
 
 #[derive(Clone, Copy)]
-struct Item<'a> {
-    href: &'a str,
-    media_type: Option<&'a str>,
+pub(super) struct Item<'a> {
+    pub href: &'a str,
+    pub media_type: Option<&'a str>,
     fallback: Option<&'a str>,
 }
 
@@ -21,13 +21,7 @@ enum Kind {
 impl Item<'_> {
     fn kind(self) -> Kind {
         let ext = extension(Path::new(self.href.split(['?', '#']).next().unwrap_or("")));
-        let media_type = self.media_type.map(|mime| {
-            mime.split(';')
-                .next()
-                .unwrap_or("")
-                .trim_ascii()
-                .to_ascii_lowercase()
-        });
+        let media_type = self.media_type.map(mime_name);
         match media_type.as_deref() {
             Some("application/xhtml+xml") => Kind::Xhtml,
             Some("text/html") => Kind::Html,
@@ -41,6 +35,31 @@ impl Item<'_> {
             None if ext == "svg" => Kind::Svg,
             None if ext == "xhtml" => Kind::Xhtml,
             None => Kind::Html,
+        }
+    }
+
+    pub(super) fn image(self) -> bool {
+        match self.media_type.map(mime_name) {
+            Some(mime) => mime.starts_with("image/"),
+            None => matches!(self.kind(), Kind::Image | Kind::Svg),
+        }
+    }
+}
+
+pub(super) fn mime_name(mime: &str) -> String {
+    mime.split(';')
+        .next()
+        .unwrap_or("")
+        .trim_ascii()
+        .to_ascii_lowercase()
+}
+
+impl<'a> Item<'a> {
+    pub(super) fn from_node(node: Node<'a, '_>) -> Self {
+        Self {
+            href: node.attribute("href").unwrap_or("").trim_ascii(),
+            media_type: node.attribute("media-type").map(str::trim_ascii),
+            fallback: node.attribute("fallback").map(str::trim_ascii),
         }
     }
 }
@@ -89,14 +108,10 @@ pub(super) fn read(
     let root = package.root_element();
     let mut manifest = HashMap::new();
     for node in items(root, "manifest", "item") {
-        let (Some(id), Some(href)) = (node.attribute("id"), node.attribute("href")) else {
+        let (Some(id), Some(_)) = (node.attribute("id"), node.attribute("href")) else {
             continue;
         };
-        let item = Item {
-            href: href.trim_ascii(),
-            media_type: node.attribute("media-type").map(str::trim_ascii),
-            fallback: node.attribute("fallback").map(str::trim_ascii),
-        };
+        let item = Item::from_node(node);
         ensure!(
             manifest.insert(id.trim_ascii(), item).is_none(),
             "Duplicate EPUB manifest ID"
@@ -116,7 +131,7 @@ pub(super) fn read(
             .context("EPUB spine item lacks ID")?
             .trim_ascii();
         let (item, kind, alternative) = resolve(&manifest, id)?;
-        let key = relative_target(opf, item.href)?;
+        let key = member_target(opf, item.href)?;
         let bytes = entries.get(&key)?;
         let mut page = if kind == Kind::Image {
             let mut page = SourcePage::new(number, &key);

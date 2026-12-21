@@ -183,7 +183,7 @@ pub fn accept(
     let receipt: ResultReceipt = document(result_json)?;
     let bytes = bounded(original_image, MAX_ART_BYTES)?;
     update_ledger(project, |ledger, root, dir| {
-        let checked = (|| -> Result<(_, _, _, _, _)> {
+        let checked = (|| -> Result<(_, _, _, _)> {
             let j = ledger
                 .jobs
                 .get(job_id)
@@ -201,21 +201,75 @@ pub fn accept(
                     crate::cast_gate::instructions(&j.request, ledger, root)?;
                 }
             }
-            let allowed = matches!(
-                j.state,
-                State::SubmissionIntent
-                    | State::Submitted
-                    | State::Running
-                    | State::UnknownOutcome
-                    | State::CancelRequested
-            ) || completed
-                || (j.state == State::Prepared && receipt.evidence == Evidence::ManualImport);
+            let allowed = completed
+                || match receipt.evidence {
+                    Evidence::ManualImport => j.state == State::Prepared && j.attempt == 0,
+                    Evidence::HostReported | Evidence::LocalServiceReported => {
+                        j.attempt > 0
+                            && matches!(
+                                j.state,
+                                State::SubmissionIntent
+                                    | State::Submitted
+                                    | State::Running
+                                    | State::UnknownOutcome
+                                    | State::CancelRequested
+                            )
+                    }
+                };
             ensure!(allowed, "Current job state cannot accept this evidence");
             let (ext, info) = inspect_original(j, &receipt, &bytes)?;
             let evidence = transport_evidence(root, j, &receipt, ext)?;
-            Ok((j.clone(), ext, info, evidence, stale))
+            let filename = format!("{}.{}", receipt.file_sha256, ext);
+            let retired = stale && j.state != State::Succeeded;
+            let status = if retired {
+                "superseded"
+            } else {
+                "pending_visual_review"
+            };
+            let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":status});
+            if let Some(geometry) = &j.request.geometry {
+                let planned = geometry.planned_observations();
+                if !planned.is_empty() {
+                    proposal["planned_observations"] = serde_json::to_value(planned)?;
+                }
+            }
+            if j.result
+                .as_ref()
+                .is_none_or(|result| result.get("geometry").is_some())
+            {
+                let canvas = &j.request.canvas;
+                let actual = json!({"width":receipt.width,"height":receipt.height});
+                proposal["geometry"] = json!({
+                    "requested":{"width":canvas.width,"height":canvas.height},
+                    "actual":actual,
+                    "transformed":actual,
+                    "transform":"identity",
+                    "matches_requested":receipt.width == canvas.width && receipt.height == canvas.height
+                });
+            }
+            if let Some(evidence) = evidence {
+                proposal["transport_evidence"] = evidence;
+            }
+            if completed {
+                ensure!(
+                    j.result.as_ref() == Some(&proposal),
+                    "Job already accepted a different result"
+                );
+            } else {
+                for part in ledger
+                    .page_plans
+                    .values()
+                    .flat_map(|plan| &plan.parts)
+                    .filter(|part| part.job_id == job_id && part.request_sha256 == j.request_sha256)
+                {
+                    if let Some(crop) = part.crop {
+                        crate::pages::check_crop(crop, receipt.width, receipt.height)?;
+                    }
+                }
+            }
+            Ok((j.clone(), filename, proposal, retired))
         })();
-        let (mut job, ext, info, evidence, stale) = match checked {
+        let (mut job, filename, proposal, retired) = match checked {
             Ok(v) => v,
             Err(error) => {
                 let quarantine = subdir(dir, "quarantine")?;
@@ -234,7 +288,6 @@ pub fn accept(
             }
         };
         let originals = subdir(&subdir(root, "assets")?, "host-originals")?;
-        let filename = format!("{}.{}", receipt.file_sha256, ext);
         let path = originals.join(&filename);
         ensure!(!path.is_symlink(), "Invalid asset location");
         if path.exists() {
@@ -245,43 +298,7 @@ pub fn accept(
         } else {
             write_atomic(&path, &bytes)?;
         }
-        // A late original settles its provider attempt without becoming eligible artwork.
-        let retired = stale && job.state != State::Succeeded;
-        let status = if retired {
-            "superseded"
-        } else {
-            "pending_visual_review"
-        };
-        let mut proposal = json!({"receipt":receipt,"original":format!("assets/host-originals/{filename}"),"image":info,"status":status});
-        if let Some(geometry) = &job.request.geometry {
-            let planned = geometry.planned_observations();
-            if !planned.is_empty() {
-                proposal["planned_observations"] = serde_json::to_value(planned)?;
-            }
-        }
-        if job
-            .result
-            .as_ref()
-            .is_none_or(|result| result.get("geometry").is_some())
-        {
-            let canvas = &job.request.canvas;
-            let actual = json!({"width":receipt.width,"height":receipt.height});
-            proposal["geometry"] = json!({
-                "requested":{"width":canvas.width,"height":canvas.height},
-                "actual":actual,
-                "transformed":actual,
-                "transform":"identity",
-                "matches_requested":receipt.width == canvas.width && receipt.height == canvas.height
-            });
-        }
-        if let Some(evidence) = evidence {
-            proposal["transport_evidence"] = evidence;
-        }
         if matches!(job.state, State::Succeeded | State::Superseded) {
-            ensure!(
-                job.result.as_ref() == Some(&proposal),
-                "Job already accepted a different result"
-            );
             return Ok((proposal, false));
         }
         job.result = Some(proposal.clone());

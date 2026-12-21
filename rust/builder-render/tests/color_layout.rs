@@ -81,6 +81,8 @@ fn mixed_layout_preserves_color_precision_flattens_alpha_on_paper_and_keeps_gray
     let mono = Raster::load(&out.join(pages[1]["art"].as_str().unwrap()))?;
     assert_eq!(mono.info.color_type, ColorType::Grayscale);
     assert_eq!(mono.pixels[0], 77);
+    // The half-transparent red sample is flattened onto white, not background 12.
+    assert_eq!(mono.pixels[1], 169);
     let proof: Value =
         serde_json::from_slice(&fs::read(result["layout_receipt"].as_str().unwrap())?)?;
     assert_eq!(proof["pages"][0]["preserve_color"], true);
@@ -154,5 +156,151 @@ fn actual_gamma_and_primaries_survive_rgb_assembly_and_png_roundtrip() -> Result
         assert_eq!(copy.info.chrm_chunk, Some(primaries));
         assert_eq!(copy.pixels, source.pixels);
     }
+    Ok(())
+}
+
+#[test]
+fn alpha_paper_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let rgba = fixture(
+        root,
+        "alpha.png",
+        rgb_info(3, ColorType::Rgba, BitDepth::Eight),
+        &[250, 10, 50, 0, 255, 0, 0, 128, 255, 0, 0, 255],
+    )?;
+    let mut gray16 = Info::with_size(1, 1);
+    gray16.bit_depth = BitDepth::Sixteen;
+    let gray = fixture(root, "gray16.png", gray16, &[0x33, 0x77])?;
+    let path = root.join("plan.json");
+    for background in [12, 255] {
+        let layout = root.join(format!("layout-{background}"));
+        let plan = json!({"title":"Alpha","background":background,"reading_direction":"ltr","pages":[
+            {"id":"rgb","preserve_color":true,"rows":[{"panels":[rgba,gray]}]},
+            {"id":"mono","rows":[{"panels":[rgba,gray]}]}
+        ]});
+        fs::write(&path, serde_json::to_vec(&plan)?)?;
+        prepare_layout(&path, &layout)?;
+        let manifest: Value = serde_json::from_slice(&fs::read(layout.join("composition.json"))?)?;
+        let rgb = Raster::load(&layout.join(manifest["pages"][0]["art"].as_str().unwrap()))?;
+        let mono = Raster::load(&layout.join(manifest["pages"][1]["art"].as_str().unwrap()))?;
+        assert_eq!(rgb.info.bit_depth, BitDepth::Sixteen);
+        assert_eq!(mono.info.bit_depth, BitDepth::Sixteen);
+        for i in 0..3 {
+            assert_eq!(rgb.sample(i * 2), background * 257);
+        }
+        assert_eq!(
+            rgb.sample(6),
+            (65535 * 128 + background * 257 * 127 + 127) / 255
+        );
+        assert_eq!(rgb.sample(12), 65535);
+        assert_eq!(mono.sample(0), 65535);
+        assert_eq!(mono.sample(2), 165 * 257);
+        assert_eq!(mono.sample(4), 76 * 257);
+    }
+    Ok(())
+}
+
+#[test]
+fn color_metadata_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut base = rgb_info(1, ColorType::Rgb, BitDepth::Eight);
+    base.srgb = None;
+    let data = vec![15, 33, 90];
+    let raster = Raster {
+        info: base.clone(),
+        pixels: data.clone(),
+    };
+    let digest = raster.pixel_sha();
+    let mut tagged = base.clone();
+    tagged.coding_independent_code_points = Some(png::CodingIndependentCodePoints {
+        color_primaries: 1,
+        transfer_function: 13,
+        matrix_coefficients: 0,
+        is_video_full_range_image: true,
+    });
+    assert_eq!(
+        Raster {
+            info: tagged,
+            pixels: data.clone()
+        }
+        .pixel_sha(),
+        digest
+    );
+    // The PNG encoder doesn't serialize these newer metadata fields from Info.
+    // Write the actual chunk, then prove the decoder sees it before testing policy.
+    let png_path = root.join("cicp.png");
+    let mut encoder = png::Encoder::new(fs::File::create(&png_path)?, 1, 1);
+    encoder.set_color(ColorType::Rgb);
+    let mut writer = encoder.write_header()?;
+    writer.write_chunk(png::chunk::cICP, &[1, 13, 0, 1])?;
+    writer.write_image_data(&data)?;
+    writer.finish()?;
+    assert!(builder_render::raster::requires_color_normalization(
+        &Raster::load(&png_path)?.info
+    ));
+    let panel = json!({"id":"cicp","art":"cicp.png","sha256":file_sha(&png_path)?});
+    let path = root.join("plan.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({"title":"CICP","pages":[
+            {"id":"rgb","preserve_color":true,"rows":[{"panels":[panel]}]}
+        ]}))?,
+    )?;
+    assert!(prepare_layout(&path, &root.join("layout")).is_err());
+    let direct = root.join("direct.json");
+    fs::write(
+        &direct,
+        serde_json::to_vec(&json!({"title":"Direct","pages":[
+            {"id":"rgb","art":"cicp.png"}
+        ]}))?,
+    )?;
+    let book = root.join("book");
+    let error = builder_render::compose(&direct, &book).unwrap_err();
+    assert!(format!("{error:#}").contains("normalization"));
+    assert!(!book.join("book.json").exists());
+
+    let mut mastering = base.clone();
+    mastering.mastering_display_color_volume = Some(png::MasteringDisplayColorVolume {
+        chromaticities: png::SourceChromaticities::new(
+            (0.3127, 0.3290),
+            (0.64, 0.33),
+            (0.30, 0.60),
+            (0.15, 0.06),
+        ),
+        max_luminance: 10_000_000,
+        min_luminance: 500,
+    });
+    let mut light_level = base.clone();
+    light_level.content_light_level = Some(png::ContentLightLevelInfo {
+        max_content_light_level: 10_000_000,
+        max_frame_average_light_level: 1_000_000,
+    });
+    for info in [mastering, light_level] {
+        assert!(builder_render::raster::requires_color_normalization(&info));
+        assert_eq!(
+            Raster {
+                info,
+                pixels: data.clone()
+            }
+            .pixel_sha(),
+            digest
+        );
+    }
+
+    base.icc_profile = Some(
+        include_bytes!("../../builder-export/assets/sRGB-v4.icc")
+            .as_slice()
+            .into(),
+    );
+    assert_ne!(
+        Raster {
+            info: base,
+            pixels: data
+        }
+        .pixel_sha(),
+        digest
+    );
     Ok(())
 }

@@ -43,6 +43,20 @@ pub(super) fn has_observations(evidence: &Value) -> bool {
     })
 }
 
+/// New decisions require actual editorial prose. Keep the historical predicate
+/// above for decisions already bound to an immutable receipt.
+pub(super) fn has_new_observations(evidence: &Value) -> bool {
+    let nonblank = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    evidence["observations"].as_array().is_some_and(|notes| {
+        !notes.is_empty()
+            && notes.iter().all(|note| {
+                nonblank(note)
+                    || (note.is_object()
+                        && (nonblank(&note["note"]) || nonblank(&note["observation"])))
+            })
+    })
+}
+
 pub(super) fn reviewed_evidence(project: &Path, event: &Value) -> Result<bool> {
     let Some(key) = event["evidence_sha256"].as_str() else {
         return Ok(false);

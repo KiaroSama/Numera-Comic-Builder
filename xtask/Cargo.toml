@@ -9,3 +9,4 @@ anyhow="1"
 clap = { version = "4", features = ["derive"] }
 builder-install={path="../rust/builder-install"}
 serde_json = "1"
+tempfile = "3"

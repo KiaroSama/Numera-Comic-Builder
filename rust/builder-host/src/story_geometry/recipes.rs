@@ -105,11 +105,8 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
 fn shot_prompt(shot: &Shot, r: &RenderJobRequest) -> String {
     let mut prompt = shot.prompt.clone();
     for check in &shot.visual_checks {
-        use super::VisualCheckKind::{ActingBeat, Expression, Posture};
-        if matches!(check.kind, ActingBeat | Expression | Posture) {
-            prompt.push('\n');
-            prompt.push_str(check.note.trim());
-        }
+        prompt.push('\n');
+        prompt.push_str(check.note.trim());
     }
     if r.preserve_color {
         prompt.push_str(" Render in color.");
@@ -203,7 +200,15 @@ fn story2board(
     let anchored = g
         .anchor
         .as_ref()
-        .map(|a| anchor_shot(r, a, l, root))
+        .map(|a| {
+            anchor_shot(
+                r,
+                a,
+                l,
+                root,
+                &mut crate::human_review::Verification::default(),
+            )
+        })
         .transpose()?;
     let (top, bottoms): (&Shot, &[Shot]) = match &anchored {
         Some((anchor, _)) => (anchor, &g.panels),
@@ -246,11 +251,23 @@ pub fn geometry_recipe(project: &Path, spec: &Path, dialect: &str) -> Result<Val
         let r = &job.request;
         check_request(r, root)?;
         cast_gate::instructions(r, l, root)?;
+        crate::authority::require_current(&job, l, root)?;
         let g = r.geometry.as_ref().context("Job has no story geometry")?;
         ensure!(
             !g.has_panel_edge(),
             "Visible panel-edge planning requires a whole-page original; this recipe returns independent shots"
         );
+        for shot in &g.panels {
+            for (index, direction) in shot.visual_checks.iter().enumerate() {
+                ensure!(
+                    !direction.anchor_required,
+                    "Panel {} check {} ({}) needs exact continuity-reference conditioning; use the normal provider payload instead of {dialect}",
+                    shot.id,
+                    index + 1,
+                    direction.kind.label()
+                );
+            }
+        }
         let mut out = match dialect {
             "diffsensei" => {
                 ensure!(
@@ -265,6 +282,28 @@ pub fn geometry_recipe(project: &Path, spec: &Path, dialect: &str) -> Result<Val
         out["job_id"] = json!(r.job_id);
         out["request_sha256"] = json!(job.request_sha256);
         out["execution"] = json!("prepared_only");
+        out["identity_condition"] = json!(if dialect == "diffsensei" {
+            "approved_face_crop"
+        } else {
+            "text_only"
+        });
+        out["visual_directions"] = json!({
+            "forwarded": g.panels.iter().flat_map(|shot| shot.visual_checks.iter().enumerate().map(|(index, check)|
+                json!({"panel_id":shot.id,"check":index + 1,"kind":check.kind,"condition":"text"}))).collect::<Vec<_>>(),
+            "unsupported": ["panel_edge", "exact_continuity_reference_conditioning"]
+        });
+        if dialect == "story2board" {
+            out["visual_directions"]["unsupported"] = json!([
+                "panel_edge",
+                "exact_continuity_reference_conditioning",
+                "exact_identity_reference_conditioning"
+            ]);
+        }
+        if let Some(anchor) = &g.anchor {
+            out["continuity_anchor"] = json!({"job_id":anchor.job_id,"request_sha256":anchor.request_sha256,
+                "original_sha256":anchor.original_sha256,"panel_id":anchor.panel_id,
+                "condition":if dialect == "story2board" { "text" } else { "unsupported" }});
+        }
         Ok(out)
     })
 }

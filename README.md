@@ -6,14 +6,14 @@
 
 Adapt novels into English manga, comics and webtoons with original artwork, editable lettering and a matching clean edition.
 
-[![Continuous integration](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/ci.yml?branch=main&label=CI&style=flat-square&color=0369a1)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+[![Continuous integration](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 [![Workspace function coverage](https://kiarosama.github.io/Numera-Comic-Builder/coverage.svg)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 [![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/gitleaks.yml)
 [![License](https://img.shields.io/github/license/KiaroSama/Numera-Comic-Builder?style=flat-square&color=2563eb)](LICENSE)
 [![Latest tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Comic-Builder/tags)
 [![Latest release](https://img.shields.io/github/v/release/KiaroSama/Numera-Comic-Builder?include_prereleases&style=flat-square&color=dc2626&label=release)](https://github.com/KiaroSama/Numera-Comic-Builder/releases)
 [![Workspace tests on Windows x64](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520workspace%2520%2528windows-x64%2529%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
-[![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](rust-toolchain.toml)
+[![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust-toolchain.toml)
 [![Windows and Linux, x64 and arm64](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%28x64%20%7C%20arm64%29-0891b2?style=flat-square)](#install)
 [![Thirteen plugin formats and portable CLI](https://img.shields.io/badge/install-13%20formats%20%7C%20portable%20CLI-4f46e5?style=flat-square)](#install)
 [![English documentation](https://img.shields.io/badge/docs-English-0284c7?style=flat-square)](docs/specification.md)
@@ -66,7 +66,7 @@ Install the **Numera Comic Builder** package once, then select the skill for the
 
 For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same five skills and English Humanizer guide serve Agent Plugins, Claude Code, Codex, Cursor, Antigravity, Copilot CLI, Devin, Kimi Code, Muse, OpenCode, Pi and Gemini CLI. [Choose a loader and check host support](docs/plugin-compatibility.md).
 
-For a project that reads skill folders directly, use one installation route per client. From the 2.0.0 package root, preview the copy into an existing workspace outside the package, then omit `--dry-run` to install. The command preserves local edits and leaves MCP settings alone. [All 13 client names and directories](docs/plugin-compatibility.md#project-skills)
+For a project that reads skill folders directly, use one installation route per client. From the 2.1.0 package root, preview the copy into an existing workspace outside the package, then omit `--dry-run` to install. The command preserves local edits and leaves MCP settings alone. [All 13 client names and directories](docs/plugin-compatibility.md#project-skills)
 
 ```sh
 ./bin/numera-comic-builder install-skills --client copilot --project "/path/to/workspace" --dry-run
@@ -131,7 +131,7 @@ numera-comic-builder --project my-book export --kind editable --output delivery/
 
 ### Local compute
 
-Use `--device cpu` to skip adapter discovery and compare pixels in software even without the GPU feature. On a GPU-enabled build, `--device gpu` requires hardware for pixel comparison in `compose`, `build`, `resume`, `verify` and `device-check`. A book reuses the same GPU pipeline across pages. Run `doctor --device gpu` to check for a candidate. A successful comparison with nonzero `gpu_tiles` confirms execution. The default `auto` keeps book verification on CPU and lets `device-check` try hardware with a CPU fallback. Check `fallback_reason` and `selected_device`.
+Use `--device cpu` to skip adapter discovery and compare pixels in software even without the GPU feature. On a GPU-enabled build, `--device gpu` requires hardware for pixel comparison in `compose`, `build`, `resume`, `verify` and `device-check`. A book reuses the same GPU pipeline across pages. Run `doctor --device gpu` to check for a candidate. `doctor --device cpu` skips probing. A successful comparison with nonzero `gpu_tiles` confirms execution. The default `auto` keeps book verification on CPU and lets `device-check` try hardware with a CPU fallback. Check `fallback_reason` and `selected_device` on `device-check`. Explicit device selection in book commands reports `compute.selected_device` and `compute.gpu_tiles`. The device choice applies to local pixel comparisons.
 
 ```sh
 numera-comic-builder doctor --device cpu
@@ -149,8 +149,8 @@ The host handles language, OCR when needed, image generation and visual decision
 
 | Path | Contents |
 | --- | --- |
-| [rust/](rust/) | CLI and libraries for intake, storage, host jobs, layout, rendering, verification, delivery, installation and MCP. |
-| [xtask/](xtask/) | Release layout, dependency inventory and package checks. |
+| [rust/](https://github.com/KiaroSama/Numera-Comic-Builder/tree/2.1/rust) | CLI and libraries for intake, storage, host jobs, layout, rendering, verification, delivery, installation and MCP. |
+| [xtask/](https://github.com/KiaroSama/Numera-Comic-Builder/tree/2.1/xtask) | Release layout, dependency inventory and package checks. |
 | [skills/](skills/) and [commands/](commands/) | Five callable comic skills, shared references, the English voice guide and host commands. |
 | [config/](config/) and [install/](install/) | Plugin metadata, adapter examples and portable package allowlist. |
 | [docs/](docs/) | [Specification](docs/specification.md), [implementation plan](docs/implementation-plan.md), [acceptance register](docs/requirements.md) and [provenance](docs/upstream-provenance.md). |
@@ -167,7 +167,7 @@ A real-book test also needs the source range, reviewed cast, actual image receip
 
 ## Releases and tags
 
-Tag `2.0` identifies the `2.0.0` package. Verify the [self-signed publisher fingerprint](docs/release.md) before trusting a download. The release workflow requires a successful main CI run and a passing Gitleaks push scan on the tagged commit before staging archives. The initial trial channel uses unsigned packages. Stable publication requires protected signing, checksums, archive signatures and provenance. Use the tag, executable version and verification material from the release you download. [Tags](https://github.com/KiaroSama/Numera-Comic-Builder/tags) · [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [Verification commands](docs/release.md)
+Tag `2.1` identifies the `2.1.0` package. Verify the [self-signed publisher fingerprint](docs/release.md) before trusting a download. The release workflow requires a successful main CI run and a passing Gitleaks push scan on the tagged commit before staging archives. Publication requires protected signing, checksums, archive signatures and provenance. Use the tag, executable version and verification material from the release you download. [Tags](https://github.com/KiaroSama/Numera-Comic-Builder/tags) · [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [Verification commands](docs/release.md)
 
 ## Limitations
 

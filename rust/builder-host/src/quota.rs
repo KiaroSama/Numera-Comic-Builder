@@ -41,6 +41,63 @@ struct PolicyRecord {
     chapter_ids: Option<Vec<String>>,
 }
 
+// Every finite f64 has a shortest decimal at a scale no finer than 10^-324.
+// Keep decimal digits for comparisons so prices like 0.10 + 0.20 equal 0.30.
+// The additional high digits can hold sums of all attempts in a bounded ledger.
+#[derive(Clone)]
+struct DecimalCost([u8; 650]);
+
+impl Default for DecimalCost {
+    fn default() -> Self {
+        Self([0; 650])
+    }
+}
+
+impl DecimalCost {
+    fn from_usd(amount: f64) -> Result<Self> {
+        ensure!(amount.is_finite() && amount >= 0.0, "Invalid image cost");
+        let mut result = Self::default();
+        if amount == 0.0 {
+            return Ok(result);
+        }
+        let decimal = amount.to_string();
+        let (whole, fractional) = decimal.split_once('.').unwrap_or((&decimal, ""));
+        ensure!(
+            fractional.len() <= 324 && whole.len() <= 326,
+            "Image cost exceeds the accounting range"
+        );
+        for (position, digit) in fractional.bytes().enumerate() {
+            ensure!(digit.is_ascii_digit(), "Invalid decimal image cost");
+            result.0[323 - position] = digit - b'0';
+        }
+        for (position, digit) in whole.bytes().rev().enumerate() {
+            ensure!(digit.is_ascii_digit(), "Invalid decimal image cost");
+            result.0[324 + position] = digit - b'0';
+        }
+        Ok(result)
+    }
+
+    fn add_usd(&mut self, amount: f64) -> Result<()> {
+        let other = Self::from_usd(amount)?;
+        let mut carry = 0;
+        for (left, right) in self.0.iter_mut().zip(other.0) {
+            let sum = *left + right + carry;
+            *left = sum % 10;
+            carry = sum / 10;
+        }
+        ensure!(
+            carry == 0,
+            "Stored attempt costs exceed the accounting range"
+        );
+        Ok(())
+    }
+
+    fn within(&self, cap: f64) -> Result<bool> {
+        let limit = Self::from_usd(cap)?;
+        Ok(self.0.iter().rev().cmp(limit.0.iter().rev()).is_le())
+    }
+}
+
 #[derive(Default, Serialize)]
 struct Usage {
     attempts: u64,
@@ -51,6 +108,8 @@ struct Usage {
     reserved_upper_bound_usd: f64,
     unreconciled_upper_bound_usd: f64,
     unknown_cost_attempts: u64,
+    #[serde(skip)]
+    decimal_total: DecimalCost,
 }
 
 impl Usage {
@@ -92,8 +151,10 @@ impl Usage {
                     rows[attempt as usize]
                 });
                 if last && let Some(known) = actual {
+                    usage.decimal_total.add_usd(known)?;
                     usage.committed_cost_usd += known;
                 } else if let Some(upper) = bound {
+                    usage.decimal_total.add_usd(upper)?;
                     if last && (active || unresolved) {
                         usage.reserved_upper_bound_usd += upper;
                     } else {
@@ -380,8 +441,10 @@ pub(crate) fn reserve(ledger: &mut Ledger, job: &Job, root: &Path) -> Result<()>
         let bound = amount.context(
             "A priced route or an explicit upper bound is required to enforce the cost budget",
         )?;
+        let mut total = usage.decimal_total;
+        total.add_usd(bound)?;
         ensure!(
-            usage.unknown_cost_attempts == 0 && usage.total_cost() + bound <= cap,
+            usage.unknown_cost_attempts == 0 && total.within(cap)?,
             "Book cost budget unavailable or exhausted"
         );
     }
@@ -393,4 +456,26 @@ pub(crate) fn reserve(ledger: &mut Ledger, job: &Job, root: &Path) -> Result<()>
         .or_insert_with(|| vec![budget.max_image_cost_usd; job.attempt as usize])
         .push(amount);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_budgets_contract() -> Result<()> {
+        let mut cost = DecimalCost::default();
+        cost.add_usd(0.10)?;
+        cost.add_usd(0.20)?;
+        assert!(cost.within(0.30)?);
+        assert!(!cost.within(0.2999999999999999)?);
+        cost.add_usd(f64::from_bits(1))?;
+        assert!(!cost.within(0.30)?);
+        let mut maximum = DecimalCost::default();
+        maximum.add_usd(f64::MAX)?;
+        assert!(maximum.within(f64::MAX)?);
+        maximum.add_usd(1.0)?;
+        assert!(!maximum.within(f64::MAX)?);
+        Ok(())
+    }
 }

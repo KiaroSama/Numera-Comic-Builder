@@ -5,6 +5,8 @@ description: Use when a comic character needs a six-view turnaround, a matching 
 
 # Cast renditions
 
+Before requesting companions, run `numera-comic-builder --project PROJECT --json cast sheet-chroma --image IMAGE`. This read-only check reports the bit depth, the first visible pixel with unequal RGB channels and the number of such pixels. Fully transparent pixels do not count. Even a one-step difference rules out a monochrome original. Keep the RGB master if its palette is intentional. If the approved design should be neutral, request a genuinely neutral source and review it before proceeding. Preserve the original bytes and record a reason for a deliberately achromatic color design.
+
 Invoke `numera-comic-builder:numera-comic-cast-renditions` directly in Codex. Start with one character, a story era and authorized appearance evidence. Obtain the six-view base and its separate visual review against the strongest available originals. Resolve wrong identities, costume, reversed sides and uncertain rear details before generating companion images. Deliver three aligned PNGs and a review of that exact revision.
 
 ## Choose the authority

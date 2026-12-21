@@ -317,3 +317,229 @@ fn host_metadata_travels_with_the_portable_installation() -> Result<()> {
     assert!(!destination.join(".muse-plugin/plugin.json").exists());
     Ok(())
 }
+
+#[test]
+fn package_inventory_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path().join("source");
+    make_release(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &root)?;
+    let report = verify_plugins(&root)?;
+    let list = root.join("install/skill-files.txt");
+    let original = fs::read_to_string(&list)?;
+    assert_eq!(report["manifests"], 17);
+    assert_eq!(report["families"], 13);
+    assert_eq!(report["skills"].as_array().unwrap().len(), 5);
+    assert_eq!(report["listed_files"], 92);
+    assert_eq!(
+        report["listed_files"],
+        original
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+            .count()
+    );
+    for path in [
+        "config/plugin.json",
+        "LICENSE",
+        "config/adapters/gemini.json",
+        "rust/builder-render/assets/Bangers-OFL.txt",
+    ] {
+        fs::write(&list, original.replace(path, ""))?;
+        assert!(verify_plugins(&root).is_err(), "{path}");
+        let dest = temp.path().join("install");
+        assert!(install(&root, &dest, false).is_err());
+        assert!(!dest.exists());
+    }
+    fs::write(root.join("commands/private.md"), "Unrecognized extra")?;
+    fs::write(&list, format!("{original}\ncommands/private.md\n"))?;
+    assert!(verify_plugins(&root).is_err());
+    Ok(())
+}
+
+fn sha(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[test]
+fn receipt_ownership_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = temp.path().join("source");
+    make_release(&repo, &source)?;
+    for (version, inventory) in [
+        ("0.1.0", include_str!("../src/inventory-0.1.0.txt")),
+        ("2.0.0", include_str!("../src/inventory-2.0.0.txt")),
+    ] {
+        let dest = temp.path().join(version);
+        let mut files = serde_json::Map::new();
+        for path in inventory
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let to = dest.join(path);
+            fs::create_dir_all(to.parent().unwrap())?;
+            if path == "install/skill-files.txt" {
+                fs::write(&to, inventory)?;
+            } else {
+                fs::copy(source.join(path), &to)?;
+            }
+            files.insert(path.into(), json!(sha(&fs::read(to)?)));
+        }
+        fs::create_dir_all(dest.join("bin"))?;
+        fs::write(dest.join(binary_path()), b"Historical binary")?;
+        files.insert(binary_path().into(), json!(sha(b"Historical binary")));
+        let marker = dest.join(".numera-owned.json");
+        let receipt = json!({"package":"numera-comic-builder","version":version,"files":files});
+        let other = if cfg!(windows) {
+            "bin/numera-comic-builder"
+        } else {
+            "bin/numera-comic-builder.exe"
+        };
+        fs::write(dest.join(other), b"Unowned binary")?;
+        fs::write(dest.join("commands/private.md"), b"Author's own material")?;
+        let installed_list = dest.join("install/skill-files.txt");
+        for case in ["missing", "surplus", "binary", "inventory", "changed-list"] {
+            let mut edited = receipt.clone();
+            match case {
+                "missing" => {
+                    edited["files"].as_object_mut().unwrap().remove("README.md");
+                }
+                "surplus" => {
+                    edited["files"]["commands/private.md"] = json!(sha(b"Author's own material"));
+                }
+                "binary" => {
+                    edited["files"][other] = json!(sha(b"Unowned binary"));
+                }
+                "inventory" => {
+                    edited["files"]["install/skill-files.txt"] = json!("0".repeat(64));
+                }
+                "changed-list" => {
+                    fs::write(
+                        &installed_list,
+                        format!("{inventory}\n# Independent edit\n"),
+                    )?;
+                }
+                _ => unreachable!(),
+            }
+            let bytes = serde_json::to_vec(&edited)?;
+            let list_bytes = fs::read(&installed_list)?;
+            fs::write(&marker, &bytes)?;
+            for dry_run in [false, true] {
+                assert!(update(&source, &dest, dry_run).is_err(), "{case}");
+                assert!(uninstall(&dest, dry_run).is_err(), "{case}");
+                assert_eq!(fs::read(&marker)?, bytes);
+                assert_eq!(fs::read(&installed_list)?, list_bytes);
+                assert!(!dest.join(".numera-installer.lock").exists());
+                assert_eq!(fs::read(dest.join(other))?, b"Unowned binary");
+                assert_eq!(
+                    fs::read(dest.join("commands/private.md"))?,
+                    b"Author's own material"
+                );
+            }
+            fs::write(&installed_list, inventory)?;
+        }
+        fs::write(&marker, serde_json::to_vec(&receipt)?)?;
+        update(&source, &dest, false)?;
+        assert_eq!(
+            fs::read(dest.join(binary_path()))?,
+            b"test payload revision 1"
+        );
+        assert_eq!(fs::read(dest.join(other))?, b"Unowned binary");
+        uninstall(&dest, false)?;
+        assert_eq!(
+            fs::read(dest.join("commands/private.md"))?,
+            b"Author's own material"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn journal_shape_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let stage = root.join(".numera-stage-test");
+    fs::create_dir(&stage)?;
+    fs::write(stage.join("old-0"), b"Old")?;
+    fs::write(root.join("README.md"), b"Old")?;
+    let hash = sha(b"Old");
+    let other = sha(b"New");
+    for (old, new) in [
+        (None, None),
+        (Some(hash.clone()), Some(hash.clone())),
+        (Some("bad".into()), Some(other)),
+        (Some(hash), Some("bad".into())),
+    ] {
+        let journal = serde_json::to_vec(
+            &json!({"stage":".numera-stage-test","changes":[{"path":"README.md","old":old,"new":new}]}),
+        )?;
+        fs::write(root.join(".numera-transaction.json"), &journal)?;
+        assert!(uninstall(root, false).is_err());
+        assert!(!root.join(".numera-installer.lock").exists());
+        assert_eq!(fs::read(root.join(".numera-transaction.json"))?, journal);
+        assert_eq!(fs::read(stage.join("old-0"))?, b"Old");
+        assert_eq!(fs::read(root.join("README.md"))?, b"Old");
+    }
+    Ok(())
+}
+
+#[test]
+fn regular_recovery_files_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let stage = root.join(".numera-stage-test");
+    fs::create_dir(&stage)?;
+    let journal = serde_json::to_vec(
+        &json!({"stage":".numera-stage-test","changes":[{"path":"README.md","old":null,"new":sha(b"New")}]}),
+    )?;
+    fs::write(root.join(".numera-transaction.json"), &journal)?;
+    fs::create_dir(stage.join("new-0"))?;
+    for fixture in [stage.join("new-0"), root.join("README.md")] {
+        if !fixture.exists() {
+            fs::create_dir(&fixture)?;
+        }
+        let error = uninstall(root, false).unwrap_err();
+        assert!(format!("{error:#}").contains("regular installer file"));
+        assert_eq!(fs::read(root.join(".numera-transaction.json"))?, journal);
+        assert!(!root.join(".numera-installer.lock").exists());
+        fs::remove_dir(fixture)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn installer_preview_contract() -> Result<()> {
+    let temp = tempdir()?;
+    let source = temp.path().join("source");
+    let dest = temp.path().join("destination");
+    make_release(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        &source,
+    )?;
+    install(&source, &dest, false)?;
+    let marker = dest.join(".numera-owned.json");
+    let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&marker)?)?;
+    receipt["version"] = json!("2.0.0");
+    let mut bytes = serde_json::to_vec_pretty(&receipt)?;
+    bytes.push(b'\n');
+    fs::write(&marker, &bytes)?;
+    let preview = update(&source, &dest, true)?;
+    assert_eq!(preview["receipt_changed"], true);
+    assert_eq!(preview["old_version"], "2.0.0");
+    assert_eq!(preview["new_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(preview["changed_files"], json!([]));
+    assert_eq!(fs::read(&marker)?, bytes);
+    let actual = update(&source, &dest, false)?;
+    assert_eq!(preview["receipt_changed"], actual["receipt_changed"]);
+    assert_eq!(update(&source, &dest, true)?["receipt_changed"], false);
+    assert_eq!(update(&source, &dest, false)?["receipt_changed"], false);
+    let preview = uninstall(&dest, true)?;
+    assert_eq!(preview["receipt_changed"], true);
+    assert_eq!(preview["new_version"], serde_json::Value::Null);
+    assert!(marker.exists());
+    let actual = uninstall(&dest, false)?;
+    assert_eq!(preview["changed_files"], actual["changed_files"]);
+    assert_eq!(preview["receipt_changed"], actual["receipt_changed"]);
+    assert!(!marker.exists());
+    Ok(())
+}

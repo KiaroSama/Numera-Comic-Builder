@@ -17,7 +17,10 @@ pub(super) fn inline_image(
     data: &[u8],
     loc: Value,
 ) -> Result<()> {
-    match media::metadata(data) {
+    match media::metadata(data).and_then(|metadata| {
+        image::load_from_memory(data).context("Cannot decode embedded image pixels")?;
+        Ok(metadata)
+    }) {
         Ok((w, h, orientation, m)) => {
             let mut locator = loc;
             locator["orientation"] = json!(orientation);
@@ -178,21 +181,28 @@ where
     let normalized = if xhtml {
         markup::expand_empty_elements(&content)
     } else {
-        None
+        markup::EmptyElements::Unchanged
     };
-    let d = Html::parse_document(normalized.as_deref().unwrap_or(&content));
+    let d = Html::parse_document(match &normalized {
+        markup::EmptyElements::Expanded(text) => text,
+        _ => &content,
+    });
     let mut p = SourcePage::new(number, label);
     let mut paragraphs = Paragraphs::default();
     let mut pending = String::new();
     let mut ruby_owners = HashMap::new();
     let mut readings = RubyReadings::default();
     let mut block = None;
+    let mut drawings = HashSet::new();
     for (i, node) in d.root_element().descendants().enumerate() {
         if ElementRef::wrap(node).is_some_and(outside_narrative)
             || node
                 .ancestors()
                 .filter_map(ElementRef::wrap)
                 .any(outside_narrative)
+            || node
+                .ancestors()
+                .any(|ancestor| drawings.contains(&ancestor.id()))
         {
             continue;
         }
@@ -236,7 +246,8 @@ where
                 pending.push('\n');
                 continue;
             }
-            let drawing = tag == "use" && markup::is_svg(el);
+            let opaque = markup::opaque_drawing(el);
+            let drawing = opaque || tag == "use" && markup::is_svg(el);
             if !matches!(tag, "img" | "image" | "hr") && !drawing {
                 continue;
             }
@@ -251,10 +262,31 @@ where
                 paragraphs.finish();
                 continue;
             }
-            let loaded = image_link(el)
+            if opaque {
+                drawings.insert(node.id());
+            }
+            let mut loaded = image_link(el)
                 .context("No supported local image source")
                 .and_then(|href| relative_target(label, href.trim_ascii()))
                 .and_then(|target| Ok((lookup(&target)?, target)));
+            if tag == "object" && loaded.is_err() {
+                loaded = el
+                    .descendants()
+                    .filter_map(ElementRef::wrap)
+                    .filter(|part| {
+                        part.value().name() == "img"
+                            && !outside_narrative(*part)
+                            && !part
+                                .ancestors()
+                                .filter_map(ElementRef::wrap)
+                                .any(outside_narrative)
+                    })
+                    .find_map(|part| {
+                        let target = relative_target(label, image_link(part)?.trim_ascii()).ok()?;
+                        Some((lookup(&target).ok()?, target))
+                    })
+                    .context("No available object image or fallback");
+            }
             match loaded {
                 Ok((data, target)) => inline_image(
                     &mut p,
@@ -265,7 +297,11 @@ where
                 Err(e) => {
                     p.warnings
                         .push(format!("Image at element {i} was not loaded: {e}"));
-                    review_image(&mut p, MISSING_IMAGE, json!({"member":label,"element":i}));
+                    let mut locator = json!({"member":label,"element":i});
+                    if opaque {
+                        locator["markup"] = json!(tag);
+                    }
+                    review_image(&mut p, MISSING_IMAGE, locator);
                 }
             }
         }
@@ -305,6 +341,13 @@ where
     }
     let formerly_page_review = !has_ruby && p.spans.is_empty();
     review_illustrations(&mut p, formerly_page_review);
+    if matches!(normalized, markup::EmptyElements::UnsafeFallback) {
+        review(
+            &mut p,
+            "Verify text completeness after malformed XHTML fallback",
+            json!({"member":label,"scope":"text_reading_order","markup":"xhtml_fallback"}),
+        );
+    }
     bind_review_evidence(&mut p)?;
     Ok(p)
 }

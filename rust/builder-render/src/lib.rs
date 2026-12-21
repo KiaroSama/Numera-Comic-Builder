@@ -20,6 +20,7 @@ pub use effects::{
     EffectRenderer, TextEffect, paint_into as paint_text_effect_into,
     paint_versioned as paint_versioned_text_effect, render as paint_text_effect,
 };
+pub use fonts::matches_font_notice;
 pub use layout::{
     assemble_page_assets, lock_layout, lock_layout_after, prepare_layout, prepare_reference_source,
 };
@@ -225,6 +226,7 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
             );
         }
     }
+    let layout_plates = layout::plate_bindings(base, &input, &raw)?;
     let source_archive = archived::Archive::open(&path, base, &input, &raw)?;
     let out = Directory::output(out)?;
     let _lock = out.lock()?;
@@ -244,12 +246,12 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         entries.push(
             revision::render_one(
                 base,
-                &page_dir,
-                &font_dir,
+                (&page_dir, &font_dir),
                 p,
                 &fonts,
                 &evidence,
                 archived.as_ref(),
+                layout_plates.get(&p.id),
             )
             .with_context(|| format!("Compose page {}", p.id))?,
         );
@@ -286,8 +288,17 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
                 page_data[key] = value.clone();
             }
         }
+        archived::retain_editor_metadata(&raw["pages"][i], &mut page_data);
         page_data["art"] = json!(format!("{prefix}/art.png"));
         for (n, region) in source.regions.iter().enumerate() {
+            let raw_region = &raw["pages"][i]["regions"][n];
+            archived::retain_editor_metadata(raw_region, &mut page_data["regions"][n]);
+            if region.effect.is_some() {
+                archived::retain_editor_metadata(
+                    &raw_region["effect"],
+                    &mut page_data["regions"][n]["effect"],
+                );
+            }
             if region
                 .effect
                 .as_ref()
@@ -300,6 +311,7 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
         editable.push(page_data);
     }
     let mut composition = json!({"title":input.title,"reading_direction":input.reading_direction,"dpi":input.dpi,"pages":editable});
+    archived::retain_editor_metadata(&raw, &mut composition);
     if let Some(mode) = input.publication_mode {
         composition["publication_mode"] = serde_json::to_value(mode)?;
     }

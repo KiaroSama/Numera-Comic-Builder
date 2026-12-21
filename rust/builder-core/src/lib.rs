@@ -2,7 +2,7 @@
 mod coverage;
 mod storyboard;
 pub use coverage::{CoverageReport, PageLink, audit, audit_current, page_links, review_coverage};
-pub use storyboard::storyboard;
+pub use storyboard::{scene_report, storyboard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

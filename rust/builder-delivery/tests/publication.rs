@@ -29,6 +29,90 @@ fn write(path: &Path, value: &Value) -> Result<()> {
 }
 
 #[test]
+fn review_observations_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let book = root.join("book");
+    compose(root, &book, false, 255)?;
+    let status = publication_status(root, &book)?;
+    let mut evidence: Value = serde_json::from_slice(&review_evidence(&status, "editor")?)?;
+    for note in [
+        json!({"page":1,"note":" "}),
+        json!({"checked":false}),
+        json!({}),
+    ] {
+        evidence["observations"] = json!([note]);
+        assert!(
+            record_review(
+                root,
+                &book,
+                "editor",
+                "approved",
+                &serde_json::to_vec(&evidence)?
+            )
+            .is_err()
+        );
+    }
+    evidence["observations"] =
+        json!(["Checked both editions.", {"page":1,"note":"Tail points to the speaker."}]);
+    record_review(
+        root,
+        &book,
+        "editor",
+        "approved",
+        &serde_json::to_vec(&evidence)?,
+    )?;
+    require_publication_approval(root, &book)?;
+    Ok(())
+}
+
+#[test]
+fn repair_budget_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let book = root.join("book");
+    compose(root, &book, false, 255)?;
+    for (index, finding) in ["tail", " tail ", "tail\t"].into_iter().enumerate() {
+        let event = record_repair(root, &book, finding, "letterer")?;
+        assert_eq!(event["round"], index + 1);
+        assert_eq!(event["finding"], "tail");
+    }
+    assert!(record_repair(root, &book, " tail", "letterer").is_err());
+    assert!(record_repair(root, &book, "  ", "letterer").is_err());
+    let other = root.join("other");
+    compose(root, &other, false, 255)?;
+    assert_eq!(record_repair(root, &other, "tail", "letterer")?["round"], 1);
+    Ok(())
+}
+
+#[test]
+fn ledger_invalidation_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let book = root.join("book");
+    let other = root.join("other");
+    compose(root, &book, false, 255)?;
+    compose(root, &other, false, 255)?;
+    decision(root, &book, "editor", "approved")?;
+    decision(root, &other, "editor", "approved")?;
+    let ledger = root.join("jobs/host/ledger.json");
+    fs::create_dir_all(ledger.parent().unwrap())?;
+    write(&ledger, &json!({"jobs":[{"id":"unrelated-work"}]}))?;
+    assert_eq!(publication_status(root, &book)?["status"], "stale");
+    assert_eq!(publication_status(root, &other)?["status"], "stale");
+    assert!(require_publication_approval(root, &book).is_err());
+    assert!(require_publication_approval(root, &other).is_err());
+    decision(root, &book, "editor", "approved")?;
+    let approval = require_publication_approval(root, &book)?;
+    write(
+        &ledger,
+        &json!({"jobs":[{"id":"unrelated-work"},{"id":"new-work"}]}),
+    )?;
+    assert!(approval.check_current().is_err());
+    Ok(())
+}
+
+#[test]
 fn an_empty_finding_never_approves_a_publication() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();

@@ -11,6 +11,8 @@ Keep a copy of the project directory, composition input and external originals b
 
 A resume can report `needs_review` after successful composition. The review decision belongs to the resulting book digest. Collect a fresh independent review when the contents or fingerprint changed.
 
+For a source-linked book, `needs_coverage` with exit status 4 means the selected book needs a current mapping or coverage report, or the coverage check found unresolved material. Read `coverage_error` and use `next_command` after correcting the mapping or source. Request editorial review only when the build reports coverage ready.
+
 If a prior approval loses its evidence file or the stored bytes are damaged, publication needs a new decision. A reviewer can request changes or supply a fresh independent approval. The original reviewer can also resubmit an exact backup of a recorded approval when the book and its dependencies still match. For a damaged dependency manifest, resubmit the exact receipt from a matching approval. The program recomputes the dependency bytes from current verified inputs before restoring the manifest. Restore a damaged review-history revision from a trusted backup before recording decisions.
 
 ## Ambiguous image submission

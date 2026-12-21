@@ -1,11 +1,13 @@
 //! Source-grounded editorial planning with panel-specific approval evidence.
 mod briefs;
 mod files;
+mod scene_report;
 mod schema;
 use super::{SourceIndex, SourceSpan};
 use anyhow::{Context, Result, ensure};
 use briefs::SceneUse;
 use files::{Files, sha};
+pub use scene_report::scene_report;
 use schema::*;
 use serde_json::{Value, json};
 use std::{
@@ -234,7 +236,7 @@ fn panel_report(
     };
     Ok(
         json!({"id":panel.id,"page_id":page,"order":order,"status":status,"dependency_sha256":fingerprint,"issues":problems,"references":refs,
-        "approved_by":approval.filter(|_|status=="approved").map(|a|&a.reviewer),"beat_ids":panel.beat_ids,"flow":panel.flow}),
+        "approved_by":approval.filter(|_|status=="approved").map(|a|&a.reviewer),"beat_ids":panel.beat_ids,"flow":panel.flow,"art_sha256":art}),
     )
 }
 
@@ -243,12 +245,16 @@ fn panel_report(
 pub fn storyboard(index: &SourceIndex, project: &Path, path: &Path) -> Result<Value> {
     let board: Board =
         serde_json::from_slice(&fs::read(path)?).context("Invalid storyboard JSON")?;
+    storyboard_report(index, project, &board)
+}
+
+fn storyboard_report(index: &SourceIndex, project: &Path, board: &Board) -> Result<Value> {
     ensure!(
         board.schema_version == 1 && board.source_digest == index.source_digest,
         "Storyboard version or source digest does not match the imported book"
     );
     let source = Source::new(index)?;
-    definitions(&board, &source)?;
+    definitions(board, &source)?;
     let mut files = Files::new(project)?;
     let mut pages = BTreeSet::new();
     let mut panels = BTreeSet::new();
@@ -268,7 +274,7 @@ pub fn storyboard(index: &SourceIndex, project: &Path, path: &Path) -> Result<Va
                 p.id
             );
             report.push(panel_report(
-                &board,
+                board,
                 &source,
                 &mut files,
                 &page.id,
@@ -315,9 +321,33 @@ pub fn storyboard(index: &SourceIndex, project: &Path, path: &Path) -> Result<Va
         && report
             .iter()
             .all(|p| p["issues"].as_array().is_some_and(Vec::is_empty));
-    let approved = ready && report.iter().all(|p| p["status"] == "approved");
+    // Page turns are reviewed independently, so moving pages does not discard
+    // unchanged panel approvals. The sequence also identifies every handoff.
+    let sequence: Vec<_> = board.pages.iter().map(|page| {
+        json!({"page":page.id,"panels":page.panels.iter().map(|p| (&p.id,&p.flow)).collect::<Vec<_>>()})
+    }).collect();
+    let sequence_sha256 = builder_store::digest(&serde_json::to_vec(&sequence)?);
+    if let Some(approval) = &board.sequence_approval {
+        ensure!(
+            !approval.reviewer.trim().is_empty() && sha(&approval.dependency_sha256),
+            "Invalid page sequence approval"
+        );
+    }
+    let sequence_status = match &board.sequence_approval {
+        Some(a) if a.dependency_sha256 == sequence_sha256 => "approved",
+        Some(_) => "stale",
+        None if board.pages.len() == 1 => "not_required",
+        None => "needs_review",
+    };
+    let approved = ready
+        && report.iter().all(|p| p["status"] == "approved")
+        && board
+            .sequence_approval
+            .as_ref()
+            .is_none_or(|_| sequence_status == "approved");
     Ok(
         json!({"schema_version":1,"source_digest":index.source_digest,"missing_essential_beats":missing_beats,"uncovered_source_span_ids":missing_spans,
-        "pending_pages_without_text":empty_pending,"ready_for_approval":ready,"approved":approved,"panels":report,"reference_briefs":briefs::briefs(&board,by_scene)?}),
+        "pending_pages_without_text":empty_pending,"ready_for_approval":ready,"approved":approved,"panels":report,
+        "sequence_sha256":sequence_sha256,"sequence_status":sequence_status,"reference_briefs":briefs::briefs(board,by_scene)?}),
     )
 }

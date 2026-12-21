@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -49,14 +49,11 @@ impl Files {
             "Storyboard asset escapes the project or is not a file: {name}"
         );
         let file = fs::File::open(resolved)?;
-        let mut data = Vec::new();
         let limit = 512 * 1024 * 1024;
-        file.take(limit + 1).read_to_end(&mut data)?;
-        ensure!(
-            data.len() as u64 <= limit,
-            "Storyboard asset exceeds the input size limit: {name}"
+        let hash = Some(
+            builder_store::digest_reader(file, limit)
+                .with_context(|| format!("Cannot hash storyboard asset: {name}"))?,
         );
-        let hash = Some(builder_store::digest(&data));
         self.cache.insert(name.to_owned(), hash.clone());
         Ok(hash)
     }

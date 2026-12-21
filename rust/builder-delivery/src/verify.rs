@@ -51,12 +51,13 @@ fn load_fonts(snapshot: &Snapshot, map: &Map, fonts: &mut Fonts) -> Result<()> {
                     && fonts[key].bytes == face.bytes(),
                 "Font face or style does not match the declared font file"
             );
-            notices.extend(face.notices().iter().copied());
         }
+        notices.extend(entry.notices().iter().copied());
     }
     for (name, expected) in notices {
+        let actual = fs::read(snapshot.path(&format!("assets/fonts/{name}"))?)?;
         ensure!(
-            fs::read(snapshot.path(&format!("assets/fonts/{name}"))?)? == expected,
+            builder_render::matches_font_notice(name, expected, &actual),
             "Font notice differs from the distributed original: {name}"
         );
     }
@@ -305,6 +306,110 @@ fn reader_language(map: &Map) -> Result<Value> {
     Ok(json!({"status":status,"script_conflicts":conflicts,"missing_evidence":missing_evidence}))
 }
 
+fn check_editable_page(
+    s: &Snapshot,
+    input: &Value,
+    index: usize,
+    p: &ComposedPage,
+    map: &Map,
+) -> Result<()> {
+    let pages = input["pages"]
+        .as_array()
+        .context("Missing editable pages")?;
+    ensure!(
+        input["title"] == s.book.title
+            && input["reading_direction"] == s.book.reading_direction
+            && input["dpi"].as_f64() == Some(s.book.dpi)
+            && input["publication_mode"] == serde_json::to_value(s.book.publication_mode)?
+            && pages.len() == s.book.pages.len(),
+        "Editable book metadata differs from the publication"
+    );
+    let raw = &pages[index];
+    let page: builder_render::PageInput = serde_json::from_value(raw.clone())?;
+    let expected = map.editable_page(p);
+    let actual = serde_json::to_value(&page)?;
+    for key in ["id", "title", "art", "source_pages"] {
+        ensure!(
+            actual[key] == expected[key],
+            "Editable {key} differs for page {}",
+            p.id
+        );
+    }
+    for key in ["source_span_ids", "beat_ids"] {
+        ensure!(
+            raw.get(key).cloned().unwrap_or_else(|| json!([])) == expected[key],
+            "Editable {key} differs for page {}",
+            p.id
+        );
+    }
+    ensure!(
+        page.safe_cuts_y == map.safe_cuts_y,
+        "Reviewed cuts differ from the page map"
+    );
+    ensure!(
+        page.regions.len() == map.regions.len(),
+        "Editable region count differs for page {}",
+        p.id
+    );
+    for (i, (region, mapped)) in page.regions.iter().zip(&map.regions).enumerate() {
+        let entry = &actual["regions"][i];
+        let target = &expected["regions"][i];
+        for key in [
+            "id",
+            "kind",
+            "text",
+            "speaker",
+            "x",
+            "y",
+            "w",
+            "h",
+            "panel_id",
+            "tail_x",
+            "tail_y",
+            "balloon_shape",
+            "effect",
+            "source_pages",
+            "source_span_ids",
+            "beat_ids",
+        ] {
+            ensure!(
+                entry[key] == target[key],
+                "Editable {key} differs in page {} region {}",
+                p.id,
+                region.id
+            );
+        }
+        ensure!(
+            region
+                .font_face
+                .is_none_or(|face| mapped.font_face == Some(face))
+                && region.align.as_deref().unwrap_or("center") == mapped.alignment
+                && region.ink.unwrap_or(19) == mapped.ink,
+            "Editable lettering style differs in page {} region {}",
+            p.id,
+            region.id
+        );
+        let starting = region
+            .font_size
+            .unwrap_or_else(|| (p.width as f32 * 0.027).clamp(16.0, 70.0));
+        let minimum = region
+            .min_font_size
+            .unwrap_or_else(|| (p.width as f32 * 0.016).clamp(11.0, 35.0));
+        // Fitted sizes can be smaller than requested. Historical composers clamped
+        // even explicitly contradictory floors to their chosen starting size.
+        ensure!(
+            starting.is_finite()
+                && minimum.is_finite()
+                && mapped.font_size_px <= starting + 0.001
+                && mapped.font_size_px + 0.001 >= minimum.min(starting),
+            "Editable font bounds differ in page {} region {}",
+            p.id,
+            region.id
+        );
+    }
+    Ok(())
+}
+
 fn check_page(
     s: &Snapshot,
     index: usize,
@@ -314,14 +419,7 @@ fn check_page(
 ) -> Result<(Value, EffectRenderer)> {
     let map = s.map(p)?;
     if let Some(input) = &s.book.composition {
-        let rows = input["pages"][index].get("safe_cuts_y");
-        ensure!(
-            rows.map_or_else(
-                || map.safe_cuts_y.is_empty(),
-                |v| *v == json!(map.safe_cuts_y)
-            ),
-            "Reviewed cuts differ from the page map"
-        );
+        check_editable_page(s, input, index, p, &map)?;
     }
     map.validate_cuts()?;
     let has_effects = map

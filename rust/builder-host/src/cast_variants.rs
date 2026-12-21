@@ -6,6 +6,7 @@ use crate::types::{Intent, Job, State};
 use crate::valid_hash;
 use anyhow::{Context, Result, ensure};
 use image::{ColorType, DynamicImage};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -14,17 +15,70 @@ struct Picture {
     path: String,
     hash: String,
     dimensions: (u32, u32),
-    chroma: bool,
+    chroma: Chroma,
     luma: String,
     color: ColorType,
 }
 
-fn chromatic<T: Copy + Default + PartialEq, const N: usize>(samples: &[T]) -> bool {
-    samples
-        .as_chunks::<N>()
-        .0
-        .iter()
-        .any(|p| (N == 3 || p[N - 1] != T::default()) && (p[0] != p[1] || p[1] != p[2]))
+#[derive(Clone, Default)]
+struct Chroma {
+    first: Option<[usize; 2]>,
+    count: usize,
+    bit_depth: u8,
+}
+
+fn chromatic<T: Copy + Default + PartialEq, const N: usize>(
+    samples: &[T],
+    width: usize,
+    bit_depth: u8,
+) -> Chroma {
+    let mut result = Chroma {
+        bit_depth,
+        ..Chroma::default()
+    };
+    for (index, pixel) in samples.as_chunks::<N>().0.iter().enumerate() {
+        if (N == 3 || pixel[N - 1] != T::default())
+            && (pixel[0] != pixel[1] || pixel[1] != pixel[2])
+        {
+            result.first.get_or_insert([index % width, index / width]);
+            result.count += 1;
+        }
+    }
+    result
+}
+
+fn image_chroma(image: &DynamicImage) -> Chroma {
+    let width = image.width() as usize;
+    match image {
+        DynamicImage::ImageRgb8(i) => chromatic::<_, 3>(i.as_raw(), width, 8),
+        DynamicImage::ImageRgba8(i) => chromatic::<_, 4>(i.as_raw(), width, 8),
+        DynamicImage::ImageRgb16(i) => chromatic::<_, 3>(i.as_raw(), width, 16),
+        DynamicImage::ImageRgba16(i) => chromatic::<_, 4>(i.as_raw(), width, 16),
+        _ => Chroma {
+            bit_depth: (image.color().bits_per_pixel() / u16::from(image.color().channel_count()))
+                as u8,
+            ..Chroma::default()
+        },
+    }
+}
+
+/// Inspect authority input before commissioning its two companion renditions.
+pub fn sheet_chroma(path: &Path) -> Result<Value> {
+    let image = decode_png(&bounded(path, MAX_SHEET_BYTES)?)?;
+    let chroma = image_chroma(&image);
+    let rgb = matches!(
+        image.color(),
+        ColorType::Rgb8 | ColorType::Rgba8 | ColorType::Rgb16 | ColorType::Rgba16
+    );
+    Ok(json!({
+        "width": image.width(), "height": image.height(), "bit_depth": chroma.bit_depth,
+        "first_unequal_visible_rgb_pixel": chroma.first,
+        "unequal_visible_rgb_pixels": chroma.count,
+        "monochrome_authority_allowed": chroma.count == 0,
+        "color_authority_allowed": rgb && chroma.count > 0,
+        "color_authority_requires_achromatic_reason": rgb && chroma.count == 0,
+        "coordinate_origin": "zero_based_top_left"
+    }))
 }
 
 fn persist(root: &Path, bytes: &[u8], hash: &str) -> Result<String> {
@@ -59,13 +113,7 @@ fn picture(
         "Cast rendition digest mismatch for {path}"
     );
     let image = decode_png(&bytes)?;
-    let chroma = match &image {
-        DynamicImage::ImageRgb8(i) => chromatic::<_, 3>(i.as_raw()),
-        DynamicImage::ImageRgba8(i) => chromatic::<_, 4>(i.as_raw()),
-        DynamicImage::ImageRgb16(i) => chromatic::<_, 3>(i.as_raw()),
-        DynamicImage::ImageRgba16(i) => chromatic::<_, 4>(i.as_raw()),
-        _ => false,
-    };
+    let chroma = image_chroma(&image);
     let p = Picture {
         path: persist(root, &bytes, hash)?,
         hash: hash.to_owned(),
@@ -161,7 +209,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
             Authority::Color => {
                 ensure!(
                     v.color.is_none()
-                        && (source.chroma || neutral)
+                        && (source.chroma.count > 0 || neutral)
                         && matches!(
                             source.color,
                             ColorType::Rgb8
@@ -190,8 +238,11 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
             }
             Authority::Monochrome => {
                 ensure!(
-                    !source.chroma,
-                    "Monochrome authority contains visible color"
+                    source.chroma.count == 0,
+                    "Monochrome authority contains {} unequal visible RGB pixels ({}-bit; first at zero-based {:?}). Retain the RGB master as color authority or obtain a genuinely neutral original",
+                    source.chroma.count,
+                    source.chroma.bit_depth,
+                    source.chroma.first.unwrap_or_default()
                 );
                 let c = v
                     .color
@@ -203,7 +254,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                 );
                 let p = picture(root, &c.path, &c.sha256, &mut cache)?;
                 ensure!(
-                    (p.chroma || neutral)
+                    (p.chroma.count > 0 || neutral)
                         && matches!(
                             p.color,
                             ColorType::Rgb8

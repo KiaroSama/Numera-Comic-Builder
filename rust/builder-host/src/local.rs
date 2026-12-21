@@ -28,9 +28,38 @@ struct LocalResponse {
     request_sha256: String,
     handle: String,
     #[serde(default)]
+    attempt: Option<u32>,
+    #[serde(default)]
     original: Option<String>,
     #[serde(default)]
     receipt: Option<ResultReceipt>,
+}
+
+fn validate_reply(reply: &LocalResponse, request_sha: &str, attempt: u32) -> Result<()> {
+    ensure!(
+        reply.request_sha256 == request_sha,
+        "Local service returned a different request digest"
+    );
+    crate::validate_handle(&reply.handle)?;
+    ensure!(
+        reply
+            .attempt
+            .map_or(attempt == 1, |number| number == attempt),
+        "Local service acknowledgement must identify attempt {attempt}"
+    );
+    ensure!(
+        reply.original.is_some() == reply.receipt.is_some(),
+        "An original and its receipt must arrive together"
+    );
+    if let Some(receipt) = &reply.receipt {
+        ensure!(
+            receipt.attempt == attempt
+                && receipt.request_sha256 == request_sha
+                && receipt.evidence == Evidence::LocalServiceReported,
+            "Local service receipt differs from the reserved attempt or request"
+        );
+    }
+    Ok(())
 }
 
 pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
@@ -87,14 +116,7 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
             "Local service did not return success"
         );
         let reply: LocalResponse = r.body_mut().with_config().limit(2 << 20).read_json()?;
-        ensure!(
-            reply.request_sha256 == request.request_sha256,
-            "Local service returned a different request digest"
-        );
-        ensure!(
-            reply.original.is_some() == reply.receipt.is_some(),
-            "An original and its receipt must arrive together"
-        );
+        validate_reply(&reply, &job.request_sha256, job.attempt)?;
         Ok(reply)
     })();
     let reply = match result {
@@ -128,5 +150,34 @@ pub fn submit_local(project: &Path, id: &str, endpoint: &str) -> Result<Value> {
             accept(project, id, tmp.path(), &image)
         }
         _ => serde_json::to_value(saved).context("Could not serialize the submission receipt"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(handle: &str, attempt: Option<u32>) -> Result<LocalResponse> {
+        Ok(serde_json::from_value(
+            json!({"request_sha256":"fixture", "handle":handle, "attempt":attempt}),
+        )?)
+    }
+
+    #[test]
+    fn invalid_local_handle_contract() -> Result<()> {
+        for handle in ["", "  ", "https://local", "\n", &"a".repeat(513)] {
+            assert!(validate_reply(&reply(handle, Some(1))?, "fixture", 1).is_err());
+        }
+        assert!(validate_reply(&reply("opaque", Some(1))?, "fixture", 1).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn bridge_attempt_contract() -> Result<()> {
+        assert!(validate_reply(&reply("legacy", None)?, "fixture", 1).is_ok());
+        assert!(validate_reply(&reply("legacy", None)?, "fixture", 2).is_err());
+        assert!(validate_reply(&reply("old", Some(1))?, "fixture", 2).is_err());
+        assert!(validate_reply(&reply("current", Some(2))?, "fixture", 2).is_ok());
+        Ok(())
     }
 }

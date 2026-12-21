@@ -166,7 +166,12 @@ impl Hardware {
             info: details(adapter),
         })
     }
-    pub fn count(&mut self, tile: &[Pixel]) -> Result<Counts> {
+    fn submit_count(
+        &mut self,
+        tile: &[Pixel],
+        output: &Buffer,
+        offset: u64,
+    ) -> Result<wgpu::SubmissionIndex> {
         let n = u32::try_from(tile.len())?;
         ensure!(n > 0 && tile.len() <= TILE_PIXELS, "Bad compute tile size");
         let input = &mut self.staging;
@@ -198,10 +203,15 @@ impl Hardware {
                 pass.set_bind_group(0, &self.group, &[]);
                 pass.dispatch_workgroups(n.div_ceil(64), 1, 1);
             }
-            encoder.copy_buffer_to_buffer(&self.counts, 0, &self.readback, 0, COUNTER_BYTES);
+            encoder.copy_buffer_to_buffer(&self.counts, 0, output, offset, COUNTER_BYTES);
             self.queue.submit([encoder.finish()])
         })?
         .context("GPU comparison was not submitted")?;
+        Ok(submission)
+    }
+    pub fn count(&mut self, tile: &[Pixel]) -> Result<Counts> {
+        let n = u32::try_from(tile.len())?;
+        let submission = self.submit_count(tile, &self.readback.clone(), 0)?;
         let slice = self.readback.slice(..);
         let (tx, rx) = mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -235,5 +245,94 @@ impl Hardware {
         };
         self.readback.unmap();
         Ok(result)
+    }
+}
+
+// Exercise a bounded readback alternative without enabling it for user books.
+#[cfg(test)]
+mod experiments {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn hardware_readback_batches_preserve_tile_order() -> Result<()> {
+        let sizes = [TILE_PIXELS, TILE_PIXELS, 129, TILE_PIXELS, 3];
+        let tiles: Vec<Vec<Pixel>> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &length)| {
+                (0..length)
+                    .map(|j| Pixel::new(&[0], &[u8::from(j == length - 1)], i % 2 == 0))
+                    .collect()
+            })
+            .collect();
+        let expected: Vec<_> = tiles
+            .iter()
+            .map(|tile| {
+                let c = crate::cpu_count(tile);
+                [c.changed, c.outside, c.first.unwrap_or(u32::MAX), c.covered]
+            })
+            .collect();
+        assert_eq!(expected[1], [1, 1, TILE_PIXELS as u32 - 1, 0]);
+        assert_eq!(expected[4], [1, 0, u32::MAX, 3]);
+        if std::env::var("NUMERA_TEST_GPU").as_deref() != Ok("1") {
+            return Ok(());
+        }
+        let mut gpu = Hardware::open()?;
+        let counters = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Batch comparison fixture"),
+            size: 4 * COUNTER_BYTES,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        for group_size in [1usize, 4] {
+            let mut samples = Vec::new();
+            for round in 0..22 {
+                let started = Instant::now();
+                let mut actual = Vec::new();
+                for chunk in tiles.chunks(group_size) {
+                    let mut last = None;
+                    for (index, tile) in chunk.iter().enumerate() {
+                        last = Some(gpu.submit_count(
+                            tile,
+                            &counters,
+                            COUNTER_BYTES * index as u64,
+                        )?);
+                    }
+                    let slice = counters.slice(..COUNTER_BYTES * chunk.len() as u64);
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    slice.map_async(wgpu::MapMode::Read, move |r| {
+                        let _ = tx.send(r);
+                    });
+                    gpu.device.poll(wgpu::PollType::Wait {
+                        submission_index: last,
+                        timeout: Some(WAIT),
+                    })?;
+                    rx.recv_timeout(WAIT)??;
+                    {
+                        let bytes = slice.get_mapped_range()?;
+                        for row in bytes.as_chunks::<16>().0 {
+                            let raw: &[[u8; 4]; 4] = row.as_chunks::<4>().0.try_into()?;
+                            actual.push(raw.map(u32::from_le_bytes));
+                        }
+                    }
+                    counters.unmap();
+                }
+                assert_eq!(actual, expected);
+                if round >= 2 {
+                    samples.push(started.elapsed().as_micros());
+                }
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "batch={group_size} tiles={} waits={} input_bytes={TILE_BYTES} readback_bytes={} p50_us={} p95_us={}",
+                tiles.len(),
+                tiles.len().div_ceil(group_size),
+                group_size * 16,
+                samples[9],
+                samples[18]
+            );
+        }
+        Ok(())
     }
 }

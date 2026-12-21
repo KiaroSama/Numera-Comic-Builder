@@ -11,6 +11,6 @@
 | PDF and scale | PDF vector and Form illustration candidates still need human review. The importer does not render their preview. The writer handles a page at a time, but large source dimensions can require substantial memory. MAX retains uncompressed image samples and produces large files. Resource ceilings, disk-full behavior and cancellation timing need workload-specific evidence. |
 | GPU | Optional hardware acceleration applies to exact pair comparison. Device discovery or a successful CPU result does not establish a successful hardware run or a faster book build. |
 | Review | A receipt records a named reviewer, exact dependencies and any active repair lineage. Reviewers declare their identities. A human still decides whether the repair addresses the issue. |
-| Portability | Native host installation, hardware coverage and signed distribution are separate from a passing source test. Check the host matrix and the actual workflow for the release in use. |
+| Portability | Native host installation, hardware coverage and signed distribution are separate from a passing source test. Check the [dated host discovery evidence](plugin-compatibility.md#discovery-evidence), loaded skill paths and exact release workflow. Static manifest checks do not establish runtime discovery. |
 
 [Acceptance register](requirements.md) · [Plugin compatibility](plugin-compatibility.md) · [Verification](verification.md)

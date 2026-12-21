@@ -13,6 +13,8 @@ numera-comic-builder --project /absolute/path/to/book --json jobs list
 
 Check the exit status and read stderr separately. An invalid command line can write plain text to stderr and leave stdout empty. `verify` uses exit status 5 for inconsistent book content and 6 for a file I/O failure. `build` and `resume` can return a JSON review result with exit status 4 when a current editorial approval is pending. Run `numera-comic-builder --help` for all commands or add `--help` to a command for its arguments.
 
+Use `inspect --book book/proof` to read a custom composed output, and `storage-report` for a read-only inventory of the project's retained files.
+
 To connect an MCP client that uses the `mcpServers` format, save the following entry in its configuration. Replace both paths with the absolute paths on the machine that runs the client. On Windows, use the `.exe` and escape any backslashes in JSON.
 
 ```json
@@ -27,6 +29,10 @@ To connect an MCP client that uses the `mcpServers` format, save the following e
 ```
 
 The stdio connection offers four read-only tools by default. Use `doctor` for capabilities, `inspect` for project state, `verify` for the composed book and `prepare_export` to preview a filename, edition and quality. To enable `export`, append `"--export-root", "exports"` to `args` after creating that directory within the selected project. Use the CLI and the installed skills to import sources, edit the project, and manage image jobs. Ask the human to approve the current cast packet before starting story artwork. [Installed skills](../README.md#choose-an-agent-skill)
+
+An MCP export name uses a stem of 1–96 ASCII letters, digits, hyphens or underscores and one lowercase extension (`.pdf`, `.cbz`, `.epub`, `.zip`, or `.png`). Separators, extra dots and reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case) are rejected. Export webtoon bundles through the CLI. The preview reports eligible requests, a disabled export route, name collisions, pending approval or an incompatible format. It creates no files. Actual export checks permission, approval and filename availability again.
+
+MCP accepts newline-delimited input messages of up to 1 MiB. The result limit is 1 MiB of UTF-8 tool text before the JSON-RPC envelope adds its own escapes. Oversized results return a short tool error and the session stays open.
 
 ## Import and adapt
 
@@ -139,6 +145,8 @@ numera-comic-builder --project book --json cast approval-packet --scope book/cas
 
 Show the actual six-view files in the packet, the source references, the appearance states and which details were reconstructed. Ask the human to approve or reject that exact packet. The internal cast reviewer checks the images before this step. The human decides whether the comic may use them. Wait for an explicit answer before preparing any story page or panel, including an establishing page with no people.
 
+To prepare an offline gallery of the exact packet, run `numera-comic-builder --project book cast gallery --scope book/cast-scope.json --output cast-gallery.html` with the same scope used for approval. A saved approval packet can also be supplied through `--scope`. The output is relative to the project and must stay inside it. The gallery embeds the verified renditions and packet digest for human review. Record the human decision separately.
+
 Record an actual human answer with `cast human-approve --receipt FILE`. The receipt repeats the scope fields and supplies the returned `packet_sha256`, the actual `human_id`, `decision` (`approve` or `reject`) and `evidence` from the human's response. Reissue the packet and ask again if the source, selected state or any sheet in it changes. Keep the sources and response private.
 
 ## Plan image requests against the host's capacity
@@ -182,7 +190,7 @@ numera-comic-builder --project book jobs list
 
 Preflight reports the selected mode, capacity, plan ID, parts and requests. Preparation persists the plan and jobs. The built-in host route carries up to five distinct images per request. Supply a lower cap if the active route supports fewer. Each verified image occupies one slot even when multiple roles use the same bytes. The UTF-8 limit includes the constraints, style and cast or layout instructions in the final prompt. When the whole-page references exceed capacity or the combined drawing prompt exceeds 64,000 UTF-8 bytes, the planner tries separate panel requests. Each panel keeps its full drawing prompt and ordered references. Each request must fit the prompt, route and budget limits. A page-wide crop or a planned panel edge can require one original for the whole page. If a single panel exceeds the limit, use the diagnostic to revise that panel's prompt or staging. If an updated planner would split a saved plan differently, assemble any output you need from its accepted originals before preparing a higher page revision with new job IDs. Preparing that revision supersedes the earlier plan for assembly. Its accepted original images remain in the project.
 
-Set `base.preserve_color: true` on the cover and other color pages. Write a color prompt for those jobs. The planner forwards the matching approved color references and native assembly retains RGB. For a standalone `layout` plan, set `preserve_color: true` on the corresponding page. Default pages use grayscale. Use the same color description for art combined into a color page. Native layout composites transparency onto the paper and archives the original files. For PDF delivery, use untagged RGB, sRGB or an RGB ICC profile. PNGs with only custom gamma or chromaticity tags need explicit color normalization before PDF export.
+Set `base.preserve_color: true` on the cover and other color pages. Write a color prompt for those jobs. The planner forwards the matching approved color references and native assembly retains RGB. For a standalone `layout` plan, set `preserve_color: true` on the corresponding page. Default pages use grayscale. Use the same color description for art combined into a color page. RGB layout composites translucent artwork onto the selected page background. Native monochrome layout converts color to grayscale intensity and composites that intensity onto white, retaining the highest source sample precision, even when the selected page background is nonwhite. Both archive the original files. For PDF delivery, use untagged RGB, sRGB or an RGB ICC profile. PNGs with only custom gamma or chromaticity tags need explicit color normalization before PDF export.
 
 ## Generate, reconcile and accept original images
 
@@ -233,12 +241,14 @@ numera-comic-builder --project book verify
 For an imported source, place the ordered adaptation mapping at `book/book/plans/story.json`. Include the current `source_digest` and the same page IDs, source page numbers and retained span IDs as the composed book. Create the plans directory before writing these files. Generate the coverage report from that exact plan.
 
 ```sh
-numera-comic-builder --project book --json plan --manifest book/book/plans/story.json > book/book/plans/coverage.json
+numera-comic-builder --project book --json plan --manifest book/book/plans/story.json
 ```
 
-Run `review` again after writing coverage or changing any approved supplement. A source-free composition follows the same editorial approval process without a source coverage file. Record `repair --finding ID --worker ID` before changing an edition. Another person must review its replacement.
+Save the JSON output to `book/book/plans/coverage.json` only after the command succeeds. Redirecting directly to an existing report can erase it before the audit starts.
 
-Copy the current `book_digest` and `dependency_sha256` from `review` into the review file. Submit a receipt with the same `reviewer` and an `observations` array containing specific findings. Verify the paired editions and visually check each page before recording approval.
+Run `review` after writing coverage and resolving pending regions and unmapped source text. A source-free composition follows the same editorial approval process without source plan files. If using `--out book/proof`, write both files under `book/proof/plans/` and pass `--book book/proof` to verify, review and export. Build or resume with incomplete coverage returns `needs_coverage` and exit status 4, with the selected book, reason and next command. Record `repair --finding ID --worker ID` before changing an edition. Another person must review its replacement. Changes to approved supplements need a fresh review.
+
+Copy the current `book_digest` and `dependency_sha256` from `review` into the review file once `coverage_ready` is true. Submit a receipt with the same `reviewer` and an `observations` array of specific nonblank strings or objects with a nonblank `note` or `observation` string. Verify the paired editions and visually check each page before recording approval.
 
 ```sh
 numera-comic-builder --project book review
@@ -248,7 +258,9 @@ numera-comic-builder --project book export --edition clean --quality lossless --
 numera-comic-builder --project book export --kind editable --output delivery/editable.zip
 ```
 
-Choose `--quality max` for uncompressed PDF image samples. For PDF, CBZ and EPUB, choose the file extension and omit `--kind`. The three ZIP bundle kinds are `editable`, `png` and `webtoon`.
+Choose `--quality max` for uncompressed PDF image samples. Quality controls PDF image encoding. PDF, CBZ, EPUB and single-page PNG deliver just the selected edition. A plain ZIP or `--kind png` contains both editions, the native editable composition, text maps, fonts and any retained supplementary files. `--kind editable` shares the same native editable evidence. A webtoon ZIP contains both editions and slice-local text maps, without the native editable composition or bundled fonts. Check the export's `disclosure` before distribution. All three bundle kinds require a `.zip` output. Use PDF, CBZ or EPUB when sharing a selected reader edition.
+
+An editable composition can include an `editor_metadata` object at book, page, region and effect level with string `note` or `label` and a string array `tags`. Unknown fields are omitted. These notes are editable evidence and can travel with the native ZIP bundles.
 
 ### Split a tall page for webtoon readers
 

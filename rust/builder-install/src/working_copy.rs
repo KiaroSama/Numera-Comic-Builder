@@ -163,7 +163,7 @@ impl WorkingCopy {
     }
 }
 
-pub(crate) fn move_without_replacing(from: &Path, to: &Path) -> Result<()> {
+pub fn move_without_replacing(from: &Path, to: &Path) -> Result<()> {
     #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};

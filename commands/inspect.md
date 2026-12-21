@@ -7,3 +7,5 @@ Read the book status and its source, image and review evidence. Follow the canon
 ```text
 bin/numera-comic-builder --project BOOK inspect
 ```
+
+For a custom composed output directory, run `bin/numera-comic-builder --project BOOK inspect --book BOOK/proof`.

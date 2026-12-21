@@ -198,6 +198,20 @@ pub(crate) fn effective_prompt(
     l: &Ledger,
     root: &Path,
 ) -> Result<(String, Option<Value>)> {
+    effective_prompt_with_checks(
+        r,
+        l,
+        root,
+        &mut crate::human_review::Verification::default(),
+    )
+}
+
+pub(crate) fn effective_prompt_with_checks(
+    r: &RenderJobRequest,
+    l: &Ledger,
+    root: &Path,
+    checks: &mut crate::human_review::Verification,
+) -> Result<(String, Option<Value>)> {
     let selected = r.style_preset.as_deref().map(style).transpose()?;
     let mut prompt = if let Some(s) = &selected {
         let template = s["positive_template"]
@@ -213,7 +227,9 @@ pub(crate) fn effective_prompt(
     } else {
         r.prompt.clone()
     };
-    prompt.push_str(&crate::cast_gate::instructions(r, l, root)?);
+    prompt.push_str(&crate::cast_gate::instructions_with_checks(
+        r, l, root, checks,
+    )?);
     for constraint in &r.constraints {
         prompt.push('\n');
         prompt.push_str(constraint);

@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::NamedTempFile;
 
+pub(crate) const MAX_LEDGER_BYTES: usize = 128 << 20;
+
 pub(crate) fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -76,6 +78,15 @@ pub(crate) fn json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn save_ledger(path: &Path, ledger: &Ledger, limit: usize) -> Result<()> {
+    let data = json_bytes(ledger)?;
+    ensure!(
+        data.len() <= limit,
+        "Host ledger would exceed its {limit}-byte limit; preserve the existing ledger and its evidence before planning additional work"
+    );
+    write_atomic(path, &data)
+}
+
 pub(crate) fn project_dir(project: &Path) -> Result<(PathBuf, PathBuf)> {
     let root = project
         .canonicalize()
@@ -113,13 +124,31 @@ pub(crate) fn update_ledger<T>(
     let path = dir.join("ledger.json");
     ensure!(!path.is_symlink(), "Invalid ledger path");
     let mut ledger = if path.exists() {
-        serde_json::from_slice(&bounded(&path, 128 << 20)?)?
+        serde_json::from_slice(&bounded(&path, MAX_LEDGER_BYTES)?)?
     } else {
         Ledger::default()
     };
     let (value, modify) = op(&mut ledger, &root, &dir)?;
     if modify {
-        write_atomic(&path, &json_bytes(&ledger)?)?;
+        save_ledger(&path, &ledger, MAX_LEDGER_BYTES)?;
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ledger_ceiling_contract() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("ledger.json");
+        let ledger = Ledger::default();
+        let bytes = json_bytes(&ledger)?;
+        save_ledger(&path, &ledger, bytes.len())?;
+        let _: Ledger = serde_json::from_slice(&bounded(&path, bytes.len())?)?;
+        assert!(save_ledger(&path, &ledger, bytes.len() - 1).is_err());
+        assert_eq!(bounded(&path, bytes.len())?, bytes);
+        Ok(())
+    }
 }
