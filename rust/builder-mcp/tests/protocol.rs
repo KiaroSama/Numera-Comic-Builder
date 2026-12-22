@@ -152,6 +152,88 @@ fn mcp_preview_contract() -> Result<()> {
 
 #[cfg(any(target_os = "linux", windows))]
 #[test]
+fn preview_rejects_a_destination_that_cannot_receive_publications() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    preview_fixture(root, 1)?;
+    fs::create_dir(root.join("book/plans"))?;
+    let _approval = support::approve(root, &root.join("book"))?;
+    let allowed = Some(Path::new("exports"));
+    assert_eq!(
+        preview(root, allowed, "reader.png")?["eligibility"],
+        "ready"
+    );
+
+    let mut messages = hello();
+    messages.push(tool(2, "prepare_export", json!({"filename":"reader.png"})));
+    messages.push(tool(3, "export", json!({"filename":"reader.png"})));
+    let replies = run(root, Some(Path::new("book/plans")), &messages)?;
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
+    assert!(
+        replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot publish an export over a book asset")
+    );
+    assert!(!root.join("book/plans/reader.png").exists());
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn preview_rejects_pdf_when_approved_page_color_requires_normalization() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    preview_fixture(root, 1)?;
+    let bound = Some(Path::new("exports"));
+    drop(support::approve(root, &root.join("book"))?);
+    assert_eq!(preview(root, bound, "reader.pdf")?["eligibility"], "ready");
+    let art = root.join("art.png");
+    let mut png = fs::read(&art)?;
+    assert_eq!(&png[12..16], b"IHDR");
+    // Insert the gAMA chunk for gamma 51000, including its CRC, after IHDR.
+    png.splice(
+        33..33,
+        *b"\x00\x00\x00\x04gAMA\x00\x00\xc7\x38\x27\x9c\x99\x5a",
+    );
+    fs::write(&art, png)?;
+    builder_render::compose(&root.join("compose.json"), &root.join("book"))?;
+    let approval = support::approve(root, &root.join("book"))?;
+    let page = &approval.book_index().pages[0];
+    let raster = builder_render::raster::Raster::load(&approval.book().join(&page.lettered))?;
+    assert_eq!(
+        raster.info.gama_chunk.map(|gamma| gamma.into_scaled()),
+        Some(51000)
+    );
+    drop(approval);
+
+    let mut messages = hello();
+    messages.push(tool(2, "export", json!({"filename":"reader.pdf"})));
+    let replies = run(root, bound, &messages)?;
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert!(
+        replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("explicit color normalization")
+    );
+
+    let pdf = preview(root, bound, "reader.pdf")?;
+    assert_eq!(pdf["eligibility"], "incompatible_format", "{pdf}");
+    assert!(
+        pdf["reason"]
+            .as_str()
+            .unwrap()
+            .contains("explicit color normalization")
+    );
+    assert_eq!(preview(root, bound, "reader.png")?["eligibility"], "ready");
+    assert!(fs::read_dir(root.join("exports"))?.next().is_none());
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
 fn mcp_filenames_contract() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();

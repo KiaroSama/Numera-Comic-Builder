@@ -25,7 +25,7 @@ Numera Comic Builder runs as a portable Rust CLI. The host reads the indexed sto
 5. Supply a composition manifest linking approved art and editable lettering regions. The compositor constructs the clean image, applies the text layer, and writes the lettered image and maps. Each book index names the exact revision of each page.
 6. Verify the published pair, then visually check continuity, source fidelity, reading order and legibility. Recording review evidence binds that decision to the book digest. Export the approved edition and retain its index and receipts.
 
-The critical trust boundary is the generation service. A requested route, a host-reported model ID and an independently verified provider response are different kinds of evidence. Image bytes establish what was delivered. An original receipt and upstream service metadata establish who produced it. [Job exchange types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-host/src/types.rs)
+The critical trust boundary is the generation service. A requested route, a host-reported model ID and an independently verified provider response are different kinds of evidence. Image bytes establish what was delivered. An original receipt and upstream service metadata establish who produced it. [Job exchange types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-host/src/types.rs)
 
 Rendering and export work without a network service once local inputs exist. The renderer is CPU based. Optional GPU verification reports its selected backend, tile counts and fallback reason. Exported pages preserve their original order even when the reading direction is right-to-left. [Project format](project-format.md)
 

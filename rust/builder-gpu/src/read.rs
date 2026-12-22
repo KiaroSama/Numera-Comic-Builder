@@ -65,14 +65,43 @@ fn stride(info: &Info<'_>) -> usize {
         }
 }
 
+fn valid_srgb_fallback(info: &Info<'_>) -> bool {
+    let Some(expected) = info.chromaticities() else {
+        return false;
+    };
+    info.icc_profile.is_none()
+        && [info.gama_chunk, info.source_gamma]
+            .into_iter()
+            .flatten()
+            .all(|gamma| Some(gamma) == info.gamma())
+        && [info.chrm_chunk, info.source_chromaticities]
+            .into_iter()
+            .flatten()
+            .all(|primaries| {
+                primaries
+                    .to_be_bytes()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(expected.to_be_bytes().as_chunks::<4>().0)
+                    .all(|(a, b)| u32::from_be_bytes(*a).abs_diff(u32::from_be_bytes(*b)) <= 1)
+            })
+}
+
 fn comparable(a: &Info<'_>, b: &Info<'_>) -> bool {
     a.bit_depth == b.bit_depth
         && a.color_type == b.color_type
         && a.sbit == b.sbit
         && a.trns == b.trns
         && a.srgb == b.srgb
-        && a.source_gamma == b.source_gamma
-        && a.source_chromaticities == b.source_chromaticities
+        && if a.srgb.is_some() {
+            valid_srgb_fallback(a) && valid_srgb_fallback(b)
+        } else {
+            a.source_gamma == b.source_gamma
+                && a.source_chromaticities == b.source_chromaticities
+                && a.gama_chunk == b.gama_chunk
+                && a.chrm_chunk == b.chrm_chunk
+        }
         && a.icc_profile == b.icc_profile
         && a.coding_independent_code_points == b.coding_independent_code_points
         && a.mastering_display_color_volume == b.mastering_display_color_volume

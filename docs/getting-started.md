@@ -32,6 +32,8 @@ The stdio connection offers four read-only tools by default. Use `doctor` for ca
 
 An MCP export name uses a stem of 1–96 ASCII letters, digits, hyphens or underscores and one lowercase extension (`.pdf`, `.cbz`, `.epub`, `.zip`, or `.png`). Separators, extra dots and reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case) are rejected. Export webtoon bundles through the CLI. The preview reports eligible requests, a disabled export route, name collisions, pending approval or an incompatible format. It creates no files. Actual export checks permission, approval and filename availability again.
 
+Use a separate export directory. A path inside the book's reserved working files, such as `book/plans/`, fails the destination check during both preview and export. If the preview reports that error, change the configured export root before retrying.
+
 MCP accepts newline-delimited input messages of up to 1 MiB. The result limit is 1 MiB of UTF-8 tool text before the JSON-RPC envelope adds its own escapes. Oversized results return a short tool error and the session stays open.
 
 ## Import and adapt

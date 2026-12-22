@@ -284,6 +284,7 @@ impl Archive {
             prefix,
             marker,
             modern_lettering: map.lettering_version == Some(2),
+            pixel_hash_version: map.pixel_hash_version,
             hashes: &self.packet.asset_sha256,
         }))
     }
@@ -299,6 +300,7 @@ pub(crate) struct ArchivedPage<'a> {
     pub dir: Directory,
     pub marker: Option<EffectRenderer>,
     pub modern_lettering: bool,
+    pub pixel_hash_version: raster::PixelHashVersion,
     prefix: String,
     hashes: &'a BTreeMap<String, String>,
 }

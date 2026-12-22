@@ -78,6 +78,11 @@ impl Output {
         }
     }
 
+    pub fn validate_destination(&self, book: &Path, filename: &str) -> Result<()> {
+        builder_delivery::publication_path(book, &self.anchor.join(filename))?;
+        Ok(())
+    }
+
     pub fn publish(
         &self,
         approval: &builder_delivery::PublicationApproval,

@@ -123,6 +123,44 @@ fn receipt_conflict_contract() -> Result<()> {
     assert_eq!(fs::read(ledger)?, before);
     Ok(())
 }
+
+#[test]
+fn completed_receipt_restores_original_after_reference_changes() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let reference = root.join("reference.png");
+    image::GrayImage::new(2, 3).save(&reference)?;
+    let reference_hash = hex::encode(Sha256::digest(fs::read(&reference)?));
+    let mut req = request()?;
+    req["references"] = json!([{"role":"identity","path":"reference.png","sha256":reference_hash}]);
+    req["capabilities"] = json!({"evidence":"Fixture route accepts one reference","reference_inputs":"supported","max_references":1});
+    let job = prepare(root, &put(root, "request.json", &req)?)?;
+    let (original, digest) = image(root)?;
+    let mut completed = receipt(&job["request_sha256"], &digest);
+    completed["reference_sha256"] = json!([reference_hash]);
+    let path = put(root, "receipt.json", &completed)?;
+    let result = accept(root, "courtyard-001", &path, &original)?;
+
+    req["job_id"] = json!("unaccepted");
+    req["page"] = json!("other-page");
+    let pending = prepare(root, &put(root, "unaccepted.json", &req)?)?;
+    let mut pending_receipt = receipt(&pending["request_sha256"], &digest);
+    pending_receipt["reference_sha256"] = json!([reference_hash]);
+    let pending_path = put(root, "unaccepted-receipt.json", &pending_receipt)?;
+
+    let ledger = root.join("jobs/host/ledger.json");
+    let before = fs::read(&ledger)?;
+    let retained = root.join(format!("assets/host-originals/{digest}.png"));
+    fs::remove_file(&retained)?;
+    image::GrayImage::from_pixel(2, 3, image::Luma([9])).save(&reference)?;
+    assert!(accept(root, "unaccepted", &pending_path, &original).is_err());
+    assert!(!retained.exists());
+    assert_eq!(accept(root, "courtyard-001", &path, &original)?, result);
+    assert_eq!(fs::read(&retained)?, fs::read(original)?);
+    assert_eq!(fs::read(ledger)?, before);
+    Ok(())
+}
+
 #[test]
 fn unverified_reference_capacity_and_superseded_receipts_are_rejected() -> Result<()> {
     let d = tempdir()?;

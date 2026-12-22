@@ -18,6 +18,10 @@ A project directory holds private source material, working decisions and generat
 
 Stage a book from a row-and-panel layout with `layout --plan FILE`. Its returned composition can then be edited directly. [Complete layout and job examples](getting-started.md)
 
+## Reading FB2 locators
+
+An FB2 element's `byte_range` addresses the decoded XML in UTF-8, after removal of the byte-order mark. It includes the opening tag and ends just after the closing tag. Decode the source first, then take the half-open byte range. Applying those offsets directly to a UTF-16 file selects the wrong text. The original file in `sources/originals/` retains its encoding and exact bytes.
+
 ## Composition input
 
 The asset paths are relative to the composition manifest. Page IDs and region IDs use ASCII letters, digits, hyphens or underscores. The order of the pages and regions determines the publication and lettering order. Bounds are in native source pixels. A minimal composition using a supplied text-free PNG looks like this.
@@ -42,7 +46,7 @@ The asset paths are relative to the composition manifest. Page IDs and region ID
 }
 ```
 
-Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-render/src/lib.rs) · [Effect types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.1/rust/builder-render/src/effects.rs)
+Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-render/src/lib.rs) · [Effect types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-render/src/effects.rs)
 
 Select a manga face per region with `font_face`. Available choices include `comic_neue_regular`, `comic_neue_bold`, `comic_neue_bold_italic`, `bangers_regular` and `kalam_bold`. Set `balloon_shape: "oval"` to fit a framed region inside an ellipse. The option works in normalized layout plans and in native-pixel compositions. The JSON text map and editable composition preserve the explicit choice. An on-art region such as `sfx` or `on_art_text` has no shell.
 
@@ -59,6 +63,14 @@ Select a manga face per region with `font_face`. Available choices include `comi
 | `manifest.json`, `index-entry.json` | Edition and map fingerprints, dimensions, pixel characteristics and the index record for the revision. |
 
 Map coordinates start at the upper-left pixel and increase rightward and downward. The declared region `bounds_px` describes the layout rectangle. The ink's `raster_support_px` records `x`, `y`, `width` and `height` after effects. Its right and bottom edges are exclusive. It can extend beyond the layout rectangle. Font assets and their license are under `assets/fonts/` in the composed book.
+
+### Color evidence for page revisions
+
+Starting in 2.2, a newly rendered page records `pixel_hash_version: 2` in its text map. Both edition hashes cover the pixel samples and their color interpretation. In particular, two PNGs with identical gray samples and different gamma values can look different. The renderer preserves explicit gamma and chromaticity when writing a new grayscale page. Verification checks the rendered page and the decoded PNG against the recorded evidence.
+
+An unmarked page uses its original hash rules. Reopening an existing revision or restoring an unchanged editable archive keeps its old identity and files. A book can contain both earlier and new revisions. Webtoon exports carry the version for each new slice in `webtoon.json` and its local text map. A slice from a historical page remains unmarked.
+
+To create a new rendering from an old input without disturbing an approved book, compose the source in a separate output directory and review the result there. Editing a version marker by hand invalidates the evidence.
 
 ### Final publication evidence
 

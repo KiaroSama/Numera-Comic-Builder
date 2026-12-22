@@ -92,6 +92,73 @@ fn coverage_is_an_implication_and_shape_and_sample_type_are_checked() -> Result<
 }
 
 #[test]
+fn page_comparison_rejects_different_gamma_and_chromaticities() -> Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("clean.png");
+    let b = dir.path().join("lettered.png");
+    let m = dir.path().join("mask.png");
+    let primaries =
+        png::SourceChromaticities::new((0.31, 0.33), (0.64, 0.34), (0.28, 0.59), (0.13, 0.08));
+    let other_primaries =
+        png::SourceChromaticities::new((0.31, 0.33), (0.63, 0.34), (0.28, 0.59), (0.13, 0.08));
+    let write = |path: &Path, gamma, chromaticities| -> Result<()> {
+        let mut enc = png::Encoder::new(File::create(path)?, 1, 1);
+        enc.set_color(ColorType::Rgb);
+        enc.set_source_gamma(png::ScaledFloat::from_scaled(gamma));
+        enc.set_source_chromaticities(chromaticities);
+        let mut writer = enc.write_header()?;
+        writer.write_image_data(&[40, 80, 120])?;
+        writer.finish()?;
+        Ok(())
+    };
+    png(&m, 1, 1, ColorType::Grayscale, BitDepth::Eight, &[0])?;
+    write(&a, 51000, primaries)?;
+    write(&b, 51000, primaries)?;
+    assert_eq!(check_page(&a, &b, &m, "cpu")?["valid"], true);
+    for (gamma, chromaticities) in [(50000, primaries), (51000, other_primaries)] {
+        write(&b, gamma, chromaticities)?;
+        // The pair is rejected before device selection, including strict GPU mode.
+        for device in ["cpu", "auto", "gpu"] {
+            let error = check_page(&a, &b, &m, device)
+                .expect_err("Different color interpretations cannot form a matched page pair");
+            assert!(error.to_string().contains("color profile"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn page_comparison_accepts_equivalent_srgb_compatibility_chunks() -> Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("clean.png");
+    let b = dir.path().join("lettered.png");
+    let m = dir.path().join("mask.png");
+    for (path, use_fallback) in [(&a, false), (&b, true)] {
+        let mut info = png::Info::with_size(1, 1);
+        info.color_type = ColorType::Rgb;
+        info.srgb = Some(png::SrgbRenderingIntent::Perceptual);
+        if use_fallback {
+            info.source_gamma = info.gamma();
+            info.source_chromaticities = info.chromaticities();
+        }
+        let mut writer = png::Encoder::with_info(File::create(path)?, info)?.write_header()?;
+        writer.write_image_data(&[40, 80, 120])?;
+        writer.finish()?;
+    }
+    png(&m, 1, 1, ColorType::Grayscale, BitDepth::Eight, &[0])?;
+    assert_eq!(check_page(&a, &b, &m, "cpu")?["valid"], true);
+    let mut info = png::Info::with_size(1, 1);
+    info.color_type = ColorType::Rgb;
+    info.srgb = Some(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = png::Encoder::with_info(File::create(&b)?, info)?.write_header()?;
+    writer.write_chunk(png::chunk::gAMA, &51000u32.to_be_bytes())?;
+    writer.write_image_data(&[40, 80, 120])?;
+    writer.finish()?;
+    assert!(check_page(&a, &b, &m, "cpu").is_err());
+    Ok(())
+}
+
+#[test]
 fn kernel_is_valid_wgsl() -> Result<()> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let source = include_str!("../src/verify.wgsl");

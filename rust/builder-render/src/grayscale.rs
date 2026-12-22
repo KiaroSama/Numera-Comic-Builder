@@ -38,8 +38,8 @@ pub fn grayscale_reference_png(rgb_png: &[u8]) -> Result<Vec<u8>> {
     // A color ICC profile cannot be assigned to a grayscale PNG. Explicit transfer and
     // physical-pixel metadata continue to describe the derived samples.
     info.srgb = image.info.srgb;
-    info.source_gamma = image.info.source_gamma;
-    info.gama_chunk = image.info.gama_chunk;
+    // The decoder records the encoded gAMA chunk separately from the encoder field.
+    info.source_gamma = image.info.source_gamma.or(image.info.gama_chunk);
     info.pixel_dims = image.info.pixel_dims;
     let step = image.bytes_per_sample();
     let stride = image.channels() * step;

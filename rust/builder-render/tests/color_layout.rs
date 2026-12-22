@@ -1,7 +1,7 @@
 use anyhow::Result;
 use builder_render::{
     assemble_page_assets, prepare_layout,
-    raster::{Raster, file_sha},
+    raster::{PixelHashVersion, Raster, file_sha},
 };
 use png::{BitDepth, ColorType, Info, SrgbRenderingIntent};
 use serde_json::{Value, json};
@@ -156,6 +156,193 @@ fn actual_gamma_and_primaries_survive_rgb_assembly_and_png_roundtrip() -> Result
         assert_eq!(copy.info.chrm_chunk, Some(primaries));
         assert_eq!(copy.pixels, source.pixels);
     }
+    Ok(())
+}
+
+#[test]
+fn grayscale_reference_retains_source_transfer_gamma() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let mut info = rgb_info(1, ColorType::Rgba, BitDepth::Eight);
+    info.srgb = None;
+    let gamma = png::ScaledFloat::from_scaled(51000);
+    info.source_gamma = Some(gamma);
+    fixture(root, "source.png", info, &[120, 120, 120, 0])?;
+    let original = fs::read(root.join("source.png"))?;
+    let gray = builder_render::grayscale_reference_png(&original)?;
+    let decoded = Raster::read_png(std::io::Cursor::new(gray))?;
+    assert_eq!(decoded.info.color_type, ColorType::GrayscaleAlpha);
+    assert_eq!(decoded.pixels, [120, 0]);
+    assert_eq!(decoded.info.gama_chunk, Some(gamma));
+    Ok(())
+}
+
+#[test]
+fn color_aware_direct_grayscale_composition_preserves_color_interpretation() -> Result<()> {
+    let gamma = png::ScaledFloat::from_scaled(51000);
+    let primaries =
+        png::SourceChromaticities::new((0.31, 0.33), (0.64, 0.34), (0.28, 0.59), (0.13, 0.08));
+    for color_type in [ColorType::Grayscale, ColorType::GrayscaleAlpha] {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let mut info = Info::with_size(120, 80);
+        info.color_type = color_type;
+        info.source_gamma = Some(gamma);
+        info.source_chromaticities = Some(primaries);
+        let mut samples = if color_type == ColorType::GrayscaleAlpha {
+            [210, 255].repeat(120 * 80)
+        } else {
+            vec![210; 120 * 80]
+        };
+        if color_type == ColorType::GrayscaleAlpha {
+            samples[1] = 0; // Retain invisible color and straight alpha outside the text.
+        }
+        fixture(root, "art.png", info, &samples)?;
+        let plan = root.join("composition.json");
+        fs::write(
+            &plan,
+            serde_json::to_vec(&json!({"title":"Gray test","pages":[{
+                "id":"p1","art":"art.png","regions":[{
+                    "id":"s1","kind":"sfx","text":"INK","x":10,"y":12,"w":98,"h":48,
+                    "font_size":20
+                }]
+            }]}))?,
+        )?;
+        let output = root.join("book");
+        builder_render::compose(&plan, &output)?;
+        let original_index = fs::read(output.join("book.json"))?;
+        let index: Value = serde_json::from_slice(&original_index)?;
+        let clean_path = output.join(index["pages"][0]["clean"].as_str().unwrap());
+        let lettered_path = output.join(index["pages"][0]["lettered"].as_str().unwrap());
+        let art = Raster::load(&clean_path.with_file_name("art.png"))?;
+        let clean = Raster::load(&clean_path)?;
+        let lettered = Raster::load(&lettered_path)?;
+        for edition in [&art, &clean, &lettered] {
+            assert_eq!(edition.info.gama_chunk, Some(gamma));
+            assert_eq!(edition.info.chrm_chunk, Some(primaries));
+            assert_eq!(edition.info.color_type, color_type);
+            assert_eq!(edition.info.bit_depth, BitDepth::Eight);
+        }
+        assert_eq!(art.pixels, clean.pixels);
+        assert_ne!(clean.pixels, lettered.pixels);
+        if color_type == ColorType::GrayscaleAlpha {
+            for (a, b) in clean
+                .pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(lettered.pixels.as_chunks::<2>().0)
+            {
+                assert_eq!(a[1], b[1]);
+            }
+            assert_eq!(&lettered.pixels[..2], &[210, 0]);
+        }
+        let map_path = output.join(index["pages"][0]["text_map"].as_str().unwrap());
+        let map_bytes = fs::read(&map_path)?;
+        let map: Value = serde_json::from_slice(&map_bytes)?;
+        assert_eq!(map["pixel_hash_version"], 2);
+        assert_eq!(
+            map["clean_pixel_sha256"],
+            clean.pixel_sha_for(PixelHashVersion::ColorAware)?
+        );
+        assert_eq!(
+            map["lettered_pixel_sha256"],
+            lettered.pixel_sha_for(PixelHashVersion::ColorAware)?
+        );
+        let typed: builder_render::text_map::Map = serde_json::from_value(map.clone())?;
+        assert_eq!(typed.pixel_hash_version, PixelHashVersion::ColorAware);
+        let mut unmarked = map.clone();
+        unmarked
+            .as_object_mut()
+            .unwrap()
+            .remove("pixel_hash_version");
+        let legacy: builder_render::text_map::Map = serde_json::from_value(unmarked.clone())?;
+        assert_eq!(legacy.pixel_hash_version, PixelHashVersion::Legacy);
+        fs::write(&map_path, serde_json::to_vec(&unmarked)?)?;
+        assert!(builder_render::compose(&plan, &output).is_err());
+        assert_eq!(fs::read(output.join("book.json"))?, original_index);
+        for invalid in [
+            json!(0),
+            json!(1),
+            json!(3),
+            json!(null),
+            json!("2"),
+            json!(2.0),
+        ] {
+            let mut broken = map.clone();
+            broken["pixel_hash_version"] = invalid;
+            assert!(
+                serde_json::from_value::<builder_render::text_map::Map>(broken.clone()).is_err()
+            );
+            fs::write(&map_path, serde_json::to_vec(&broken)?)?;
+            assert!(builder_render::compose(&plan, &output).is_err());
+            assert_eq!(fs::read(output.join("book.json"))?, original_index);
+        }
+        fs::write(&map_path, &map_bytes)?;
+        builder_render::compose(&plan, &output)?;
+        assert_eq!(fs::read(output.join("book.json"))?, original_index);
+    }
+    Ok(())
+}
+
+#[test]
+fn color_aware_hash_binds_profiles_and_normalizes_standard_srgb_fallbacks() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut info = rgb_info(1, ColorType::Rgb, BitDepth::Eight);
+    let samples = vec![12, 34, 56];
+    let load = |name: &str, info: Info<'static>| -> Result<Raster> {
+        fixture(root, name, info, &samples)?;
+        Raster::load(&root.join(name))
+    };
+    let srgb = load("srgb.png", info.clone())?;
+    info.source_gamma = info.gamma();
+    info.source_chromaticities = info.chromaticities();
+    let srgb_fallback = load("srgb-fallback.png", info.clone())?;
+    let version = PixelHashVersion::ColorAware;
+    assert!(srgb.info.gama_chunk.is_none());
+    assert!(srgb_fallback.info.gama_chunk.is_some());
+    assert_eq!(
+        srgb.pixel_sha_for(version)?,
+        srgb_fallback.pixel_sha_for(version)?
+    );
+    let mut conflict = srgb_fallback;
+    conflict.info.gama_chunk = Some(png::ScaledFloat::from_scaled(51000));
+    assert!(conflict.pixel_sha_for(version).is_err());
+    info.srgb = None;
+    info.source_gamma = Some(png::ScaledFloat::from_scaled(51000));
+    let custom = load("custom.png", info.clone())?;
+    info.source_gamma = Some(png::ScaledFloat::from_scaled(50000));
+    let other_gamma = load("gamma.png", info.clone())?;
+    assert_eq!(custom.pixels, other_gamma.pixels);
+    assert_eq!(custom.pixel_sha(), other_gamma.pixel_sha());
+    assert_ne!(
+        custom.pixel_sha_for(version)?,
+        other_gamma.pixel_sha_for(version)?
+    );
+    info.source_gamma = Some(png::ScaledFloat::from_scaled(51000));
+    info.source_chromaticities = Some(png::SourceChromaticities::new(
+        (0.31, 0.33),
+        (0.64, 0.34),
+        (0.28, 0.59),
+        (0.13, 0.08),
+    ));
+    let other_primaries = load("primaries.png", info.clone())?;
+    assert_eq!(custom.pixel_sha(), other_primaries.pixel_sha());
+    assert_ne!(
+        custom.pixel_sha_for(version)?,
+        other_primaries.pixel_sha_for(version)?
+    );
+    info.icc_profile = Some(
+        include_bytes!("../../builder-export/assets/sRGB-v4.icc")
+            .as_slice()
+            .into(),
+    );
+    let with_icc = load("icc.png", info)?;
+    assert_ne!(
+        other_primaries.pixel_sha_for(version)?,
+        with_icc.pixel_sha_for(version)?
+    );
     Ok(())
 }
 

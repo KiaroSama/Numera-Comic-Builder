@@ -369,6 +369,7 @@ fn receipt_ownership_contract() -> Result<()> {
     for (version, inventory) in [
         ("0.1.0", include_str!("../src/inventory-0.1.0.txt")),
         ("2.0.0", include_str!("../src/inventory-2.0.0.txt")),
+        ("2.1.0", include_str!("../src/inventory-2.0.0.txt")),
     ] {
         let dest = temp.path().join(version);
         let mut files = serde_json::Map::new();
@@ -398,7 +399,15 @@ fn receipt_ownership_contract() -> Result<()> {
         fs::write(dest.join(other), b"Unowned binary")?;
         fs::write(dest.join("commands/private.md"), b"Author's own material")?;
         let installed_list = dest.join("install/skill-files.txt");
-        for case in ["missing", "surplus", "binary", "inventory", "changed-list"] {
+        for case in [
+            "missing",
+            "surplus",
+            "binary",
+            "inventory",
+            "changed-list",
+            "rewritten-inventory",
+            "unsupported-version",
+        ] {
             let mut edited = receipt.clone();
             match case {
                 "missing" => {
@@ -419,6 +428,15 @@ fn receipt_ownership_contract() -> Result<()> {
                         format!("{inventory}\n# Independent edit\n"),
                     )?;
                 }
+                "rewritten-inventory" => {
+                    let rewritten = inventory.replace("README.md", "");
+                    fs::write(&installed_list, &rewritten)?;
+                    edited["files"].as_object_mut().unwrap().remove("README.md");
+                    edited["files"]["install/skill-files.txt"] = json!(sha(rewritten.as_bytes()));
+                }
+                "unsupported-version" => {
+                    edited["version"] = json!("9.9.9");
+                }
                 _ => unreachable!(),
             }
             let bytes = serde_json::to_vec(&edited)?;
@@ -438,12 +456,36 @@ fn receipt_ownership_contract() -> Result<()> {
             }
             fs::write(&installed_list, inventory)?;
         }
-        fs::write(&marker, serde_json::to_vec(&receipt)?)?;
-        update(&source, &dest, false)?;
+        let receipt_bytes = serde_json::to_vec(&receipt)?;
+        fs::write(&marker, &receipt_bytes)?;
+        let preview = update(&source, &dest, true)?;
+        assert_eq!(preview["old_version"], version);
+        assert_eq!(preview["new_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(preview["receipt_changed"], true);
+        assert_eq!(fs::read(&marker)?, receipt_bytes);
+        assert_eq!(fs::read(dest.join(binary_path()))?, b"Historical binary");
+        assert!(!dest.join(".numera-installer.lock").exists());
+        let actual = update(&source, &dest, false)?;
+        assert_eq!(actual["changed_files"], preview["changed_files"]);
+        assert_eq!(actual["receipt_changed"], true);
         assert_eq!(
             fs::read(dest.join(binary_path()))?,
             b"test payload revision 1"
         );
+        let updated_receipt = fs::read(&marker)?;
+        let updated: serde_json::Value = serde_json::from_slice(&updated_receipt)?;
+        assert_eq!(updated["version"], env!("CARGO_PKG_VERSION"));
+        for dry_run in [true, false] {
+            let repeated = update(&source, &dest, dry_run)?;
+            assert_eq!(repeated["changed_files"], json!([]));
+            assert_eq!(repeated["receipt_changed"], false);
+            assert_eq!(fs::read(&marker)?, updated_receipt);
+            assert_eq!(fs::read(dest.join(other))?, b"Unowned binary");
+            assert_eq!(
+                fs::read(dest.join("commands/private.md"))?,
+                b"Author's own material"
+            );
+        }
         assert_eq!(fs::read(dest.join(other))?, b"Unowned binary");
         uninstall(&dest, false)?;
         assert_eq!(

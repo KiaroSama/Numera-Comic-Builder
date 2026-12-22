@@ -152,6 +152,23 @@ fn mixed_word_and_rtf_require_reviewed_scan_coverage_for_reader_pdf() -> Result<
         assert!(region.resolution.is_none());
 
         compose(root, &source.source_digest, page.number, &[&heading.id])?;
+        let draft = run(root, &["inspect"])?;
+        assert_eq!(draft["source"]["extraction_status"], "needs_review");
+        assert_eq!(draft["book"]["status"], "needs_coverage");
+        assert_eq!(draft["book"]["coverage_ready"], false);
+        assert!(draft["book"].get("book_digest").is_none());
+        assert_eq!(run(root, &["review"])?["status"], "needs_coverage");
+        assert_eq!(
+            invoke(root, &["inspect", "--book", "absent"])?
+                .status
+                .code(),
+            Some(6)
+        );
+        let book_index = root.join("book/book.json");
+        let saved_index = fs::read(&book_index)?;
+        fs::write(&book_index, b"{")?;
+        assert_eq!(invoke(root, &["inspect"])?.status.code(), Some(5));
+        fs::write(&book_index, saved_index)?;
         let pending = refresh_coverage(root)?;
         assert_eq!(pending["pending_regions"], json!([region.id]));
         // A pending extraction has no reviewable dependency digest yet.

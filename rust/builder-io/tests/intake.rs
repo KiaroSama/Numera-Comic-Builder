@@ -49,6 +49,50 @@ fn utf16_reports_original_offsets_and_selected_coverage() -> Result<()> {
     assert_eq!(audit["editorial_status"], "needs_independent_review");
     Ok(())
 }
+
+#[test]
+fn fb2_locators_follow_the_decoded_unicode_document() -> Result<()> {
+    let temp = tempdir()?;
+    let prefix = "<FictionBook><body><section><p>雨</p></section><section>";
+    let paragraph = "<p>سلام 😀</p>";
+    let suffix = "</section></body></FictionBook>";
+    for (encoding, signature) in [
+        ("utf8", b"".as_slice()),
+        ("utf8-bom", b"\xef\xbb\xbf".as_slice()),
+        ("utf16-le", b"\xff\xfe".as_slice()),
+        ("utf16-be", b"\xfe\xff".as_slice()),
+    ] {
+        let encode = |value: &str| match encoding {
+            "utf16-le" => value.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            "utf16-be" => value.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            _ => value.as_bytes().to_vec(),
+        };
+        let mut bytes = signature.to_vec();
+        bytes.extend(encode(prefix));
+        let start = bytes.len();
+        let original = encode(paragraph);
+        bytes.extend(&original);
+        let end = bytes.len();
+        bytes.extend(encode(suffix));
+        let input = temp.path().join(format!("{encoding}.fb2"));
+        let book = temp.path().join(encoding);
+        fs::write(&input, &bytes)?;
+        import(&input, &book, 2, Some(2))?;
+        let index = inspect(&book)?;
+        assert_eq!(index.selected_range, [2, 2]);
+        assert_eq!(fs::read(book.join(&index.original_path))?, bytes);
+        let span = &index.pages[0].spans[0];
+        assert_eq!(span.transcription, "سلام 😀");
+        let decoded = format!("{prefix}{paragraph}{suffix}");
+        let range = span.locator["byte_range"].as_array().unwrap();
+        let first = range[0].as_u64().unwrap() as usize;
+        let last = range[1].as_u64().unwrap() as usize;
+        assert_eq!(&decoded[first..last], paragraph, "{encoding}");
+        assert_eq!(&bytes[start..end], original.as_slice());
+    }
+    Ok(())
+}
+
 #[test]
 fn epub_uses_spine_order_and_ignores_scripts() -> Result<()> {
     let tmp = tempdir()?;

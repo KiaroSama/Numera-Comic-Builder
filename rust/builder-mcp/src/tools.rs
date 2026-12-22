@@ -195,13 +195,25 @@ impl Tools {
                     result["bytes"] = json!(bytes);
                     result["eligibility"] = json!("ready");
                 } else if let Some(output) = &self.output {
+                    output.validate_destination(&book, &opt.filename)?;
                     if output.occupied(&opt.filename)? {
                         result["eligibility"] = json!("name_collision");
                         result["reason"] = json!("Output already exists");
                     } else {
                         match builder_delivery::publication_status(&self.project, &book) {
                             Ok(review) if review["status"] == "approved" => {
-                                result["eligibility"] = json!("ready");
+                                let incompatibility = if opt.filename.ends_with(".pdf") {
+                                    builder_export::pdf_color_incompatibility(&book, &opt.edition)?
+                                } else {
+                                    None
+                                };
+                                if let Some(reason) = incompatibility {
+                                    result["eligibility"] = json!("incompatible_format");
+                                    result["reason"] =
+                                        json!(builder_store::sanitize_diagnostic(&reason));
+                                } else {
+                                    result["eligibility"] = json!("ready");
+                                }
                             }
                             Ok(review) => {
                                 result["eligibility"] = json!("approval_pending");

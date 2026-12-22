@@ -3,7 +3,7 @@ use crate::{
     fonts::FontSet,
     lettering,
     output::Directory,
-    raster::{Raster, file_sha, reader_sha, sha, write_mask},
+    raster::{PixelHashVersion, Raster, file_sha, reader_sha, sha, write_mask},
     require_visible_ink, safe_asset,
     text_sheets::{SHEET_V2_MARKER, write_text_sheets},
 };
@@ -26,9 +26,54 @@ struct Revision<'a> {
     face_record: Vec<Value>,
     id: String,
     versioned_effects: bool,
+    pixel_hash_version: PixelHashVersion,
     modern_lettering: bool,
     legacy_layout: bool,
     layout_plate: Option<&'a crate::layout::PlateBinding>,
+}
+
+struct SelectedRevision {
+    id: String,
+    saved: Option<Directory>,
+    versioned_effects: bool,
+    pixel_hash_version: PixelHashVersion,
+}
+
+fn select_revision(
+    parent: &Directory,
+    mut id: String,
+    has_effects: bool,
+    archived: Option<&crate::archived::ArchivedPage<'_>>,
+) -> Result<SelectedRevision> {
+    if let Some(source) = archived {
+        id = source.entry.revision.clone();
+        return Ok(SelectedRevision {
+            saved: parent.open_dir(&id)?,
+            id,
+            versioned_effects: source.marker.is_some(),
+            pixel_hash_version: source.pixel_hash_version,
+        });
+    }
+    let mut saved = parent.open_dir(&id)?;
+    // A saved unmarked revision must match the full output of a historical renderer.
+    let versioned_effects = has_effects && saved.is_none();
+    if versioned_effects {
+        id = sha(&serde_json::to_vec(&(EffectRenderer::Normalized, &id))?);
+        saved = parent.open_dir(&id)?;
+    }
+    let pixel_hash_version = if saved.is_none() {
+        id = sha(&serde_json::to_vec(&("color-metadata-v2", &id))?);
+        saved = parent.open_dir(&id)?;
+        PixelHashVersion::ColorAware
+    } else {
+        PixelHashVersion::Legacy
+    };
+    Ok(SelectedRevision {
+        id,
+        saved,
+        versioned_effects,
+        pixel_hash_version,
+    })
 }
 
 pub(crate) fn render_one(
@@ -117,21 +162,12 @@ pub(crate) fn render_one(
     }
     let parent = page_dir.make_dir("revisions")?;
     let has_effects = p.regions.iter().any(|r| r.effect.is_some());
-    let mut saved;
-    let versioned_effects;
-    if let Some(source) = archived {
-        id = source.entry.revision.clone();
-        saved = parent.open_dir(&id)?;
-        versioned_effects = source.marker.is_some();
-    } else {
-        saved = parent.open_dir(&id)?;
-        // A saved unmarked revision must match the full output of a historical renderer.
-        versioned_effects = has_effects && saved.is_none();
-        if versioned_effects {
-            id = sha(&serde_json::to_vec(&(EffectRenderer::Normalized, &id))?);
-            saved = parent.open_dir(&id)?;
-        }
-    }
+    let SelectedRevision {
+        id,
+        saved,
+        versioned_effects,
+        pixel_hash_version,
+    } = select_revision(&parent, id, has_effects, archived)?;
     let revision = Revision {
         page: p,
         fonts,
@@ -141,6 +177,7 @@ pub(crate) fn render_one(
         face_record,
         id,
         versioned_effects,
+        pixel_hash_version,
         modern_lettering,
         legacy_layout,
         layout_plate,
@@ -258,6 +295,7 @@ fn check_edition(
     name: &str,
     expected: &Raster,
     stage: bool,
+    pixel_hash_version: PixelHashVersion,
 ) -> Result<(Raster, String, String)> {
     if stage {
         let mut file = BufWriter::new(dir.create_file(name)?);
@@ -266,9 +304,9 @@ fn check_edition(
         file.get_ref().sync_all()?;
     }
     let (raster, checksum) = read_png(dir, name)?;
-    let pixel_sha = raster.pixel_sha();
+    let pixel_sha = raster.pixel_sha_for(pixel_hash_version)?;
     ensure!(
-        pixel_sha == expected.pixel_sha(),
+        pixel_sha == expected.pixel_sha_for(pixel_hash_version)?,
         "Pixel readback differs from the rendered page in {name}"
     );
     Ok((raster, checksum, pixel_sha))
@@ -403,7 +441,8 @@ impl Revision<'_> {
         for r in &p.regions {
             lettering::paint_shell(&mut page, r);
         }
-        let (clean, clean_sha256, clean_pixels) = check_edition(dir, "clean.png", &page, stage)?;
+        let (clean, clean_sha256, clean_pixels) =
+            check_edition(dir, "clean.png", &page, stage, self.pixel_hash_version)?;
         let layers = if stage {
             dir.make_dir("layers")?
         } else {
@@ -466,7 +505,7 @@ impl Revision<'_> {
         }
         drop(clean);
         let (_, lettered_sha256, lettered_pixels) =
-            check_edition(dir, "lettered.png", &page, stage)?;
+            check_edition(dir, "lettered.png", &page, stage, self.pixel_hash_version)?;
         let mask_sha = check_mask(&layers, w, h, &mask, stage)?;
         if !p.safe_cuts_y.is_empty() {
             let spans = crate::text_map::protected_spans(&regions)?;
@@ -484,6 +523,9 @@ impl Revision<'_> {
         }
         if self.modern_lettering {
             map["lettering_version"] = json!(2);
+        }
+        if self.pixel_hash_version == PixelHashVersion::ColorAware {
+            map["pixel_hash_version"] = json!(2);
         }
         let map_sha = check_json(dir, "text-map.json", &map, stage)?;
         let ([csv_sha, md_sha], modern_sheet) = check_sheets(dir, p, &map, stage)?;
@@ -512,5 +554,47 @@ impl Revision<'_> {
         check_json(dir, "index-entry.json", &entry, stage)?;
         layers.ensure_attached()?;
         Ok(entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_aware_revision_selection_preserves_both_historical_identities() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let parent = Directory::existing(temporary.path())?;
+        let base = sha(b"synthetic page");
+        let normalized = sha(&serde_json::to_vec(&(EffectRenderer::Normalized, &base))?);
+        let new = select_revision(&parent, base.clone(), true, None)?;
+        assert_eq!(new.pixel_hash_version, PixelHashVersion::ColorAware);
+        assert!(new.versioned_effects);
+        assert!(new.saved.is_none());
+        assert_ne!(new.id, base);
+        assert_ne!(new.id, normalized);
+
+        parent.make_dir(&new.id)?;
+        let cached = select_revision(&parent, base.clone(), true, None)?;
+        assert_eq!(cached.id, new.id);
+        assert_eq!(cached.pixel_hash_version, PixelHashVersion::ColorAware);
+        assert!(cached.saved.is_some());
+
+        parent.make_dir(&normalized)?;
+        let historical = select_revision(&parent, base.clone(), true, None)?;
+        assert_eq!(historical.id, normalized);
+        assert_eq!(historical.pixel_hash_version, PixelHashVersion::Legacy);
+        assert!(historical.versioned_effects && historical.saved.is_some());
+
+        parent.make_dir(&base)?;
+        let historical = select_revision(&parent, base.clone(), true, None)?;
+        assert_eq!(historical.id, base);
+        assert_eq!(historical.pixel_hash_version, PixelHashVersion::Legacy);
+        assert!(!historical.versioned_effects && historical.saved.is_some());
+        let historical = select_revision(&parent, base.clone(), false, None)?;
+        assert_eq!(historical.id, base);
+        assert_eq!(historical.pixel_hash_version, PixelHashVersion::Legacy);
+        assert!(historical.saved.is_some());
+        Ok(())
     }
 }

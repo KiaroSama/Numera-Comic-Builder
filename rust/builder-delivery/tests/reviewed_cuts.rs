@@ -1,10 +1,14 @@
 mod support;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use builder_delivery::{bundle, verify};
-use builder_render::{compose, raster::Raster};
+use builder_render::{
+    FontFace, compose,
+    raster::{PixelHashVersion, Raster, file_sha, sha},
+};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
+    io::Cursor,
     path::Path,
 };
 
@@ -124,5 +128,103 @@ fn invalid_rows_never_replace_a_good_index() -> Result<()> {
     mismatch["composition"]["pages"][0]["safe_cuts_y"] = json!([1501]);
     fs::write(book.join("book.json"), serde_json::to_vec(&mismatch)?)?;
     assert!(verify(&book).is_err());
+    Ok(())
+}
+
+#[test]
+fn webtoon_slices_preserve_each_pages_pixel_hash_version() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let fixture = include_bytes!("fixtures/projective-replay.zip");
+    zip::ZipArchive::new(Cursor::new(fixture.as_slice()))?.extract(tmp.path())?;
+    let root = tmp.path().join("norm-overlap");
+    let book = root.join("book");
+    for font in [FontFace::BarlowSemibold, FontFace::BarlowSemiboldItalic] {
+        let bytes = font.bytes();
+        fs::write(
+            book.join("assets/fonts")
+                .join(format!("{}.ttf", sha(bytes))),
+            bytes,
+        )?;
+    }
+    let original = read(&book.join("book.json"))?;
+    let original_page = &original["pages"][0];
+    let original_map = book.join(original_page["text_map"].as_str().context("Missing map")?);
+    let historical_map_bytes = fs::read(&original_map)?;
+    assert!(read(&original_map)?.get("pixel_hash_version").is_none());
+    builder_delivery::require_publication_approval(&root, &book)?;
+
+    // A transparent grayscale page can be safely split at any row. The hidden
+    // sample values and explicit transfer curve must survive both editions.
+    let mut encoder = png::Encoder::new(File::create(root.join("tagged.png"))?, 8, 2050);
+    encoder.set_color(png::ColorType::GrayscaleAlpha);
+    encoder.set_source_gamma(png::ScaledFloat::from_scaled(51000));
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&[120, 0].repeat(8 * 2050))?;
+    writer.finish()?;
+    let input = root.join("plan.json");
+    let mut plan = read(&input)?;
+    plan["pages"]
+        .as_array_mut()
+        .context("Missing pages")?
+        .push(json!({
+            "id":"tagged", "art":"tagged.png", "regions":[]
+        }));
+    fs::write(&input, serde_json::to_vec(&plan)?)?;
+    compose(&input, &book)?;
+    let index = read(&book.join("book.json"))?;
+    assert_eq!(&index["pages"][0], original_page);
+    assert_eq!(fs::read(original_map)?, historical_map_bytes);
+    assert_eq!(
+        builder_delivery::publication_status(&root, &book)?["status"],
+        "stale"
+    );
+    let new_map = book.join(
+        index["pages"][1]["text_map"]
+            .as_str()
+            .context("Missing map")?,
+    );
+    assert_eq!(read(&new_map)?["pixel_hash_version"], 2);
+
+    let approval = support::approve(&root, &book)?;
+    let archive = root.join("mixed.webtoon.zip");
+    bundle(&approval, &archive, "webtoon")?;
+    let slices = root.join("slices");
+    zip::ZipArchive::new(File::open(archive)?)?.extract(&slices)?;
+    let manifest = read(&slices.join("webtoon.json"))?;
+    let entries = manifest["slices"].as_array().context("Missing slices")?;
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[1]["height"], 2048);
+    assert_eq!(entries[2]["source_offset_y"], 2048);
+    for (i, entry) in entries.iter().enumerate() {
+        let local = read(&slices.join(entry["text_map"].as_str().context("Missing map")?))?;
+        let version = if i == 0 {
+            assert!(entry.get("pixel_hash_version").is_none());
+            assert!(local.get("pixel_hash_version").is_none());
+            PixelHashVersion::Legacy
+        } else {
+            assert_eq!(entry["pixel_hash_version"], 2);
+            assert_eq!(local["pixel_hash_version"], 2);
+            PixelHashVersion::ColorAware
+        };
+        for edition in ["clean", "lettered"] {
+            assert_eq!(entry[edition], local[edition]);
+            let receipt = &entry[edition];
+            let path = slices.join(receipt["path"].as_str().context("Missing PNG path")?);
+            let image = Raster::load(&path)?;
+            assert_eq!(receipt["file_sha256"], file_sha(&path)?);
+            assert_eq!(receipt["pixel_sha256"], image.pixel_sha_for(version)?);
+            if i > 0 {
+                assert_eq!(
+                    image.info.gama_chunk,
+                    Some(png::ScaledFloat::from_scaled(51000))
+                );
+                assert_eq!(
+                    image.pixels,
+                    [120, 0].repeat(image.info.height as usize * 8)
+                );
+                assert_ne!(receipt["pixel_sha256"], image.pixel_sha());
+            }
+        }
+    }
     Ok(())
 }

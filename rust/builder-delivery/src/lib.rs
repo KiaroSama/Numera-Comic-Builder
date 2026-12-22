@@ -14,8 +14,8 @@ pub use destination::publication_path;
 pub use epub_descriptions::EpubDescriptions;
 pub use model::BookValidationFailure;
 pub use publication::{
-    PublicationApproval, REVIEW_DECISIONS, publication_status, record_repair, record_review,
-    require_publication_approval,
+    PublicationApproval, PublicationSourcePending, REVIEW_DECISIONS, publication_status,
+    record_repair, record_review, require_publication_approval,
 };
 pub use publication_coverage::coverage_readiness;
 pub use verify::{verify, verify_with_device};

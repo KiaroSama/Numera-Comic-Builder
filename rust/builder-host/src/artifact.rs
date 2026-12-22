@@ -190,14 +190,16 @@ pub fn accept(
                 .with_context(|| format!("Unknown job {job_id}"))?;
             let stale = superseded(ledger, &j.request);
             let completed = matches!(j.state, State::Succeeded | State::Superseded);
-            if stale {
-                ensure!(
-                    completed || (j.attempt > 0 && receipt.evidence != Evidence::ManualImport),
-                    "A newer page revision superseded this request"
-                );
-            } else {
-                crate::check_request(&j.request, root)?;
-                if !completed {
+            // Completed receipts bind historical evidence. The exact proposal check
+            // below still governs replays, even when current reference files changed.
+            if !completed {
+                if stale {
+                    ensure!(
+                        j.attempt > 0 && receipt.evidence != Evidence::ManualImport,
+                        "A newer page revision superseded this request"
+                    );
+                } else {
+                    crate::check_request(&j.request, root)?;
                     crate::cast_gate::instructions(&j.request, ledger, root)?;
                 }
             }

@@ -35,7 +35,7 @@ verify_publisher() {
     --arg fingerprint "$actual" --arg ci "$CI_RUN" --arg publisher "${GITHUB_REPOSITORY%%/*}" \
     '.schema_version == 1 and .product == "Numera Comic Builder" and .publisher == $publisher and
      .repository == $repo and .commit == $sha and .tag == $tag and
-     $tag == "2.1" and .version == "2.1.0" and .ci_run_id == $ci and .certificate_sha256 == $fingerprint' \
+     $tag == "2.2" and .version == "2.2.0" and .ci_run_id == $ci and .certificate_sha256 == $fingerprint' \
     "$dir/publisher.json" >/dev/null
 }
 

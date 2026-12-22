@@ -18,6 +18,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The extraction is available but still requires a human source review.
+#[derive(Debug)]
+pub struct PublicationSourcePending;
+
+impl std::fmt::Display for PublicationSourcePending {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Publication source still needs review")
+    }
+}
+
+impl std::error::Error for PublicationSourcePending {}
+
 #[derive(Serialize)]
 struct PublicationDependencies {
     schema_version: u32,
@@ -117,8 +129,16 @@ fn dependencies(project: &Path, snapshot: &Snapshot) -> Result<PublicationDepend
     if source_dir.join("current.json").try_exists()? {
         let (revision, source) = builder_store::current::<Value>(&source_dir)?;
         inputs.insert("sources/extraction/revision".into(), revision);
+        let extraction_status = source["extraction_status"].as_str();
         ensure!(
-            source["extraction_status"] == "extracted",
+            !matches!(
+                extraction_status,
+                Some("needs_review" | "blocked_capability")
+            ),
+            PublicationSourcePending
+        );
+        ensure!(
+            extraction_status == Some("extracted"),
             "Publication source still needs review"
         );
         checked_asset(

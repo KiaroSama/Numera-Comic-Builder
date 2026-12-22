@@ -24,7 +24,13 @@ fn coverage_pending(root: &Path, book: &Path, error: &anyhow::Error) -> Value {
 }
 
 fn review_status(root: &Path, book: &Path) -> Result<Value> {
-    let mut review = project::review_state(root, book)?;
+    let mut review = match project::review_state(root, book) {
+        Ok(review) => review,
+        Err(error) if error.is::<builder_delivery::PublicationSourcePending>() => {
+            return Ok(coverage_pending(root, book, &error));
+        }
+        Err(error) => return Err(error),
+    };
     review["book"] = json!(book);
     match builder_delivery::coverage_readiness(root, book) {
         Ok(()) => review["coverage_ready"] = json!(true),

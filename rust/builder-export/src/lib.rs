@@ -164,6 +164,24 @@ pub fn describe_output(
     }))
 }
 
+/// Report a PDF color-space incompatibility without writing a publication.
+pub fn pdf_color_incompatibility(book: &Path, requested_edition: &str) -> Result<Option<String>> {
+    let selected = edition(requested_edition)?;
+    let data: Book = serde_json::from_reader(fs::File::open(safe_asset(book, "book.json")?)?)?;
+    let input = Input {
+        root: book,
+        data: &data,
+    };
+    for page in &data.pages {
+        let asset = input.asset(page, selected)?;
+        let image = builder_render::raster::Raster::read_png(io::BufReader::new(asset))?;
+        if let Err(reason) = pdf::profile(&image) {
+            return Ok(Some(format!("Page {}: {reason:#}", page.id)));
+        }
+    }
+    Ok(None)
+}
+
 fn max_pdf_page_bytes(info: &png::Info<'_>) -> Result<u64> {
     let bytes = info.color_type.samples() as u64 * (info.bit_depth as u64).div_ceil(8);
     let size = u64::from(info.width)

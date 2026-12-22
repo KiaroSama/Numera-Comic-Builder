@@ -5,7 +5,7 @@ source "$scripts/release-files.sh"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 export FIXTURE_STATE="$root/state" GITHUB_REPOSITORY=sample/comic GITHUB_SERVER_URL=https://github.com
-export GITHUB_SHA=1111111111111111111111111111111111111111 RELEASE_TAG=2.1 CHANNEL=stable ASSET_ID=111 CI_RUN=123
+export GITHUB_SHA=1111111111111111111111111111111111111111 RELEASE_TAG=2.2 CHANNEL=stable ASSET_ID=111 CI_RUN=123
 export DEFAULT_BRANCH=main GITHUB_REF_NAME=$RELEASE_TAG
 mkdir -p "$root/bin" "$FIXTURE_STATE/asset" "$root/dist" "$root/new"
 cp "$scripts/tests/release-gh.sh" "$root/bin/gh"
@@ -44,16 +44,16 @@ make_fixture() {
 publisher() { bash "$scripts/release-publish.sh" "$1"; }
 check_files() { bash -c 'set -euo pipefail; source "$1"; verify_directory "$2"' _ "$scripts/release-files.sh" "$1"; }
 
-[[ $(CHANNEL=stable RELEASE_TAG=2.1 release_names | sort -u | wc -l) == 14 ]]
+[[ $(CHANNEL=stable RELEASE_TAG=2.2 release_names | sort -u | wc -l) == 14 ]]
 mkdir "$root/native"
 for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
   bin=numera-comic-builder; suffix=tar.gz
   if [[ $target == *windows* ]]; then bin+=.exe; suffix=zip; fi
   mkdir "$root/native/binary-$target"; echo fixture > "$root/native/binary-$target/$bin"
-  printf '%s\n' "numera-comic-builder-2.1-$target.$suffix" "numera-comic-builder-2.1-$target.$suffix.sig"
+  printf '%s\n' "numera-comic-builder-2.2-$target.$suffix" "numera-comic-builder-2.2-$target.$suffix.sig"
 done > "$root/stable-names"
 printf '%s\n' SHA256SUMS SHA256SUMS.sig dependencies.spdx.json publisher.json publisher-cert.pem publisher-key.pem >> "$root/stable-names"
-cmp <(LC_ALL=C sort "$root/stable-names") <(CHANNEL=stable RELEASE_TAG=2.1 release_names | LC_ALL=C sort)
+cmp <(LC_ALL=C sort "$root/stable-names") <(CHANNEL=stable RELEASE_TAG=2.2 release_names | LC_ALL=C sort)
 check_native() { bash -c 'set -euo pipefail; source "$1"; verify_ci_artifacts "$2"' _ "$scripts/release-files.sh" "$root/native"; }
 check_native; mkdir "$root/native/binary-extra"; expect_failure check_native; rmdir "$root/native/binary-extra"
 mv "$root/native/binary-aarch64-unknown-linux-gnu" "$root/away"; expect_failure check_native
@@ -64,10 +64,10 @@ echo 'PASS the complete four native artifacts and all fourteen signed-release fi
 mkdir "$root/public"
 fingerprint=$(printf 'a%.0s' {1..64}); export CERTIFICATE_SHA256=${fingerprint^^}
 jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg ci "$CI_RUN" --arg fp "$fingerprint" \
-  '{schema_version:1,product:"Numera Comic Builder",publisher:"sample",repository:$repo,version:"2.1.0",tag:"2.1",
+  '{schema_version:1,product:"Numera Comic Builder",publisher:"sample",repository:$repo,version:"2.2.0",tag:"2.2",
     commit:$sha,ci_run_id:$ci,certificate_sha256:$fp}' > "$root/identity"
 cp "$root/identity" "$root/public/publisher.json"
-check_publisher() { RELEASE_TAG=2.1 bash -c 'set -euo pipefail; source "$1"; verify_publisher "$2" "$3"' _ "$scripts/release-files.sh" "$root/public" "$1"; }
+check_publisher() { RELEASE_TAG=2.2 bash -c 'set -euo pipefail; source "$1"; verify_publisher "$2" "$3"' _ "$scripts/release-files.sh" "$root/public" "$1"; }
 check_publisher "$fingerprint"; expect_failure check_publisher "$(printf 'b%.0s' {1..64})"
 for field in schema_version product publisher repository version tag commit ci_run_id certificate_sha256; do
   jq --arg field "$field" '.[$field]="different"' "$root/identity" > "$root/public/publisher.json"

@@ -1,6 +1,7 @@
 //! PNG sample storage. Compositing operates on straight alpha at the source precision.
 use anyhow::{Context, Result, ensure};
 use png::{BitDepth, ColorType, Info};
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -9,6 +10,26 @@ use std::{
 };
 
 pub const MAX_PIXELS: usize = 64 * 1024 * 1024;
+
+/// The absence of a version in a historical text map selects the original digest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PixelHashVersion {
+    #[default]
+    Legacy,
+    ColorAware,
+}
+
+impl<'de> Deserialize<'de> for PixelHashVersion {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = u32::deserialize(deserializer)?;
+        match value {
+            2 => Ok(Self::ColorAware),
+            _ => Err(serde::de::Error::custom(format!(
+                "Unsupported pixel hash version {value}"
+            ))),
+        }
+    }
+}
 
 /// HDR/CICP tags require an explicit color normalization before a new
 /// portable composition. Historical sample hashes keep their old definition.
@@ -127,11 +148,9 @@ impl Raster {
     }
     pub(crate) fn write_png(&self, output: impl Write) -> Result<()> {
         let mut info = self.info.clone();
-        if matches!(info.color_type, ColorType::Rgb | ColorType::Rgba) {
-            // png decodes actual chunks into different fields from those its encoder reads.
-            info.source_gamma = info.source_gamma.or(info.gama_chunk);
-            info.source_chromaticities = info.source_chromaticities.or(info.chrm_chunk);
-        }
+        // png decodes actual chunks into different fields from those its encoder reads.
+        info.source_gamma = info.source_gamma.or(info.gama_chunk);
+        info.source_chromaticities = info.source_chromaticities.or(info.chrm_chunk);
         let mut writer = png::Encoder::with_info(output, info)?.write_header()?;
         writer.write_image_data(&self.pixels)?;
         writer.finish()?;
@@ -229,6 +248,82 @@ impl Raster {
         }
         h.update(&self.pixels);
         hex::encode(h.finalize())
+    }
+
+    /// Select the digest recorded by a page revision or its derivative.
+    pub fn pixel_sha_for(&self, version: PixelHashVersion) -> Result<String> {
+        if version == PixelHashVersion::Legacy {
+            return Ok(self.pixel_sha());
+        }
+        let info = &self.info;
+        ensure!(
+            !requires_color_normalization(info),
+            "HDR/CICP artwork requires explicit color normalization"
+        );
+        let gamma = info.gama_chunk.or(info.source_gamma);
+        let chromaticities = info.chrm_chunk.or(info.source_chromaticities);
+        ensure!(
+            info.gama_chunk
+                .zip(info.source_gamma)
+                .is_none_or(|(a, b)| a == b)
+                && info
+                    .chrm_chunk
+                    .zip(info.source_chromaticities)
+                    .is_none_or(|(a, b)| a == b),
+            "Conflicting PNG color metadata"
+        );
+        let (gamma, chromaticities) = if info.srgb.is_some() {
+            ensure!(
+                info.icc_profile.is_none(),
+                "Conflicting sRGB and ICC profile"
+            );
+            ensure!(
+                gamma.is_none_or(|value| Some(value) == info.gamma()),
+                "Conflicting sRGB and gAMA chunks"
+            );
+            if let Some(actual) = chromaticities {
+                let expected = info
+                    .chromaticities()
+                    .context("Missing sRGB chromaticities")?;
+                ensure!(
+                    actual
+                        .to_be_bytes()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(expected.to_be_bytes().as_chunks::<4>().0)
+                        .all(|(a, b)| u32::from_be_bytes(*a).abs_diff(u32::from_be_bytes(*b)) <= 1),
+                    "Conflicting sRGB and cHRM chunks"
+                );
+            }
+            // Optional equivalent gAMA/cHRM fallbacks may be omitted by the encoder.
+            (None, None)
+        } else {
+            (gamma, chromaticities)
+        };
+        let mut hash = Sha256::new();
+        hash.update(b"NumeraPNG-v2/straight-alpha/big-endian");
+        hash.update(info.width.to_be_bytes());
+        hash.update(info.height.to_be_bytes());
+        hash.update([info.color_type as u8, info.bit_depth as u8]);
+        hash.update([u8::from(info.icc_profile.is_some())]);
+        if let Some(profile) = &info.icc_profile {
+            hash.update(Sha256::digest(profile));
+        }
+        hash.update([u8::from(info.srgb.is_some())]);
+        if let Some(intent) = info.srgb {
+            hash.update([intent as u8]);
+        }
+        hash.update([u8::from(gamma.is_some())]);
+        if let Some(gamma) = gamma {
+            hash.update(gamma.into_scaled().to_be_bytes());
+        }
+        hash.update([u8::from(chromaticities.is_some())]);
+        if let Some(chromaticities) = chromaticities {
+            hash.update(chromaticities.to_be_bytes());
+        }
+        hash.update(&self.pixels);
+        Ok(hex::encode(hash.finalize()))
     }
 }
 

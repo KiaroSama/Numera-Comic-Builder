@@ -73,32 +73,35 @@ pub(super) fn verify_sbom(data: &Value, locked: &Locked) -> Result<()> {
         .context("Missing SPDX packages")?;
     let mut represented = BTreeSet::new();
     for package in packages {
-        let Some(locator) = package["externalRefs"]
+        let mut locators = package["externalRefs"]
             .as_array()
             .into_iter()
             .flatten()
-            .find_map(|reference| {
+            .filter_map(|reference| {
                 (reference["referenceType"] == "purl")
                     .then(|| reference["referenceLocator"].as_str())
                     .flatten()
                     .filter(|purl| purl.starts_with("pkg:cargo/"))
             })
-        else {
+            .peekable();
+        if locators.peek().is_none() {
             continue;
-        };
+        }
         let key = id(package, "versionInfo")?;
         let expected_purl = format!("pkg:cargo/{}@{}", key.0, key.1);
-        let raw = locator
-            .split(['?', '#'])
-            .next()
-            .context("Invalid Cargo PURL")?;
-        let raw = raw.replace("%2B", "+").replace("%2b", "+");
-        ensure!(
-            raw == expected_purl && locked.contains_key(&key),
-            "Unexpected Cargo package in SPDX inventory: {} {}",
-            key.0,
-            key.1
-        );
+        for locator in locators {
+            let raw = locator
+                .split(['?', '#'])
+                .next()
+                .context("Invalid Cargo PURL")?;
+            let raw = raw.replace("%2B", "+").replace("%2b", "+");
+            ensure!(
+                raw == expected_purl && locked.contains_key(&key),
+                "Unexpected Cargo package in SPDX inventory: {} {}",
+                key.0,
+                key.1
+            );
+        }
         represented.insert(key);
     }
     let required = external(locked);
@@ -346,6 +349,23 @@ pub(super) fn fixture_evidence(locked: &Locked) -> (Value, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sbom_checks_each_cargo_reference() -> Result<()> {
+        let locked = BTreeMap::from([(
+            ("example".to_owned(), "1.0.0".to_owned()),
+            Some("registry+https://example.test".to_owned()),
+        )]);
+        let (mut inventory, _) = fixture_evidence(&locked);
+        let refs = &mut inventory["packages"][0]["externalRefs"];
+        let initial = refs[0].clone();
+        *refs = json!([initial, {"referenceType":"purl","referenceLocator":"pkg:cargo/example@1.0.0?repository_url=example"}]);
+        verify_sbom(&inventory, &locked)?;
+        inventory["packages"][0]["externalRefs"][1]["referenceLocator"] =
+            json!("pkg:cargo/example@2.0.0");
+        assert!(verify_sbom(&inventory, &locked).is_err());
+        Ok(())
+    }
 
     #[test]
     fn release_evidence_contract() -> Result<()> {

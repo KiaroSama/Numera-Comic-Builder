@@ -67,6 +67,7 @@ fn scoped_actual_bytes_review_source_flow_and_reference_briefs() -> Result<()> {
     let first = run(root, &index, &board)?;
     assert_eq!(first["ready_for_approval"], true);
     assert_eq!(first["approved"], false);
+    assert_eq!(first["uncovered_source_span_ids"], json!([]));
     assert_eq!(
         first["panels"][0]["references"].as_object().unwrap().len(),
         3
@@ -115,6 +116,10 @@ fn detects_omissions_invalid_flow_and_unsafe_dependencies() -> Result<()> {
     assert_eq!(
         run(root, &index, &board)?["missing_essential_beats"],
         json!(["opens"])
+    );
+    assert_eq!(
+        run(root, &index, &board)?["uncovered_source_span_ids"],
+        json!(["s2"])
     );
     board["beats"]["opens"]["essential"] = json!(false);
     assert_eq!(
@@ -268,6 +273,10 @@ fn adaptation_coverage_contract() -> Result<()> {
     assert_eq!(faithful["facts"][3]["review"]["disposition"], "depicted");
     assert_eq!(concise["facts"][3]["review"]["note"], "Reveal deferred.");
     assert_eq!(concise["facts"][3]["status"], "current");
+    assert_eq!(
+        run(root, &index, &board)?["uncovered_source_span_ids"],
+        json!([])
+    );
     index.pages[0].spans[1].reading_text = Some("The gate opens slowly.".into());
     let changed = builder_core::scene_report(&index, root, &board_path, Some(&receipt))?;
     assert_eq!(changed["facts"][0]["status"], "current");

@@ -539,7 +539,8 @@ fn check_page_with(
     }
     let clean = Raster::load_verified(&s.path(&p.clean)?, &p.clean_sha256)?;
     ensure!(
-        canvas.pixel_sha() == map.clean_pixel_sha256 && clean.pixel_sha() == map.clean_pixel_sha256,
+        canvas.pixel_sha_for(map.pixel_hash_version)? == map.clean_pixel_sha256
+            && clean.pixel_sha_for(map.pixel_hash_version)? == map.clean_pixel_sha256,
         "Disabling text does not reproduce the accepted clean page"
     );
     let mask = Raster::load_verified(
@@ -579,8 +580,8 @@ fn check_page_with(
     drop(clean);
     let lettered = Raster::load_verified(&s.path(&p.lettered)?, &p.lettered_sha256)?;
     ensure!(
-        canvas.pixel_sha() == map.lettered_pixel_sha256
-            && lettered.pixel_sha() == map.lettered_pixel_sha256,
+        canvas.pixel_sha_for(map.pixel_hash_version)? == map.lettered_pixel_sha256
+            && lettered.pixel_sha_for(map.pixel_hash_version)? == map.lettered_pixel_sha256,
         "Applying recorded text does not reproduce the accepted lettered page"
     );
     ensure!(

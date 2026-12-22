@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "builder-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-store",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "builder-delivery"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-core",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "builder-export"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-delivery",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "builder-gpu"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "naga",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "builder-host"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "builder-install"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "builder-io"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "builder-mcp"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-delivery",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "builder-render"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "fontdue",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "builder-store"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "numera-comic-builder"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-core",
@@ -3244,7 +3244,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "builder-install",

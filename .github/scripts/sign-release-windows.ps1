@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:SIGNING_RUNNER -ne 'github-hosted' -or
-    $env:GITHUB_REPOSITORY -ne 'KiaroSama/Numera-Comic-Builder' -or $env:GITHUB_REF -ne 'refs/tags/2.1') {
-    throw 'Signing requires the protected 2.1 job on a disposable GitHub-hosted runner.'
+    $env:GITHUB_REPOSITORY -ne 'KiaroSama/Numera-Comic-Builder' -or $env:GITHUB_REF -ne 'refs/tags/2.2') {
+    throw 'Signing requires the protected 2.2 job on a disposable GitHub-hosted runner.'
 }
 $fingerprint = $env:CERTIFICATE_SHA256
 if ($fingerprint -notmatch '^[A-Fa-f0-9]{64}$' -or

@@ -573,3 +573,92 @@ fn invalid_xml_titles_cannot_replace_a_previous_delivery() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn gamma_tagged_pages_require_pdf_normalization_and_keep_prior_deliveries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let art = root.join("gray.png");
+    let plan = root.join("layout.json");
+    let book = root.join("book");
+    let write_art = |tagged: bool| -> Result<()> {
+        let mut encoder = png::Encoder::new(File::create(&art)?, 16, 12);
+        encoder.set_color(png::ColorType::Grayscale);
+        if tagged {
+            encoder.set_source_gamma(png::ScaledFloat::from_scaled(51000));
+        }
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&[120; 16 * 12])?;
+        writer.finish()?;
+        Ok(())
+    };
+    write_art(false)?;
+    let spec = json!({"title":"Gray studies","pages":[{"id":"one","art":"gray.png"}]});
+    fs::write(&plan, serde_json::to_vec(&spec)?)?;
+    compose(&plan, &book)?;
+    let mut published = Vec::new();
+    {
+        let approval = support::approve(root, &book)?;
+        for edition in ["clean", "lettered"] {
+            for quality in ["low", "medium", "high", "lossless", "max"] {
+                let output = root.join(format!("{edition}-{quality}.pdf"));
+                export(&approval, &output, edition, quality)?;
+                let bytes = fs::read(&output)?;
+                assert!(bytes.ends_with(b"%%EOF\n"));
+                published.push((output, edition, quality, bytes));
+            }
+        }
+    }
+
+    write_art(true)?;
+    compose(&plan, &book)?;
+    assert_eq!(
+        builder_delivery::publication_status(root, &book)?["status"],
+        "stale"
+    );
+    assert!(builder_delivery::require_publication_approval(root, &book).is_err());
+    let approval = support::approve(root, &book)?;
+    for (output, edition, quality, original) in published {
+        let error = export(&approval, &output, edition, quality).unwrap_err();
+        assert!(format!("{error:#}").contains("explicit color normalization"));
+        assert_eq!(fs::read(&output)?, original);
+    }
+
+    let index = approval.book_index();
+    let page = &index.pages[0];
+    let expected = fs::read(book.join(&page.clean))?;
+    let raster = Raster::load(&book.join(&page.clean))?;
+    assert_eq!(
+        raster.info.gama_chunk,
+        Some(png::ScaledFloat::from_scaled(51000))
+    );
+    let mut archives = Vec::new();
+    for (ext, member) in [
+        ("epub", "EPUB/images/p000001.png"),
+        ("cbz", "000001.png"),
+        ("zip", page.clean.as_str()),
+    ] {
+        let output = root.join(format!("reader.{ext}"));
+        export(&approval, &output, "clean", "lossless")?;
+        let mut zip = zip::ZipArchive::new(File::open(&output)?)?;
+        let mut delivered = Vec::new();
+        zip.by_name(member)?.read_to_end(&mut delivered)?;
+        assert_eq!(delivered, expected);
+        archives.push((output.clone(), fs::read(output)?));
+    }
+    let output = root.join("reader.png");
+    export(&approval, &output, "clean", "lossless")?;
+    assert_eq!(fs::read(&output)?, expected);
+    archives.push((output, expected));
+
+    // A normal subsequent job updates the dependency evidence. Even a held
+    // approval must fail without replacing an already published reader file.
+    let ledger = root.join("jobs/host/ledger.json");
+    fs::create_dir_all(ledger.parent().context("Missing ledger directory")?)?;
+    fs::write(&ledger, br#"{"jobs":[{"id":"next-work"}]}"#)?;
+    for (output, original) in archives {
+        assert!(export(&approval, &output, "clean", "lossless").is_err());
+        assert_eq!(fs::read(&output)?, original);
+    }
+    Ok(())
+}

@@ -21,6 +21,8 @@ impl Bounds {
 }
 #[derive(Deserialize)]
 pub struct Map {
+    #[serde(default)]
+    pub pixel_hash_version: crate::raster::PixelHashVersion,
     pub effect_renderer: Option<crate::EffectRenderer>,
     pub lettering_version: Option<u32>,
     pub schema_version: u32,

@@ -194,17 +194,18 @@ fn publish_with_sync<T: Serialize>(
     let revisions = dir.join("revisions");
     let new_directory = !revisions.exists();
     immutable(&revisions.join(format!("{key}.json")), &data)?;
+    // An identical retry may follow a failed sync, even if its pointer is visible.
+    sync_directory(&revisions)?;
+    if new_directory {
+        sync_directory(dir)?;
+    }
     if previous.as_deref() != Some(&key) {
-        sync_directory(&revisions)?;
-        if new_directory {
-            sync_directory(dir)?;
-        }
         let bytes = serde_json::to_vec(&Pointer {
             revision: key.clone(),
         })?;
         stage(&path, &bytes)?.persist(&path).map_err(|e| e.error)?;
-        sync_directory(dir)?;
     }
+    sync_directory(dir)?;
     Ok(key)
 }
 
@@ -300,6 +301,37 @@ mod tests {
             ]
         );
         assert_eq!(current::<String>(root)?.0, key);
+        Ok(())
+    }
+
+    #[test]
+    fn retry_after_pointer_sync_failure_confirms_durability() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let old = publish(root, &"first", None)?;
+        let failure = publish_with_sync(root, &"second", Some(&old), |dir| {
+            if dir == root {
+                Err(io::Error::other("injected pointer sync failure"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(failure.is_err());
+        let (key, current_value) = current::<String>(root)?;
+        assert_eq!(current_value, "second");
+        let pointer = fs::read(root.join("current.json"))?;
+
+        // The visible pointer does not prove the preceding directory sync succeeded.
+        let retry = publish_with_sync(root, &"second", Some(&key), |dir| {
+            if dir == root {
+                Err(io::Error::other("pointer sync still unavailable"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(retry.is_err());
+        assert_eq!(publish(root, &"second", Some(&key))?, key);
+        assert_eq!(fs::read(root.join("current.json"))?, pointer);
         Ok(())
     }
 

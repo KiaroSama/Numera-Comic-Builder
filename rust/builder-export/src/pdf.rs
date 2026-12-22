@@ -92,7 +92,7 @@ fn flate(data: &[u8]) -> Result<Vec<u8>> {
     e.write_all(data)?;
     Ok(e.finish()?)
 }
-fn profile(page: &Raster) -> Result<Option<&[u8]>> {
+pub(super) fn profile(page: &Raster) -> Result<Option<&[u8]>> {
     let inf = &page.info;
     let n = page.channels() - usize::from(page.has_alpha());
     ensure!(

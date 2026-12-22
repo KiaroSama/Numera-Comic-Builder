@@ -297,8 +297,9 @@ fn storyboard_report(index: &SourceIndex, project: &Path, board: &Board) -> Resu
     let mut missing_beats = vec![];
     for (id, b) in &board.beats {
         if b.essential {
-            essential_source.extend(b.source_span_ids.iter().map(String::as_str));
-            if !mapped_beats.contains(id.as_str()) {
+            if mapped_beats.contains(id.as_str()) {
+                essential_source.extend(b.source_span_ids.iter().map(String::as_str));
+            } else {
                 missing_beats.push(id);
             }
         }
