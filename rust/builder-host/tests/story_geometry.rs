@@ -387,6 +387,41 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
             "Look over one shoulder."
         ])
     );
+    let mut dash = r.clone();
+    dash["job_id"] = json!("local-dash-reference");
+    dash["geometry"]["panels"][0]["prompt"] = json!("--seed");
+    prepare(root, &put(root, "dash.json", &dash)?)?;
+    let literal = geometry_recipe(
+        root,
+        &put(
+            root,
+            "dash-brief.json",
+            &json!({"job_id":"local-dash-reference","subject_cast_id":"aria","seed":13}),
+        )?,
+        "story2board",
+    )?;
+    let argv = literal["argv"].as_array().context("Missing recipe arguments")?;
+    assert_eq!(
+        &argv[..4],
+        &json!(["python", "main.py", "--subject", "traveller aria"])
+            .as_array()
+            .unwrap()[..]
+    );
+    assert_eq!(
+        argv[4].as_str().and_then(|prompt| prompt.lines().next()),
+        Some("--ref_panel_prompt=--seed")
+    );
+    assert_eq!(
+        &argv[5..10],
+        &json!(["--seed","13","--output_dir","outputs/local-dash-reference","--panel_prompts"])
+            .as_array()
+            .unwrap()[..]
+    );
+    assert_eq!(argv.len(), 11);
+    assert_eq!(
+        argv[10].as_str().and_then(|prompt| prompt.lines().next()),
+        Some("Look over one shoulder.")
+    );
     r["job_id"] = json!("local-acting");
     r["geometry"]["panels"][1]["visual_checks"] = json!([
         {"kind":"expression","note":"Her pupils slide right before her head turns."},
