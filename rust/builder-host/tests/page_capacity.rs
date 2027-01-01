@@ -95,6 +95,12 @@ fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_
     let parts = prepared["parts"].as_array().unwrap();
     for (i, (job, part)) in jobs.iter().zip(parts).enumerate() {
         assert_eq!(job["references"], spec["panels"][i]["references"]);
+        let id = spec["panels"][i]["id"].as_str().context("Missing panel ID")?;
+        let prompt = job["prompt"].as_str().context("Missing panel prompt")?;
+        for n in 1..=3 {
+            assert!(prompt.contains(&format!("Reference {n} for panel {id}: role environment.")));
+        }
+        assert!(!prompt.contains("Reference 4 for panel"));
         let original = root.join(format!("view-{i}.png"));
         let hash = hex::encode(Sha256::digest(fs::read(&original)?));
         let refs: Vec<_> = job["references"]
@@ -355,8 +361,11 @@ fn reference_capacity_counts_verified_images_and_preserves_every_role() -> Resul
     let prompt = args["prompt"]
         .as_str()
         .context("Missing role instructions")?;
-    assert!(prompt.contains("Reference role prop: plates/clock.png."));
-    assert!(prompt.contains("Reference role style: plates/clock.png."));
+    assert!(prompt.contains("Reference 1 for panel right: role prop."));
+    assert!(prompt.contains("Reference 1 for panel right: role style."));
+    assert!(prompt.contains("Reference 1 for panel left: role environment."));
+    assert!(prompt.contains("Reference 5 for panel right: role environment."));
+    assert!(!prompt.contains("plates/clock.png"));
     fs::write(root.join("plates/copy.png"), b"incomplete restored copy")?;
     assert!(page_preflight(root, &path).is_err());
     Ok(())
