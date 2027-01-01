@@ -10,6 +10,74 @@ use story::{cast, digest, put, recipe, request};
 use tempfile::tempdir;
 
 #[test]
+fn local_art_only_recipes_keep_reserves_unlettered() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut req = request(root)?;
+    let (binding, reference) = cast(root, "traveller", 100)?;
+    req["cast_bindings"] = json!([binding]);
+    req["cast_ids"] = json!(["traveller"]);
+    req["references"] = json!([reference]);
+    for panel in [0, 1] {
+        req["geometry"]["panels"][panel]["subjects"] =
+            json!([{"cast_id":"traveller","rect":[0.1,0.1,0.5,0.5]}]);
+    }
+    human::confirm(root, &req)?;
+    prepare(root, &put(root, "legacy.json", &req)?)?;
+    let legacy = recipe(root, "courtyard-001", "diffsensei")?;
+    // Legacy local balloon conditioning stays in latent-aligned coordinates.
+    assert_eq!(
+        legacy["calls"][0]["kwargs"]["dialog_bbox"],
+        json!([[0.0, 0.0, 0.40625, 0.25]])
+    );
+
+    req["job_id"] = json!("art-only-local");
+    req["geometry"]["art_only"] = json!(true);
+    prepare(root, &put(root, "art-only.json", &req)?)?;
+    let diff = recipe(root, "art-only-local", "diffsensei")?;
+    let storyboard = recipe(root, "art-only-local", "story2board")?;
+    for call in diff["calls"].as_array().context("Missing local calls")? {
+        assert_eq!(call["kwargs"]["dialog_bbox"], json!([]));
+        assert_eq!(call["kwargs"]["ip_bbox"].as_array().map(Vec::len), Some(1));
+        let prompt = call["kwargs"]["prompt"]
+            .as_str()
+            .context("Missing prompt")?;
+        assert!(prompt.contains("without speech or thought balloon outlines"));
+    }
+    assert!(
+        diff["calls"][0]["kwargs"]["prompt"]
+            .as_str()
+            .context("Missing first prompt")?
+            .contains("Reserve [0.0, 0.0, 0.5, 0.25] for later lettering.")
+    );
+    let argv = storyboard["argv"]
+        .as_array()
+        .context("Missing Story2Board argv")?;
+    let ref_flag = argv
+        .iter()
+        .position(|arg| arg == "--ref_panel_prompt")
+        .context("Missing reference flag")?;
+    let panel_flag = argv
+        .iter()
+        .position(|arg| arg == "--panel_prompts")
+        .context("Missing panel flag")?;
+    let reference_prompt = argv[ref_flag + 1]
+        .as_str()
+        .context("Missing reference prompt")?;
+    let panel_prompt = argv[panel_flag + 1]
+        .as_str()
+        .context("Missing target prompt")?;
+    assert!(reference_prompt.contains("Reserve [0.0, 0.0, 0.5, 0.25] for later lettering."));
+    for prompt in [reference_prompt, panel_prompt] {
+        assert!(prompt.contains("without speech or thought balloon outlines"));
+    }
+    for output in [diff, storyboard] {
+        assert_eq!(output["lettering_condition"], "text_only_reserves");
+    }
+    Ok(())
+}
+
+#[test]
 fn recipe_locks_contract_and_recipe_directions_contract() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
