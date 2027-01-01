@@ -293,6 +293,53 @@ pub(crate) fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
     Ok([x, y, (x + w).min(1.0), (y + h).min(1.0)])
 }
 
+// Map the prior plan's pixel edges into the authorized native original.
+// Keeping both edges on one integer lattice prevents adjacent frames diverging
+// through independently rounded widths and origins.
+fn native_anchor_frame(
+    frame: [u32; 4],
+    planned: [u32; 2],
+    actual: [u32; 2],
+) -> Result<[u32; 4]> {
+    let [x, y, w, h] = frame;
+    let [pw, ph] = planned;
+    let [aw, ah] = actual;
+    ensure!(
+        pw > 0
+            && ph > 0
+            && aw > 0
+            && ah > 0
+            && u64::from(pw) * u64::from(ah) == u64::from(ph) * u64::from(aw),
+        "Native continuity anchor changes aspect ratio; replan"
+    );
+    let scale = |edge: u32, from: u32, to: u32| -> Result<u32> {
+        ensure!(edge <= from, "Continuity anchor frame falls outside the plan");
+        let rounded = u64::from(edge)
+            .checked_mul(u64::from(to))
+            .and_then(|n| n.checked_add(u64::from(from) / 2))
+            .context("Continuity anchor coordinate overflow")?
+            / u64::from(from);
+        Ok(u32::try_from(rounded)?)
+    };
+    let left = scale(x, pw, aw)?;
+    let top = scale(y, ph, ah)?;
+    let right = scale(
+        x.checked_add(w).context("Continuity anchor frame overflow")?,
+        pw,
+        aw,
+    )?;
+    let bottom = scale(
+        y.checked_add(h).context("Continuity anchor frame overflow")?,
+        ph,
+        ah,
+    )?;
+    ensure!(
+        right > left && bottom > top && right <= aw && bottom <= ah,
+        "Continuity anchor frame collapses or falls outside the native original; replan"
+    );
+    Ok([left, top, right - left, bottom - top])
+}
+
 fn anchor_shot(
     r: &RenderJobRequest,
     a: &Anchor,
@@ -334,13 +381,39 @@ fn anchor_shot(
     let path = result["original"]
         .as_str()
         .context("Anchor original path missing")?;
+    let bytes = bounded(&content(root, path)?, 128 << 20)?;
     ensure!(
         result["receipt"]["request_sha256"] == a.request_sha256
             && result["receipt"]["file_sha256"] == a.original_sha256
-            && result["receipt"]["width"] == p.canvas.width
-            && result["receipt"]["height"] == p.canvas.height
-            && sha(&bounded(&content(root, path)?, 128 << 20)?) == a.original_sha256,
+            && sha(&bytes) == a.original_sha256,
         "Anchor receipt or accepted original changed"
+    );
+    // Acceptance already fully decoded these hash-bound original bytes.
+    // Re-read their dimensions with the same encoding and pixel bounds,
+    // rather than treating the mutable receipt as a geometry authority.
+    let format = image::guess_format(&bytes)?;
+    ensure!(
+        matches!(
+            format,
+            image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+        ),
+        "Unsupported continuity anchor original encoding"
+    );
+    let (width, height) =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes.as_slice()), format)
+            .into_dimensions()?;
+    ensure!(
+        width > 0 && height > 0 && u64::from(width) * u64::from(height) <= 48_000_000,
+        "Continuity anchor original exceeds decoded size limits"
+    );
+    ensure!(
+        result["receipt"]["width"] == width && result["receipt"]["height"] == height,
+        "Anchor receipt and accepted original dimensions differ"
+    );
+    let native = width != p.canvas.width || height != p.canvas.height;
+    ensure!(
+        !native || p.canvas.accept_native_dimensions,
+        "Native continuity anchor dimensions require explicit permission; replan"
     );
     crate::art_review::require(l, &previous, &a.original_sha256)?;
     let reference = r
@@ -348,7 +421,7 @@ fn anchor_shot(
         .iter()
         .position(|rf| rf.role == "continuity" && rf.path == path && rf.sha256 == a.original_sha256)
         .context("Attach the accepted anchor original as a continuity reference")?;
-    let shot = p
+    let mut shot = p
         .geometry
         .as_ref()
         .and_then(|geometry| geometry.panels.iter().find(|s| s.id == a.panel_id))
@@ -366,6 +439,13 @@ fn anchor_shot(
             "Anchor depicts a superseded sheet for {}",
             cast.cast_id
         );
+    }
+    if native {
+        shot.frame = native_anchor_frame(
+            shot.frame,
+            [p.canvas.width, p.canvas.height],
+            [width, height],
+        )?;
     }
     Ok((shot, reference + 1))
 }

@@ -651,3 +651,72 @@ fn only_a_current_hash_bound_accepted_original_can_anchor_a_new_scope() -> Resul
     assert!(recipe(root, "next-shot", "diffsensei").is_err());
     Ok(())
 }
+
+#[test]
+fn native_anchor_scales_only_when_authorized_and_exactly_same_aspect() -> Result<()> {
+    for (native, width, height) in [(true, 42, 32), (true, 42, 33), (false, 42, 32)] {
+        let directory = tempdir()?;
+        let root = directory.path();
+        let mut prior = request(root)?;
+        prior["canvas"]["accept_native_dimensions"] = json!(native);
+        human::confirm(root, &prior)?;
+        let job = prepare(root, &put(root, "req.json", &prior)?)?;
+        let png = root.join("prior.png");
+        image::GrayImage::new(width, height).save(&png)?;
+        let hash = digest(&png)?;
+        let ack = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":width,"height":height,"reference_sha256":[]});
+        let receipt_path = put(root, "ack.json", &ack)?;
+        let accepted = accept(root, "courtyard-001", &receipt_path, &png);
+        if !native {
+            assert!(accepted.is_err(), "Native dimensions require explicit permission");
+            continue;
+        }
+        let accepted = accepted?;
+        let original = accepted["original"].as_str().context("Missing original")?;
+
+        let mut next = prior.clone();
+        next["job_id"] = json!("next-shot");
+        next["page"] = json!("page-02");
+        next["canvas"] = json!({"width":21,"height":16});
+        next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
+        next["references"] = json!([{"role":"continuity","path":original,"sha256":hash}]);
+        let next_path = put(root, "next.json", &next)?;
+        if height != 32 {
+            let error = prepare(root, &next_path).unwrap_err();
+            assert!(format!("{error:#}").contains("aspect ratio"));
+            continue;
+        }
+        let mut wrong_reference = next.clone();
+        wrong_reference["references"][0]["path"] = json!("prior.png");
+        let error = prepare(root, &put(root, "wrong.json", &wrong_reference)?).unwrap_err();
+        assert!(format!("{error:#}").contains("Attach the accepted anchor original"));
+        prepare(root, &next_path)?;
+        let payload = provider_request(root, "next-shot")?;
+        let prompt = payload["transport"]["arguments"]["prompt"]
+            .as_str()
+            .context("Missing prompt")?;
+        assert!(
+            prompt.contains("Continuity reference 1 shows panel right at pixel frame [16, 0, 26, 32]")
+        );
+        assert!(prompt.contains("Panel right at [8, 0, 13, 16]"));
+        assert!(prompt.contains("Reserve [0.0, 0.0, 0.5, 0.25] for dialogue."));
+
+        let ledger_path = root.join("jobs/host/ledger.json");
+        let original_ledger = fs::read(&ledger_path)?;
+        let mut ledger: Value = serde_json::from_slice(&original_ledger)?;
+        // A receipt cannot redefine coordinates for unchanged original bytes.
+        ledger["jobs"]["courtyard-001"]["result"]["receipt"]["width"] = json!(21);
+        ledger["jobs"]["courtyard-001"]["result"]["receipt"]["height"] = json!(16);
+        fs::write(&ledger_path, serde_json::to_vec(&ledger)?)?;
+        assert!(provider_request(root, "next-shot").is_err());
+        fs::write(&ledger_path, original_ledger)?;
+        assert_eq!(provider_request(root, "next-shot")?, payload);
+
+        let path = root.join(original);
+        let original_bytes = fs::read(&path)?;
+        fs::write(&path, b"corrupt")?;
+        assert!(provider_request(root, "next-shot").is_err());
+        fs::write(&path, original_bytes)?;
+    }
+    Ok(())
+}
