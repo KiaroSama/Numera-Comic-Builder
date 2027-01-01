@@ -99,13 +99,28 @@ fn check_receipt(
                 .context("Missing planned panel frame")?;
             let result = job.result.as_ref().context("Missing accepted original")?;
             let width = result["receipt"]["width"]
-                .as_f64()
-                .filter(|n| *n > 0.0)
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
                 .context("Missing original width")?;
             let height = result["receipt"]["height"]
-                .as_f64()
-                .filter(|n| *n > 0.0)
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
                 .context("Missing original height")?;
+            let canvas = &job.request.canvas;
+            ensure!(canvas.width > 0 && canvas.height > 0, "Invalid planned canvas");
+            // The planned frame uses request-canvas pixels. A same-aspect
+            // native page without a crop shares those normalized coordinates.
+            // Explicit cover crops are in the accepted raster's native pixels.
+            let (width, height) = if crop.is_none()
+                && u64::from(width) * u64::from(canvas.height)
+                    == u64::from(height) * u64::from(canvas.width)
+            {
+                (f64::from(canvas.width), f64::from(canvas.height))
+            } else {
+                (f64::from(width), f64::from(height))
+            };
             let [offset_x, offset_y, _, _] = crop.unwrap_or_default();
             let x = f64::from(x) + f64::from(offset_x);
             let y = f64::from(y) + f64::from(offset_y);
