@@ -92,11 +92,19 @@ pub fn sanitize_diagnostic(message: &str) -> String {
                 })
                 .unwrap_or(tail.len());
             Some((index, index + end, "[redacted URL]"))
+        } else if tail.starts_with(b"bearer") && tail.get(6).is_some_and(space) {
+            let start = index + 6;
+            bytes[start..]
+                .iter()
+                .position(|byte| !space(byte))
+                .map(|offset| {
+                    let start = start + offset;
+                    (start, value_end(bytes, start, false), "[redacted]")
+                })
         } else if let Some(marker) = [
             "invalid type: string ",
             "unknown variant ",
             "unknown field ",
-            "bearer ",
         ]
         .into_iter()
         .find(|marker| tail.starts_with(marker.as_bytes()))
