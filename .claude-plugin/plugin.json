@@ -1,7 +1,7 @@
 {
   "name": "numera-comic-builder",
   "version": "2.2.0",
-  "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+  "description": "Turn novels into English comics with five authoring skills, four writing guides and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
   "author": {
     "name": "KiaroSama",
     "url": "https://github.com/KiaroSama"
@@ -23,6 +23,10 @@
     "./skills/numera-comic-cast/",
     "./skills/numera-comic-cast-renditions/",
     "./skills/numera-comic-lettering/",
+    "./skills/persian/",
+    "./skills/persian-writing/",
+    "./skills/avoid-ai-writing/",
+    "./skills/ux-writing/",
     "./skills/numera-comic-builder/references/voice/humanizer/"
   ],
   "commands": "./commands/"

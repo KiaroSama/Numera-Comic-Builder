@@ -229,7 +229,7 @@ Wire each stage's working CLI handler as that stage lands: Task 2 owns `init`/st
 
 - [ ] The repository builds from a clean checkout with the pinned Rust toolchain and documented platform prerequisites.
 - [ ] First-party product logic and installation tooling are Rust; no required hidden Python/Node/image-engine runtime exists.
-- [ ] All 13 formats use supported fields and share five authoring skills and one Rust executable. Check that a client lists all five skills independently and that a project copy preserves every reference.
+- [ ] All 13 formats use supported fields and share five authoring and four writing skills and one Rust executable. Check that a client lists all nine skills independently and that a project copy preserves every reference.
 - [ ] Mandatory source formats preserve originals, order, language evidence, and illustration references.
 - [ ] Full adaptation retains the source coverage ledger; no fixed page cap or budget path silently abridges.
 - [ ] English-only text includes balloons, captions, signs, and on-art SFX; Humanizer preserves source meaning and locked terms.

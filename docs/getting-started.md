@@ -216,7 +216,7 @@ Place the following JSON in `book/layout-plan.json`. Use the actual art path and
 
 The native revision keeps `art.png` as the immutable unlettered master. The compositor builds `clean.png` with empty balloon shapes and `lettered.png` with the same shapes and the finished text.
 
-Use the bundled Humanizer guide to turn translated dialogue into spoken English. For manga, choose `comic_neue_bold` for speech, `comic_neue_regular` for a whisper and `comic_neue_bold_italic` for thoughts or emphasis. Use `bangers_regular` for impact lettering and `kalam_bold` for handwritten captions. Set `balloon_shape: "oval"` on speech or whisper regions to fit text inside an oval shell. Read the finished pages at reading size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
+Before translating or reviewing any translation, load all four packaged writing skills via the [writing and translation workflow](../skills/numera-comic-builder/references/voice/index.md). Use the bundled Humanizer guide to turn translated dialogue into spoken English. For manga, choose `comic_neue_bold` for speech, `comic_neue_regular` for a whisper and `comic_neue_bold_italic` for thoughts or emphasis. Use `bangers_regular` for impact lettering and `kalam_bold` for handwritten captions. Set `balloon_shape: "oval"` on speech or whisper regions to fit text inside an oval shell. Read the finished pages at reading size before approving the layout. [Lettering skill](../skills/numera-comic-lettering/SKILL.md)
 
 ```json
 {

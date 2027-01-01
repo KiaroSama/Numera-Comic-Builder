@@ -1,5 +1,12 @@
-# English reader edition
+# Writing and translation workflow
 
-Use Humanizer 4.0.0 for the English narration, dialogue and reader-facing copy. Its MIT license remains beside the guide. Use the host's Persian or Japanese reading capability to verify input and names. Keep publication in English unless the book contract changes. Preserve original-source text privately for review. Russian and Persian writing guides can serve their respective communication languages. [Pinned Humanizer](https://github.com/blader/humanizer/tree/b48c832f0f809c1b5658edbb838c2521b72f2413)
+Before every translation or translation review (including non-Persian translations), load all four bundled skills by opening these files. Do not rely on host installation, external downloads, or skill names alone.
 
-For Persian notes, use the host's `persian-writing:persian-writing` and `persian` guides when installed. Use the first for natural phrasing and the second for spelling, half-spaces and right-to-left punctuation. Keep personal names and the source transcription intact. The English adaptation still receives its own Humanizer pass. [Persian Writing 1.4.0](https://github.com/ali2000hos/persian-writing/tree/28d61f4c1c11b366ea016e56c1977c0ce7210af0) · [Persian 2.0.0](https://github.com/Mojtaba-Alehosseini/persian-skill/tree/7e6b8de9c8ec8ed2c7c6838012f6f891a57f0bff)
+1. [persian](../../../persian/SKILL.md): Persian source comprehension, writing mechanics and register.
+2. [persian-writing](../../../persian-writing/SKILL.md): translation, natural phrasing and localization.
+3. [avoid-ai-writing](../../../avoid-ai-writing/SKILL.md): editorial review, especially English.
+4. [ux-writing](../../../ux-writing/SKILL.md): signs, labels, concise reader-facing copy.
+
+Read their relevant references before drafting; apply only rules appropriate to the actual source language, target language, text function and character voice. Persian-specific rules apply only to Persian text/input interpretation. Never impose Persian spelling or English-calibrated stylistic patterns on other languages. Preserve locked source meaning, names, figures, speaker intent, uncertainty, reading order and region/beat IDs; check the final wording against the source before approval. Do not use upstream tooling, automated authorship scoring or external services.
+
+English remains the default publication language for original creation, and the current renderer's supported output contract does not change. For a translation or adaptation into English, also use the bundled [Humanizer 4.0.0](humanizer/SKILL.md) for narration, spoken dialogue and reader-facing copy, and read it aloud. The user may request a different language, but no new renderer support is implied. Original English creation does not require pretending a translation occurred. Keep original-source text privately for review.

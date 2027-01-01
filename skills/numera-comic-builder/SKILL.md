@@ -9,7 +9,7 @@ Start with a book directory, the source file, the selected physical pages or cha
 
 ## Check the host
 
-Use one discovery route. If the host already lists all five comic skills, keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 2.2.0 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
+Use one discovery route. If the host already lists all nine skills (five authoring and four writing skills), keep that installation. For a separate workspace that needs skill files, run `bin/numera-comic-builder install-skills --source . --client CLIENT --project WORKSPACE --dry-run` from the matching 2.2.0 package. Choose the [client directory](https://github.com/KiaroSama/Numera-Comic-Builder/blob/main/docs/plugin-compatibility.md#project-skills) and confirm the preview before removing `--dry-run`. Keep the executable in the package. Restart the client and verify discovery.
 
 ## Start or resume a book
 
@@ -23,6 +23,8 @@ numera-comic-builder --project book plan
 When reopening an editable archive, keep the verified page assets and maps. After a title change, compare the unchanged page revisions and review the book again. For webtoon delivery, check proposed `safe_cuts_y` in both editions at final size. Keep the last good layout until composition verifies the cuts against actual lettering and effects.
 
 Use the actual requested range. Read the source worklist, check physical-page order against the original, and submit `ocr --receipt` for unresolved text, illustrations and reading order. Keep covers, illustrations and contents in their original positions. For an existing book, start with `inspect` and continue from the current evidence. When invoking the CLI from an agent, pass the project directory explicitly, parse JSON on stdout and check the exit status before advancing.
+
+Before drafting or reviewing any translated or source-adapted text, follow the mandatory [writing and translation workflow](references/voice/index.md). Load all four packaged writing skills, apply relevant language rules and keep source facts and character voice intact.
 
 | Stage | Skill and handoff |
 | --- | --- |

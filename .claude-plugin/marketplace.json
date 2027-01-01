@@ -5,13 +5,13 @@
     "url": "https://github.com/KiaroSama"
   },
   "metadata": {
-    "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art."
+    "description": "Turn novels into English comics with five authoring skills, four writing guides and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art."
   },
   "plugins": [
     {
       "name": "numera-comic-builder",
       "version": "2.2.0",
-      "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+      "description": "Turn novels into English comics with five authoring skills, four writing guides and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
       "author": {
         "name": "KiaroSama",
         "url": "https://github.com/KiaroSama"

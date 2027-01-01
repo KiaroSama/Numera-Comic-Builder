@@ -19,12 +19,16 @@ struct Metadata {
     skills: Vec<String>,
 }
 
-pub(crate) const SKILLS: [&str; 5] = [
+pub(crate) const SKILLS: [&str; 9] = [
     "numera-comic-builder",
     "numera-comic-storyboard",
     "numera-comic-cast",
     "numera-comic-cast-renditions",
     "numera-comic-lettering",
+    "persian",
+    "persian-writing",
+    "avoid-ai-writing",
+    "ux-writing",
 ];
 
 pub(crate) const COMMANDS: [&str; 8] = [
@@ -48,7 +52,7 @@ pub(crate) fn expected(root: &Path) -> Result<BTreeMap<String, Value>> {
         "Package skill list differs from the native registry"
     );
     let base = json!({"name":meta.name,"version":meta.version,"description":meta.description,"author":{"name":meta.author,"url":format!("https://github.com/{}",meta.author)},"homepage":meta.repository,"repository":meta.repository,"license":meta.license,"keywords":meta.keywords});
-    let interface = json!({"displayName":meta.title,"shortDescription":"Build comics with five authoring skills.","longDescription":meta.description,"developerName":meta.author,"category":"Productivity","capabilities":["Read","Write","Bash"],"websiteURL":meta.repository,"defaultPrompt":meta.prompts,"brandColor":"#34302B"});
+    let interface = json!({"displayName":meta.title,"shortDescription":"Build comics with five authoring and four writing skills.","longDescription":meta.description,"developerName":meta.author,"category":"Productivity","capabilities":["Read","Write","Bash"],"websiteURL":meta.repository,"defaultPrompt":meta.prompts,"brandColor":"#34302B"});
     let mut agent = base.clone();
     agent["$schema"] = json!("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
     agent["extensions"] = json!({"com.openai":{"skills":"./skills/","interface":interface}});

@@ -11,7 +11,7 @@ Use the installed `numera-comic-builder` executable, or its absolute path under 
 
 ## Write spoken English
 
-Apply the bundled Humanizer guide to the English draft. Read each line aloud in the speaker's voice. Use natural contractions, short reactions and conversational word order. Preserve the speaker's intent, names, who knows what and which details are uncertain. Keep a character's register through their word choice and rhythm. [English Humanizer](../numera-comic-builder/references/voice/humanizer/SKILL.md)
+Before editing, drafting or reviewing any translation, load all four packaged writing skills via the mandatory [writing and translation workflow](../numera-comic-builder/references/voice/index.md) and check the final text against its source. Apply the bundled Humanizer guide to the English draft. Read each line aloud in the speaker's voice. Use natural contractions, short reactions and conversational word order. Preserve the speaker's intent, names, who knows what and which details are uncertain. Keep a character's register through their word choice and rhythm. [English Humanizer](../numera-comic-builder/references/voice/humanizer/SKILL.md)
 
 Choose the delivery before fitting the box. For manga, use `comic_neue_bold` for speech, `comic_neue_regular` for a whisper, and `comic_neue_bold_italic` for thoughts or strong stress. Use `kalam_bold` when a caption calls for a handwritten voice and `bangers_regular` for impact lettering. Keep quiet speech legible at page size. Set `font_size` and `min_font_size` for each region. DejaVu Sans remains available for a conventional sans-serif treatment.
 

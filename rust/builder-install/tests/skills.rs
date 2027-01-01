@@ -34,13 +34,13 @@ fn standalone_routes_install_complete_skills_once() -> Result<()> {
         let project = temp.path().join(format!("new workspace {client}"));
         fs::create_dir(&project)?;
         let dest = project.join(folder);
-        assert_eq!(install_skills(&root, &project, client, true)?["changes"], 5);
+        assert_eq!(install_skills(&root, &project, client, true)?["changes"], 9);
         assert_eq!(fs::read_dir(&project)?.count(), 0);
         assert_eq!(
             install_skills(&root, &project, client, false)?["changes"],
-            5
+            9
         );
-        assert_eq!(fs::read_dir(&dest)?.count(), 5);
+        assert_eq!(fs::read_dir(&dest)?.count(), 9);
         for file in fs::read_to_string(root.join("install/skill-files.txt"))?
             .lines()
             .filter(|p| p.starts_with("skills/"))
@@ -142,5 +142,34 @@ fn portable_doc_links_contract() -> Result<()> {
         }
     }
     assert!(checked > 0);
+    Ok(())
+}
+
+#[test]
+fn translation_entrypoints_require_all_four_packaged_guides() -> Result<()> {
+    let root = package();
+    let temp = tempfile::tempdir()?;
+    install_skills(&root, temp.path(), "codex", false)?;
+    let skills = temp.path().join(".agents/skills");
+    let voice = skills.join("numera-comic-builder/references/voice/index.md");
+    let workflow = fs::read_to_string(voice)?;
+    assert!(workflow.contains("Before every translation or translation review"));
+    for guide in ["persian", "persian-writing", "avoid-ai-writing", "ux-writing"] {
+        assert!(workflow.contains(&format!("../../../{guide}/SKILL.md")));
+        assert!(skills.join(guide).join("SKILL.md").is_file());
+        assert!(skills.join(guide).join("UPSTREAM.md").is_file());
+        assert!(skills.join(guide).join("LICENSE").is_file());
+    }
+    assert!(workflow.contains("English remains the default publication language"));
+    assert!(workflow.contains("apply only rules appropriate"));
+    for authoring in [
+        "numera-comic-builder",
+        "numera-comic-storyboard",
+        "numera-comic-lettering",
+    ] {
+        let instructions = fs::read_to_string(skills.join(authoring).join("SKILL.md"))?;
+        assert!(instructions.contains("writing and translation workflow"));
+        assert!(instructions.contains("all four"));
+    }
     Ok(())
 }

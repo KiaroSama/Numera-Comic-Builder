@@ -42,7 +42,7 @@ jq '{
 ncb plan --beat-brief "$PLAN/beat-request.json" > "$PLAN/beat-brief.json"
 ```
 
-The example selects all retained text in the imported range. For a long book, make one request per scene or chapter using its actual span IDs. Keep the same source digest throughout. Read the returned `prompt` and `source_evidence` together. The host writes the beats from this evidence. Check disputed reading order, speaker changes, illustrations and page breaks against the original. Record unverified details as open questions.
+The example selects all retained text in the imported range. For a long book, make one request per scene or chapter using its actual span IDs. Keep the same source digest throughout. Read the returned `prompt` and `source_evidence` together. Before writing or reviewing translated beats and dialogue, the host must load all four writing skills through the [writing and translation workflow](../numera-comic-builder/references/voice/index.md). The host writes the beats from this evidence. Check disputed reading order, speaker changes, illustrations and page breaks against the original. Record unverified details as open questions.
 
 ## Write the board
 
