@@ -19,6 +19,20 @@ pub fn digest(path: &Path) -> Result<String> {
 }
 
 pub fn cast(root: &Path, id: &str, value: u8) -> Result<(Value, Value)> {
+    cast_with_states(
+        root,
+        id,
+        value,
+        json!([{"state_id":"day","costume":"A wool coat","lighting":"Daylight","continuity":"Buttoned collar"}]),
+    )
+}
+
+pub fn cast_with_states(
+    root: &Path,
+    id: &str,
+    value: u8,
+    states: Value,
+) -> Result<(Value, Value)> {
     let color = format!("{id}-color.png");
     let sketch = format!("{id}-sketch.png");
     image::RgbImage::from_fn(30, 20, |x, y| image::Rgb([value, x as u8, y as u8]))
@@ -38,7 +52,7 @@ pub fn cast(root: &Path, id: &str, value: u8) -> Result<(Value, Value)> {
         "body_back",
     ];
     let views:Vec<_>=names.iter().enumerate().map(|(i,name)|json!({"view":name,"path":color,"sha256":source,"rect":[(i%3) as f64/3.,(i/3) as f64/2.,1./3.,0.5],"sketch":{"origin":"supplied_sketch","path":sketch,"sha256":line,"source_sha256":source}})).collect();
-    let sheet = json!({"project_id":"demo","cast_id":id,"artist_id":"artist","revision":1,"identity":format!("traveller {id}"),"source_selection":{"authority":"color","era":"Fixture act I","evidence":"Original fixture color design"},"sources":[{"locator":"fixture://color","sha256":source,"path":color,"rights_basis":"original_creation","rights":"Original test fixture"},{"locator":"fixture://sketch","sha256":line,"path":sketch,"rights_basis":"original_creation","rights":"Original test fixture"}],"states":[{"state_id":"day","costume":"A wool coat","lighting":"Daylight","continuity":"Buttoned collar"}],"views":views});
+    let sheet = json!({"project_id":"demo","cast_id":id,"artist_id":"artist","revision":1,"identity":format!("traveller {id}"),"source_selection":{"authority":"color","era":"Fixture act I","evidence":"Original fixture color design"},"sources":[{"locator":"fixture://color","sha256":source,"path":color,"rights_basis":"original_creation","rights":"Original test fixture"},{"locator":"fixture://sketch","sha256":line,"path":sketch,"rights_basis":"original_creation","rights":"Original test fixture"}],"states":states,"views":views});
     let rev = cast_register(root, &put(root, "sheet.json", &sheet)?)?;
     let review = json!({"project_id":"demo","cast_id":id,"revision":1,"sheet_sha256":rev["sheet_sha256"],"reviewer_id":"reviewer","decision":"accept","reviewed_renditions":["color","monochrome","sketch"],"notes":"Checked the six fixture angles and all three renditions."});
     cast_review(root, &put(root, "review.json", &review)?)?;
