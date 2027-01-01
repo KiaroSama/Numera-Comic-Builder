@@ -289,6 +289,86 @@ fn missing_or_duplicated_sketch_and_unexplained_neutral_authority_are_rejected()
     neutral["source_selection"]["achromatic_reason"] =
         json!("The approved modern color design specifies entirely neutral tones.");
     cast_register(root, &put(root, "neutral.json", &neutral)?)?;
+
+    // A changed PNG digest is not a real sketch if every change is under
+    // zero alpha. Test both native PNG sample depths and a visible control.
+    for depth in [8, 16] {
+        let d = tempdir()?;
+        let root = d.path();
+        let (mut candidate, _) = sheet(root)?;
+        candidate["source_selection"]["achromatic_reason"] =
+            json!("The source has a documented neutral palette.");
+        for (name, hidden, stroke) in [
+            ("alpha-authority.png", false, 0),
+            ("alpha-hidden.png", true, 0),
+            ("alpha-visible.png", true, 1),
+            ("alpha-partial.png", true, 2),
+        ] {
+            if depth == 8 {
+                image::RgbaImage::from_fn(90, 60, |x, y| {
+                    let alpha = if x < 9 { 0 } else if x < 18 { 1 } else { 255 };
+                    let value = if x < 9 {
+                        if hidden { 255 } else { 0 }
+                    } else if (stroke == 1 && x == 30 || stroke == 2 && x == 12) && y < 30 {
+                        0
+                    } else {
+                        120
+                    };
+                    image::Rgba([value, value, value, alpha])
+                })
+                .save(root.join(name))?;
+            } else {
+                image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(90, 60, |x, y| {
+                    let alpha = if x < 9 { 0 } else if x < 18 { 1 } else { u16::MAX };
+                    let value = if x < 9 {
+                        if hidden { u16::MAX } else { 0 }
+                    } else if (stroke == 1 && x == 30 || stroke == 2 && x == 12) && y < 30 {
+                        0
+                    } else {
+                        30_840
+                    };
+                    image::Rgba([value, value, value, alpha])
+                })
+                .save(root.join(name))?;
+            }
+        }
+        let source = hex::encode(Sha256::digest(fs::read(root.join("alpha-authority.png"))?));
+        candidate["sources"][0]["sha256"] = json!(source);
+        candidate["sources"][0]["path"] = json!("alpha-authority.png");
+        for (revision, sketch_path) in [
+            (1, "alpha-hidden.png"),
+            (1, "alpha-visible.png"),
+            (2, "alpha-partial.png"),
+        ] {
+            let sketch = hex::encode(Sha256::digest(fs::read(root.join(sketch_path))?));
+            assert_ne!(source, sketch);
+            candidate["revision"] = json!(revision);
+            candidate["sources"][1]["sha256"] = json!(sketch);
+            for view in candidate["views"].as_array_mut().unwrap() {
+                view["path"] = json!("alpha-authority.png");
+                view["sha256"] = json!(source);
+                view["sketch"]["path"] = json!(sketch_path);
+                view["sketch"]["sha256"] = json!(sketch);
+                view["sketch"]["source_sha256"] = json!(source);
+            }
+            let request = put(root, "alpha.json", &candidate)?;
+            if sketch_path == "alpha-hidden.png" {
+                let error = cast_register(root, &request).unwrap_err();
+                assert!(error.to_string().contains("Sketch needs distinct drawn artwork"));
+            } else {
+                let accepted = cast_register(root, &request)?;
+                let renditions = &accepted["sheet"]["views"][0]["variants"];
+                assert_eq!(
+                    fs::read(root.join(renditions["color"]["path"].as_str().unwrap()))?,
+                    fs::read(root.join("alpha-authority.png"))?
+                );
+                assert_eq!(
+                    fs::read(root.join(renditions["sketch"]["path"].as_str().unwrap()))?,
+                    fs::read(root.join(sketch_path))?
+                );
+            }
+        }
+    }
     Ok(())
 }
 
