@@ -314,20 +314,22 @@ fn font_maintenance_contract() -> Result<()> {
         FontFace::BangersRegular,
         FontFace::KalamBold,
     ] {
-        let font = rustybuzz::Face::from_slice(face.bytes(), 0).context("Missing shaping data")?;
+        let font = harfrust::Font::new(face.bytes(), 0).context("Missing shaping data")?;
+        let shaper = harfrust::ShaperFont::new(&font);
         for text in [
             "AV office",
             "Cafe\u{0301} - 123",
             "\u{0633}\u{0644}\u{0627}\u{0645}",
         ] {
-            let mut input = rustybuzz::UnicodeBuffer::new();
+            let mut input = harfrust::Buffer::new();
             input.push_str(text);
             input.guess_segment_properties();
-            let shaped = rustybuzz::shape(&font, &[], input);
-            let glyphs: Vec<_> = shaped
+            harfrust::shape(&shaper, &mut input, harfrust::ShapeOptions::default())
+                .context("Shape maintenance fixture")?;
+            let glyphs: Vec<_> = input
                 .glyph_infos()
                 .iter()
-                .zip(shaped.glyph_positions())
+                .zip(input.glyph_positions())
                 .map(|(glyph, position)| {
                     (
                         glyph.glyph_id,
@@ -340,7 +342,13 @@ fn font_maintenance_contract() -> Result<()> {
                 })
                 .collect();
             assert!(!glyphs.is_empty());
-            signatures.push((face, sha(face.bytes()), text, font.units_per_em(), glyphs));
+            signatures.push((
+                face,
+                sha(face.bytes()),
+                text,
+                i32::from(font.units_per_em()),
+                glyphs,
+            ));
         }
     }
     let fingerprint = sha(&serde_json::to_vec(&signatures)?);

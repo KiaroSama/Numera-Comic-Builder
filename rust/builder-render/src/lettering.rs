@@ -5,14 +5,13 @@ use serde_json::{Value, json};
 
 pub struct Typeface {
     font: Font,
-    face: rustybuzz::Face<'static>,
+    face: harfrust::Font,
     pub hash: String,
 }
 impl Typeface {
     pub fn new(bytes: &'static [u8]) -> Result<Self> {
         let font = Font::from_bytes(bytes, FontSettings::default()).map_err(anyhow::Error::msg)?;
-        let face =
-            rustybuzz::Face::from_slice(bytes, 0).context("Bundled typeface is unreadable")?;
+        let face = harfrust::Font::new(bytes, 0).context("Bundled typeface is unreadable")?;
         Ok(Self {
             font,
             face,
@@ -20,14 +19,20 @@ impl Typeface {
         })
     }
     fn shape(&self, s: &str, px: f32) -> (f32, Vec<(u16, f32, f32)>) {
-        let mut buf = rustybuzz::UnicodeBuffer::new();
+        if s.is_empty() {
+            return (0.0, Vec::new());
+        }
+        let shaper = harfrust::ShaperFont::new(&self.face);
+        let mut buf = harfrust::Buffer::new();
         buf.push_str(s);
         buf.guess_segment_properties();
-        let layout = rustybuzz::shape(&self.face, &[], buf);
-        let scale = px / self.face.units_per_em() as f32;
+        if harfrust::shape(&shaper, &mut buf, harfrust::ShapeOptions::default()).is_err() {
+            return (0.0, Vec::new());
+        }
+        let scale = px / f32::from(self.face.units_per_em());
         let mut cursor = 0.0;
         let mut glyphs = Vec::new();
-        for (g, pos) in layout.glyph_infos().iter().zip(layout.glyph_positions()) {
+        for (g, pos) in buf.glyph_infos().iter().zip(buf.glyph_positions()) {
             glyphs.push((
                 g.glyph_id as u16,
                 cursor + pos.x_offset as f32 * scale,

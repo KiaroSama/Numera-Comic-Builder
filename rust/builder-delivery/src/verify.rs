@@ -105,7 +105,8 @@ fn replay_region(
         "Invalid type size"
     );
     let face =
-        rustybuzz::Face::from_slice(&font.bytes, 0).context("Font shaping data is unreadable")?;
+        harfrust::Font::new(font.bytes.clone(), 0).context("Font shaping data is unreadable")?;
+    let shaper = harfrust::ShaperFont::new(&face);
     let editable = r.editable();
     match &r.transform {
         model::Transform::Affine(m) => ensure!(
@@ -128,18 +129,25 @@ fn replay_region(
         "Line text differs from editable text"
     );
     for line in &r.lines {
-        let mut buf = rustybuzz::UnicodeBuffer::new();
-        buf.push_str(&line.text);
-        buf.guess_segment_properties();
-        let shaped = rustybuzz::shape(&face, &[], buf);
-        ensure!(
-            shaped
-                .glyph_infos()
-                .iter()
-                .map(|x| x.glyph_id)
-                .eq(line.glyphs.iter().map(|g| u32::from(g.id))),
-            "Glyph sequence does not match the font and text"
-        );
+        if line.text.is_empty() {
+            ensure!(
+                line.glyphs.is_empty(),
+                "Glyph sequence does not match the font and text"
+            );
+        } else {
+            let mut buf = harfrust::Buffer::new();
+            buf.push_str(&line.text);
+            buf.guess_segment_properties();
+            harfrust::shape(&shaper, &mut buf, harfrust::ShapeOptions::default())
+                .context("Shape text line")?;
+            ensure!(
+                buf.glyph_infos()
+                    .iter()
+                    .map(|x| x.glyph_id)
+                    .eq(line.glyphs.iter().map(|g| u32::from(g.id))),
+                "Glyph sequence does not match the font and text"
+            );
+        }
         for g in &line.glyphs {
             ensure!(g.id != 0, "Unresolved font glyph");
             let (metrics, coverage) = font.raster.rasterize_indexed(g.id, r.font_size_px);

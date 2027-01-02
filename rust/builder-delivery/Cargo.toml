@@ -12,7 +12,7 @@ builder-render = { path = "../builder-render" }
 builder-store = { path = "../builder-store" }
 fontdue = "0.9"
 png = "0.18"
-rustybuzz = "0.20"
+harfrust = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
