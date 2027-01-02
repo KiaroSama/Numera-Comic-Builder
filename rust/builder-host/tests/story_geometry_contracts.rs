@@ -240,6 +240,54 @@ fn anchor_eligibility_contract() -> Result<()> {
 }
 
 #[test]
+fn observation_placement_preserves_same_aspect_native_page_frame() -> Result<()> {
+    for (width, height, warning) in [(21, 16, 2), (42, 32, 2), (42, 24, 1)] {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let mut base = request(root)?;
+        human::confirm(root, &base)?;
+        base["canvas"]["accept_native_dimensions"] = json!(true);
+        base["geometry"]["panels"][0]["visual_checks"] = json!([
+            {"kind":"acting_beat","note":"Check the lower-right area of this panel."},
+            {"kind":"acting_beat","note":"Check the location relative to the adjoining panel."},
+            {"kind":"acting_beat","note":"Check the explicitly observed placement."}
+        ]);
+        let job = prepare(root, &put(root, "request.json", &base)?)?;
+        let picture = root.join("synthetic-art.png");
+        image::GrayImage::new(width, height).save(&picture)?;
+        let hash = digest(&picture)?;
+        let receipt = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":width,"height":height,"reference_sha256":[]});
+        let accepted = accept(
+            root,
+            "courtyard-001",
+            &put(root, "receipt.json", &receipt)?,
+            &picture,
+        )?;
+        assert_eq!(accepted["receipt"]["width"], width);
+        assert_eq!(accepted["receipt"]["height"], height);
+        let review = json!({
+            "request_sha256":job["request_sha256"],"original_sha256":hash,"reviewer_id":"reader",
+            "observations":[
+                {"panel_id":"right","check":1,"region":[0.7,0.7,0.1,0.1],"passed":true,"note":"Synthetic region in the lower right."},
+                {"panel_id":"right","check":2,"region":[0.25,0.2,0.08,0.1],"passed":true,"note":"Synthetic region toward the left."},
+                {"panel_id":"right","check":3,"region":[0.25,0.2,0.08,0.1],"observed_frame":[0.0,0.0,0.5,1.0],"passed":true,"note":"Explicitly recorded alternative panel frame."}
+            ]
+        });
+        let review_path = put(root, "review.json", &review)?;
+        let result = builder_host::art_review(root, "courtyard-001", &review_path)?;
+        assert_eq!(result["warnings"].as_array().map(Vec::len), Some(1));
+        assert_eq!(result["warnings"][0]["code"], "observation_outside_panel");
+        assert_eq!(result["warnings"][0]["panel_id"], "right");
+        assert_eq!(result["warnings"][0]["check"], warning);
+        assert_eq!(
+            result,
+            builder_host::art_review(root, "courtyard-001", &review_path)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn observation_placement_contract() -> Result<()> {
     for use_observed_frame in [false, true] {
         let temp = tempdir()?;
