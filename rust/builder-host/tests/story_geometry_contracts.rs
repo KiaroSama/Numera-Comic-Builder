@@ -239,3 +239,103 @@ fn observation_placement_contract() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn story2board_forwards_each_shots_bound_appearance() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut req = request(root)?;
+    let (binding, reference) = cast(root, "traveller", 100)?;
+    req["cast_bindings"] = json!([binding]);
+    req["cast_ids"] = json!(["traveller"]);
+    req["references"] = json!([reference]);
+    for panel in [0, 1] {
+        req["geometry"]["panels"][panel]["subjects"] =
+            json!([{"cast_id":"traveller","rect":[0.1,0.1,0.5,0.5]}]);
+    }
+    human::confirm(root, &req)?;
+    prepare(root, &put(root, "appearance.json", &req)?)?;
+    let result = recipe(root, "courtyard-001", "story2board")?;
+    let argv = result["argv"].as_array().context("Missing recipe arguments")?;
+    let ref_index = argv
+        .iter()
+        .position(|a| a == "--ref_panel_prompt")
+        .context("Missing reference prompt option")?
+        + 1;
+    let panel_index = argv
+        .iter()
+        .position(|a| a == "--panel_prompts")
+        .context("Missing target prompts option")?
+        + 1;
+    for index in [ref_index, panel_index] {
+        let prompt = argv[index].as_str().context("Missing shot prompt")?;
+        for detail in ["traveller traveller", "A wool coat", "Daylight", "Buttoned collar"] {
+            assert!(prompt.contains(detail), "Shot lost {detail}: {prompt}");
+        }
+    }
+    assert_eq!(result["identity_condition"], "text_only");
+    Ok(())
+}
+
+#[test]
+fn story2board_keeps_historical_anchor_appearance_separate() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let mut prior = request(root)?;
+    let states = json!([
+        {"state_id":"day","costume":"A wool coat","lighting":"Daylight","continuity":"Buttoned collar"},
+        {"state_id":"night","costume":"A linen shirt","lighting":"Lantern glow","continuity":"Open collar"}
+    ]);
+    let (binding, reference) = story::cast_with_states(root, "traveller", 100, states)?;
+    prior["cast_ids"] = json!(["traveller"]);
+    prior["cast_bindings"] = json!([binding]);
+    prior["references"] = json!([reference]);
+    for panel in [0, 1] {
+        prior["geometry"]["panels"][panel]["subjects"] =
+            json!([{"cast_id":"traveller","rect":[0.1,0.1,0.5,0.5]}]);
+    }
+    human::confirm(root, &prior)?;
+    let job = prepare(root, &put(root, "prior.json", &prior)?)?;
+    let img = root.join("anchor.png");
+    image::GrayImage::new(21, 16).save(&img)?;
+    let hash = digest(&img)?;
+    let receipt = json!({"request_sha256":job["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":21,"height":16,"reference_sha256":[reference["sha256"]]});
+    let accepted = accept(
+        root,
+        "courtyard-001",
+        &put(root, "receipt.json", &receipt)?,
+        &img,
+    )?;
+    let mut next = prior.clone();
+    next["job_id"] = json!("night-shot");
+    next["page"] = json!("page-02");
+    next["cast_bindings"][0]["state_id"] = json!("night");
+    next["references"] = json!([
+        reference,
+        {"role":"continuity","path":accepted["original"],"sha256":hash}
+    ]);
+    next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
+    human::confirm(root, &next)?;
+    prepare(root, &put(root, "next.json", &next)?)?;
+    let result = recipe(root, "night-shot", "story2board")?;
+    let argv = result["argv"].as_array().context("Missing recipe arguments")?;
+    let ref_index = argv
+        .iter()
+        .position(|a| a == "--ref_panel_prompt")
+        .context("Missing reference prompt option")?
+        + 1;
+    let panel_index = argv
+        .iter()
+        .position(|a| a == "--panel_prompts")
+        .context("Missing target prompts option")?
+        + 1;
+    let anchor = argv[ref_index].as_str().context("Missing anchor prompt")?;
+    assert!(anchor.contains("A wool coat") && !anchor.contains("A linen shirt"));
+    for arg in &argv[panel_index..] {
+        let prompt = arg.as_str().context("Missing target prompt")?;
+        assert!(prompt.contains("A linen shirt") && !prompt.contains("A wool coat"));
+        assert!(prompt.contains("Lantern glow") && prompt.contains("Open collar"));
+    }
+    assert_eq!(result["continuity_anchor"]["condition"], "text");
+    Ok(())
+}

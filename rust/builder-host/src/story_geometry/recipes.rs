@@ -194,6 +194,30 @@ fn diffsensei(r: &RenderJobRequest, l: &Ledger, g: &StoryGeometry) -> Result<Val
     )
 }
 
+// Story2Board re-generates its reference panel from text, so bind each shot's own
+// approved appearance rather than using only the recurring subject's global identity.
+fn shot_with_appearance(shot: &Shot, r: &RenderJobRequest, l: &Ledger) -> Result<Shot> {
+    let mut rendered = shot.clone();
+    for subject in &shot.subjects {
+        let binding = r
+            .cast_bindings
+            .iter()
+            .find(|b| b.cast_id == subject.cast_id)
+            .context("Missing cast state")?;
+        let model = sheet(l, r, &subject.cast_id)?;
+        let state = model
+            .states
+            .iter()
+            .find(|state| state.state_id == binding.state_id)
+            .context("Unreviewed cast state")?;
+        rendered.prompt.push_str(&format!(
+            "\nCharacter {}: {}. Costume: {}. Lighting: {}. Continuity: {}.",
+            subject.cast_id, model.identity, state.costume, state.lighting, state.continuity
+        ));
+    }
+    Ok(rendered)
+}
+
 fn story2board(
     spec: &Spec,
     r: &RenderJobRequest,
@@ -239,6 +263,21 @@ fn story2board(
             .all(|s| !s.prompt.trim_start().starts_with('-')),
         "Upstream panel prompt arguments cannot start with a dash"
     );
+    // The accepted continuity anchor may depict a different approved appearance
+    // of the same character. Resolve its own request, not the target's bindings.
+    let anchor_job = g
+        .anchor
+        .as_ref()
+        .map(|a| current(l, &a.job_id))
+        .transpose()?;
+    let top_request = anchor_job.as_ref().map_or(r, |job| &job.request);
+    let top_render = shot_with_appearance(top, top_request, l)?;
+    let bottom_renders = bottoms
+        .iter()
+        .map(|s| shot_with_appearance(s, r, l))
+        .collect::<Result<Vec<_>>>()?;
+    let top = &top_render;
+    let bottoms = bottom_renders.as_slice();
     let mut args = vec![
         "python".to_owned(),
         "main.py".into(),
