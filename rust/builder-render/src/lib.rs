@@ -234,28 +234,87 @@ pub fn compose(manifest: &Path, out: &Path) -> Result<()> {
     let font_dir = out.make_dir("assets")?.make_dir("fonts")?;
     let fonts = FontSet::load(&input.pages)?;
     fonts.store(&font_dir)?;
-    let mut entries = Vec::with_capacity(input.pages.len());
-    for (i, p) in input.pages.iter().enumerate() {
-        let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
-        let page_dir = pages.make_dir(&p.id)?;
-        let archived = source_archive
-            .as_ref()
-            .map(|a| a.page(i, p, &raw["pages"][i]))
-            .transpose()?
-            .flatten();
-        entries.push(
-            revision::render_one(
-                base,
-                (&page_dir, &font_dir),
-                p,
-                &fonts,
-                &evidence,
-                archived.as_ref(),
-                layout_plates.get(&p.id),
-            )
-            .with_context(|| format!("Compose page {}", p.id))?,
-        );
-    }
+    let entries = if source_archive.is_none() && input.pages.len() >= 2 {
+        let mut evidences = Vec::with_capacity(input.pages.len());
+        let mut page_dirs = Vec::with_capacity(input.pages.len());
+        for (i, p) in input.pages.iter().enumerate() {
+            evidences.push(PageEvidence::deserialize(&raw["pages"][i])?);
+            page_dirs.push(pages.make_dir(&p.id)?);
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, 4)
+            .min(input.pages.len());
+        let mut ordered: Vec<Option<Result<ComposedPage>>> =
+            (0..input.pages.len()).map(|_| None).collect();
+        let batches: Vec<Vec<(usize, Result<ComposedPage>)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if i >= input.pages.len() {
+                                break;
+                            }
+                            let p = &input.pages[i];
+                            let res = revision::render_one(
+                                base,
+                                (&page_dirs[i], &font_dir),
+                                p,
+                                &fonts,
+                                &evidences[i],
+                                None,
+                                layout_plates.get(&p.id),
+                            )
+                            .with_context(|| format!("Compose page {}", p.id));
+                            local.push((i, res));
+                        }
+                        local
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("compose worker panicked"))
+                .collect()
+        });
+        for batch in batches {
+            for (i, res) in batch {
+                ordered[i] = Some(res);
+            }
+        }
+        let mut out_entries = Vec::with_capacity(input.pages.len());
+        for slot in ordered {
+            out_entries.push(slot.context("Missing composed page result")??);
+        }
+        out_entries
+    } else {
+        let mut out_entries = Vec::with_capacity(input.pages.len());
+        for (i, p) in input.pages.iter().enumerate() {
+            let evidence = PageEvidence::deserialize(&raw["pages"][i])?;
+            let page_dir = pages.make_dir(&p.id)?;
+            let archived = source_archive
+                .as_ref()
+                .map(|a| a.page(i, p, &raw["pages"][i]))
+                .transpose()?
+                .flatten();
+            out_entries.push(
+                revision::render_one(
+                    base,
+                    (&page_dir, &font_dir),
+                    p,
+                    &fonts,
+                    &evidence,
+                    archived.as_ref(),
+                    layout_plates.get(&p.id),
+                )
+                .with_context(|| format!("Compose page {}", p.id))?,
+            );
+        }
+        out_entries
+    };
     for e in &entries {
         let page_dir = pages
             .open_dir(&e.id)?

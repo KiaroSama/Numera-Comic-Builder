@@ -12,7 +12,7 @@ The design baseline was prepared on 29 November 2026. It defines what Builder mu
 | Generation | Use the image-generation tool actually available to the host. Record its reported identity and the returned original. Named model adapters in the baseline describe compatible request formats. A built-in host request can use up to five distinct reference images. Split a larger page by panel or declare the missing capacity. |
 | Character references | Accept one, several or six existing reference images. Reuse supplied views from exact originals and fill only missing angles. Preserve matching color, monochrome and drawn sketch renditions with individual hashes and native geometry. The face views are front, three-quarter and profile. The whole-body views are front, side and back. Verify the base identity before commissioning its companion renditions. Show the current cast packet to the human and wait for an explicit decision before story rendering. [Review procedure](getting-started.md#ask-the-human-to-approve-the-cast) |
 | Publication | The default book is a faithful monochrome adaptation with editable English lettering. The clean and lettered editions share the same art. A future color edition needs its own production and verification. |
-| Release channels | The initial trial is designated unsigned. Stable publication requires a separately verified protected signing run and the files actually published for its tag. [Release channels](release.md) |
+| Release channels | Signed publication requires a separately verified protected signing run and the files actually published for its tag. [Release channels](release.md) |
 
 ## Baseline and traceability
 

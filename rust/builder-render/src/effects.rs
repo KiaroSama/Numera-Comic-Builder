@@ -207,6 +207,10 @@ pub fn paint_versioned(
     base.clear();
     drop(base);
     let outline = if rad > 0 {
+        // Precompute circular disk row half-widths once instead of calling sqrt per lit pixel.
+        let radii: Vec<usize> = (0..=rad)
+            .map(|dy| ((rad * rad - dy * dy) as f64).sqrt().floor() as usize)
+            .collect();
         let mut mask = vec![0; len];
         for y in pad..height - pad {
             for x in pad..width - pad {
@@ -215,7 +219,7 @@ pub fn paint_versioned(
                     continue;
                 }
                 for dy in -(rad as isize)..=rad as isize {
-                    let radius = ((rad * rad) as f64 - (dy * dy) as f64).sqrt().floor() as usize;
+                    let radius = radii[dy.unsigned_abs()];
                     let start = (y.wrapping_add_signed(dy)) * width + x - radius;
                     for dst in &mut mask[start..start + radius * 2 + 1] {
                         *dst = (*dst).max(cov);

@@ -37,7 +37,8 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
     // Review decisions and visible-pixel digests describe one still raster.
     // The gallery embeds the original bytes, which must not contain other frames.
     {
-        let probe = image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits.clone())?;
+        let probe =
+            image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits.clone())?;
         ensure!(
             !probe.is_apng()?,
             "Cast references require still PNGs, not APNG"
@@ -49,18 +50,30 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
     // Check native alpha samples, without converting away small nonzero values.
     // A different digest or hidden RGB is not evidence of visible artwork.
     let visible = match &decoded {
-        image::DynamicImage::ImageLumaA8(i) => {
-            i.as_raw().chunks_exact(2).any(|pixel| pixel[1] != 0)
-        }
-        image::DynamicImage::ImageLumaA16(i) => {
-            i.as_raw().chunks_exact(2).any(|pixel| pixel[1] != 0)
-        }
-        image::DynamicImage::ImageRgba8(i) => {
-            i.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 0)
-        }
-        image::DynamicImage::ImageRgba16(i) => {
-            i.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 0)
-        }
+        image::DynamicImage::ImageLumaA8(i) => i
+            .as_raw()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|pixel| pixel[1] != 0),
+        image::DynamicImage::ImageLumaA16(i) => i
+            .as_raw()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|pixel| pixel[1] != 0),
+        image::DynamicImage::ImageRgba8(i) => i
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] != 0),
+        image::DynamicImage::ImageRgba16(i) => i
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] != 0),
         _ => true,
     };
     ensure!(visible, "Cast references contain no visible pixels");

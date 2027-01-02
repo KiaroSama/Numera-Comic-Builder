@@ -7,6 +7,7 @@ use builder_render::raster::Raster;
 use flate2::{Compression, write::ZlibEncoder};
 use png::BitDepth;
 use std::{
+    borrow::Cow,
     fs::File,
     io::{BufWriter, Write},
 };
@@ -147,17 +148,21 @@ pub(super) fn profile(page: &Raster) -> Result<Option<&[u8]>> {
     }
     Ok(None)
 }
-fn raw_channels(page: &Raster) -> (Vec<u8>, Vec<u8>) {
+fn raw_channels(page: &Raster) -> (Cow<'_, [u8]>, Vec<u8>) {
+    // Opaque pages already store tightly packed color samples; borrow directly with zero copy.
+    if !page.has_alpha() {
+        return (Cow::Borrowed(&page.pixels), Vec::new());
+    }
     let s = page.bytes_per_sample();
     let stride = page.channels() * s;
-    let colors = stride - usize::from(page.has_alpha()) * s;
+    let colors = stride - s;
     let mut rgb = Vec::with_capacity(page.pixels.len() / stride * colors);
-    let mut alpha = Vec::with_capacity(page.pixels.len() / stride * (stride - colors));
+    let mut alpha = Vec::with_capacity(page.pixels.len() / stride * s);
     for p in page.pixels.chunks_exact(stride) {
         rgb.extend_from_slice(&p[..colors]);
         alpha.extend_from_slice(&p[colors..]);
     }
-    (rgb, alpha)
+    (Cow::Owned(rgb), alpha)
 }
 fn pdf_image(
     pdf: &mut Pdf<'_>,
@@ -205,12 +210,14 @@ fn pdf_image(
     } else {
         String::new()
     };
-    let content = if quality == Quality::Lossless {
-        flate(&samples)?
+    let compressed;
+    let content: &[u8] = if quality == Quality::Lossless {
+        compressed = flate(&samples)?;
+        &compressed
     } else {
-        samples
+        &samples
     };
-    pdf.stream(id,&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {colorspace} /BitsPerComponent {bits} /Interpolate false{filter}{mask}"),&content)?;
+    pdf.stream(id,&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {colorspace} /BitsPerComponent {bits} /Interpolate false{filter}{mask}"),content)?;
     Ok(id)
 }
 pub fn write(

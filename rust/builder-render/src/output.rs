@@ -4,11 +4,11 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::ErrorKind,
     path::{Component, Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 
 #[derive(Clone)]
-pub(crate) struct Directory(Rc<OpenedDirectory>);
+pub(crate) struct Directory(Arc<OpenedDirectory>);
 
 struct OpenedDirectory {
     path: PathBuf,
@@ -53,7 +53,7 @@ impl Directory {
             let before = fs::symlink_metadata(&path)?;
             check(&before, true)?;
             let handle = open_directory(&path)?;
-            let directory = Self(Rc::new(OpenedDirectory {
+            let directory = Self(Arc::new(OpenedDirectory {
                 path: anchored_path(path, &handle),
                 handle,
                 parent,

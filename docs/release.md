@@ -1,8 +1,16 @@
 # Portable releases
 
-Tag `2.2` identifies package `2.2.0`. Only this tag can enter the current release workflow. Earlier releases retain their original files. The publisher uses a self-signed certificate. Verify the pinned fingerprint independently before trusting downloads. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
+Tag `2.3` identifies package `2.3.0`. Only this tag can enter the current release workflow. Earlier releases retain their original files. The publisher uses a self-signed certificate. Verify the pinned fingerprint independently before trusting downloads. The release page lists the actual published builds. A successful CI build alone produces downloadable test binaries. [Releases](https://github.com/KiaroSama/Numera-Comic-Builder/releases) · [CI](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 
 The pinned SHA-256 fingerprint of the publisher certificate in DER format is `A32F6793460263A453BE7407F75F94F8B04EBEEFD2EDB318E0A1F4AEACE22720`. A self-signed certificate does not confer public trust. Compare this fingerprint with an independent copy before relying on it.
+
+## What changed in 2.3
+
+- Bundled four native MIT writing and translation guides (`persian`, `persian-writing`, `avoid-ai-writing`, and `ux-writing`) directly under `skills/` across all 13 host formats and 17 manifests (nine native skills total). Every translation or translation review now requires loading all four guides alongside the English Humanizer guide.
+- Merged 16 audit and regression fixes covering credential bearer redaction, cast identity role separation, ordered reference prompts, duplicate angle rejection, still-PNG (APNG) enforcement, zero-alpha visibility checks for sheets and individual crops, local art-only lettering reserves, shot-bound Story2Board appearance and render constraints, literal dash-leading Story2Board arguments, normalized non-empty geometry boxes, and same-aspect native anchor/placement validation.
+- Upgraded pinned Rust toolchain to `1.101.0` and updated safe Cargo dependencies (`anyhow 1.0.107`, `flate2 1.2.0`, `pdf_oxide 0.3.83`, `rustix 1.1.7`, `serde_json 1.0.158`, `ureq 3.6.1`, `zip 9.10.1`).
+- Reduced unnecessary allocations and repeated work on opaque PDF export (`Cow::Borrowed`), CPU page verification (direct scanline comparison), outline dilation (precomputed disk radii), and revision JSON/PNG verification.
+- Portable installer preserves historical `2.2.0` pre-writing-skill receipt recognition while verifying `2.3.0` against the nine-skill inventory.
 
 ## What changed in 2.2
 
@@ -37,7 +45,7 @@ Each archive contains one native binary in `bin/`, 17 descriptors covering 13 ho
 Check the SHA-256 of your download against its line in `SHA256SUMS`. For a signed release, obtain the expected certificate fingerprint from the publisher through a trusted channel. The signed checksum list covers the public `publisher.json`, which identifies the publisher, certificate fingerprint, tag, commit and CI build. The published certificate, detached signatures and GitHub attestations let you verify an archive before opening it. Replace the archive name and fingerprint below. OpenSSL and GitHub CLI are used here for verification.
 
 ```sh
-archive=numera-comic-builder-2.2-x86_64-unknown-linux-gnu.tar.gz
+archive=numera-comic-builder-2.3-x86_64-unknown-linux-gnu.tar.gz
 openssl x509 -in publisher-cert.pem -noout -fingerprint -sha256
 # Compare the fingerprint before trusting this key.
 openssl x509 -in publisher-cert.pem -noout -pubkey > verified-publisher.pem
@@ -56,7 +64,7 @@ The release workflow accepts a dispatch on an existing tag. Supply the successfu
 Dispatch after CI has uploaded all four `binary-<target>` artifacts. Each contains the single executable at its root. Use the real run ID returned by GitHub.
 
 ```powershell
-gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref 2.2 -f ci_run_id=RUN_ID
+gh workflow run release.yml --repo KiaroSama/Numera-Comic-Builder --ref 2.3 -f ci_run_id=RUN_ID
 ```
 
 Stable signing requires the existing protected environment `numera-signing`, an assigned reviewer, exact deployment tag policies for the chosen stable tag, and the package version on that tag. Both signing jobs use the protected environment and may request separate approvals. The Windows job checks the pinned certificate and uses the Windows SDK `signtool.exe` to sign both executables with an RFC 3161 timestamp. The packaging job verifies detached SHA-256 signatures for every executable, each archive and the checksum list. It also checks that a modified checksum list fails verification.
@@ -65,7 +73,7 @@ A stable release publishes 14 files. It includes four archives and their four si
 
 If publication is interrupted, rerun the failed GitHub Actions job within the artifact retention period. A new dispatch for the same tag, commit and CI build can recover the same draft from its original packaged artifact for seven days. The publisher verifies previously uploaded files, retries missing uploads and checks all public digests before marking the release complete. A retry of an already published release verifies its assets without replacing them. If a draft belongs to another operation, its bytes differ or its original artifact has expired, inspect the draft and prior run before making any changes.
 
-The [native staging check](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/.github/scripts/stage-native-binary.ps1) compares the embedded PNG digest reported by `doctor` with the SHA-256 of `docs/brand/Logo.png` at the tested revision. Run `Get-FileHash docs/brand/Logo.png -Algorithm SHA256` to repeat the source check. Windows also extracts the executable icon. Extraction confirms that an icon exists. The PNG comparison establishes byte identity, while the publisher signature and attestation establish separate release evidence.
+The [native staging check](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.3/.github/scripts/stage-native-binary.ps1) compares the embedded PNG digest reported by `doctor` with the SHA-256 of `docs/brand/Logo.png` at the tested revision. Run `Get-FileHash docs/brand/Logo.png -Algorithm SHA256` to repeat the source check. Windows also extracts the executable icon. Extraction confirms that an icon exists. The PNG comparison establishes byte identity, while the publisher signature and attestation establish separate release evidence.
 
 ## Repository administrator setup
 
@@ -86,7 +94,7 @@ Run the following PowerShell 7 block as one command with an authenticated GitHub
 }
 ```
 
-In repository Settings → Environments, protect `numera-signing` with at least one reviewer. Under deployment branches and tags choose selected tags, then allow the literal tag `2.2`. Use the same approved signing identity and custody process as the publisher's reference workflow. Add the non-secret environment variable `NUMERA_CERT_SHA256` as the expected DER certificate SHA-256 in hex, without colons. Add the environment secrets `NUMERA_SIGNING_PFX_BASE64` and `NUMERA_SIGNING_PASSWORD` directly through the account's trusted secret-management process. GitHub scopes environment secrets to their own repository. Do not pass private keys or passwords through a chat or commit. [Reference deployment](https://github.com/KiaroSama/Numera-Emoji-Mapper/deployments/numera-signing)
+In repository Settings → Environments, protect `numera-signing` with at least one reviewer. Under deployment branches and tags choose selected tags, then allow the literal tag `2.3`. Use the same approved signing identity and custody process as the publisher's reference workflow. Add the non-secret environment variable `NUMERA_CERT_SHA256` as the expected DER certificate SHA-256 in hex, without colons. Add the environment secrets `NUMERA_SIGNING_PFX_BASE64` and `NUMERA_SIGNING_PASSWORD` directly through the account's trusted secret-management process. GitHub scopes environment secrets to their own repository. Do not pass private keys or passwords through a chat or commit. [Reference deployment](https://github.com/KiaroSama/Numera-Emoji-Mapper/deployments/numera-signing)
 
 Protect stable tags with an active repository ruleset restricting tag creation, updates and deletion to release maintainers. Configure GitHub Actions to allow the pinned workflow actions and the release job's explicit permissions. Once an app is installed, use an actual pull request to confirm that it ran. Review the real check conclusions and findings before recording a bot or platform as verified.
 

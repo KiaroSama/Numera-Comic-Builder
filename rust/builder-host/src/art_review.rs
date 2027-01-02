@@ -109,7 +109,10 @@ fn check_receipt(
                 .filter(|n| *n > 0)
                 .context("Missing original height")?;
             let canvas = &job.request.canvas;
-            ensure!(canvas.width > 0 && canvas.height > 0, "Invalid planned canvas");
+            ensure!(
+                canvas.width > 0 && canvas.height > 0,
+                "Invalid planned canvas"
+            );
             // The planned frame uses request-canvas pixels. A same-aspect
             // native page without a crop shares those normalized coordinates.
             // Explicit cover crops are in the accepted raster's native pixels.

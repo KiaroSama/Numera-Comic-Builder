@@ -112,26 +112,6 @@ fn push_single_arg(args: &mut Vec<String>, flag: &str, value: String) {
     }
 }
 
-#[cfg(test)]
-mod single_arg_tests {
-    use super::push_single_arg;
-
-    #[test]
-    fn story2board_single_values_preserve_literal_dashes() {
-        for flag in ["--subject", "--ref_panel_prompt"] {
-            for value in ["-close-up", "--seed", "-", "-2"] {
-                let mut args = Vec::new();
-                push_single_arg(&mut args, flag, value.to_owned());
-                assert_eq!(args, vec![format!("{flag}={value}")]);
-            }
-            let value = "traveller aria";
-            let mut args = Vec::new();
-            push_single_arg(&mut args, flag, value.to_owned());
-            assert_eq!(args, vec![flag.to_owned(), value.to_owned()]);
-        }
-    }
-}
-
 fn shot_prompt(shot: &Shot, r: &RenderJobRequest, art_only: bool) -> Result<String> {
     let mut prompt = shot.prompt.clone();
     for check in &shot.visual_checks {
@@ -290,10 +270,11 @@ fn story2board(
         .as_ref()
         .map(|a| current(l, &a.job_id))
         .transpose()?;
-    let reference_constraints = constraint_anchor.as_ref().map_or(
-        r.constraints.as_slice(),
-        |job| job.request.constraints.as_slice(),
-    );
+    let reference_constraints = constraint_anchor
+        .as_ref()
+        .map_or(r.constraints.as_slice(), |job| {
+            job.request.constraints.as_slice()
+        });
     let with_constraints = |shot: &Shot, constraints: &[String]| {
         let mut shot = shot.clone();
         for constraint in constraints {
@@ -430,4 +411,24 @@ pub fn geometry_recipe(project: &Path, spec: &Path, dialect: &str) -> Result<Val
         }
         Ok(out)
     })
+}
+
+#[cfg(test)]
+mod single_arg_tests {
+    use super::push_single_arg;
+
+    #[test]
+    fn story2board_single_values_preserve_literal_dashes() {
+        for flag in ["--subject", "--ref_panel_prompt"] {
+            for value in ["-close-up", "--seed", "-", "-2"] {
+                let mut args = Vec::new();
+                push_single_arg(&mut args, flag, value.to_owned());
+                assert_eq!(args, vec![format!("{flag}={value}")]);
+            }
+            let value = "traveller aria";
+            let mut args = Vec::new();
+            push_single_arg(&mut args, flag, value.to_owned());
+            assert_eq!(args, vec![flag.to_owned(), value.to_owned()]);
+        }
+    }
 }

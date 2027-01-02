@@ -46,7 +46,7 @@ The asset paths are relative to the composition manifest. Page IDs and region ID
 }
 ```
 
-Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-render/src/lib.rs) · [Effect types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-render/src/effects.rs)
+Use a canvas large enough to contain the region. Add `speaker`, `panel_id`, `tail_x` and `tail_y` where applicable. `source_span_ids` and `beat_ids` link the region to editorial evidence. Projected on-art SFX can specify a region-local 3×3 homography, a vertical bend, ink, an outline and a grayscale page-sized occlusion image. The compositor copies the occlusion into the revision. [Region types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.3/rust/builder-render/src/lib.rs) · [Effect types](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.3/rust/builder-render/src/effects.rs)
 
 Select a manga face per region with `font_face`. Available choices include `comic_neue_regular`, `comic_neue_bold`, `comic_neue_bold_italic`, `bangers_regular` and `kalam_bold`. Set `balloon_shape: "oval"` to fit a framed region inside an ellipse. The option works in normalized layout plans and in native-pixel compositions. The JSON text map and editable composition preserve the explicit choice. An on-art region such as `sfx` or `on_art_text` has no shell.
 

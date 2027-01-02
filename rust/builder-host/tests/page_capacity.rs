@@ -92,13 +92,21 @@ fn crop_preflight_contract() -> Result<()> {
             .collect();
         let original = project.join("original.png");
         let import = |width, height| -> Result<Value> {
-            image::RgbImage::from_pixel(width, height, image::Rgb([12, 23, 34]))
-                .save(&original)?;
+            image::RgbImage::from_pixel(width, height, image::Rgb([12, 23, 34])).save(&original)?;
             let hash = hex::encode(Sha256::digest(fs::read(&original)?));
             let receipt = json!({"request_sha256":part["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":width,"height":height,"reference_sha256":refs});
-            accept(project, id, &write(project, "native-ack.json", &receipt)?, &original)
+            accept(
+                project,
+                id,
+                &write(project, "native-ack.json", &receipt)?,
+                &original,
+            )
         };
-        assert_eq!(import(width, height).is_ok(), accepted, "{fit} {width}x{height}");
+        assert_eq!(
+            import(width, height).is_ok(),
+            accepted,
+            "{fit} {width}x{height}"
+        );
         if !accepted {
             // Rejecting an incompatible original must leave the job available for a corrected one.
             import(if fit == "cover" { 6 } else { 4 }, 4)?;
@@ -139,7 +147,9 @@ fn six_references_split_without_loss_and_only_checked_accepted_originals_can_be_
     let parts = prepared["parts"].as_array().unwrap();
     for (i, (job, part)) in jobs.iter().zip(parts).enumerate() {
         assert_eq!(job["references"], spec["panels"][i]["references"]);
-        let id = spec["panels"][i]["id"].as_str().context("Missing panel ID")?;
+        let id = spec["panels"][i]["id"]
+            .as_str()
+            .context("Missing panel ID")?;
         let prompt = job["prompt"].as_str().context("Missing panel prompt")?;
         for n in 1..=3 {
             assert!(prompt.contains(&format!("Reference {n} for panel {id}: role environment.")));

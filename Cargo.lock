@@ -116,9 +116,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.105"
+version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+checksum = "12af172ee5656e51f33162e634a41a7db8a55e48108da58621a9ae7d6cba28d2"
 
 [[package]]
 name = "arrayvec"
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "builder-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-store",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "builder-delivery"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-core",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "builder-export"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-delivery",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "builder-gpu"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "naga",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "builder-host"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "builder-install"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "builder-io"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "builder-mcp"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-delivery",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "builder-render"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "fontdue",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "builder-store"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "numera-comic-builder"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-core",
@@ -1663,9 +1663,9 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pdf_oxide"
-version = "0.3.82"
+version = "0.3.83"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56c35fbe17357d452ccec28cc495c5d240919d3607255b788589e32e1a1b127f"
+checksum = "ec4526f26fa8dab85af054ec3786290421767f86fb973f45784e5f5f477f63e6"
 dependencies = [
  "aes",
  "base64",
@@ -2139,9 +2139,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "itoa",
  "memchr",
@@ -3151,7 +3151,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "builder-install",

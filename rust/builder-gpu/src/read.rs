@@ -3,7 +3,9 @@ use anyhow::{Context, Result, ensure};
 use png::{BitDepth, ColorType, Info, Reader};
 use std::{fs::File, io::BufReader, path::Path};
 
-use crate::{Pixel, TILE_PIXELS};
+#[cfg(feature = "hardware")]
+use crate::Pixel;
+use crate::TILE_PIXELS;
 
 type Rows = Reader<BufReader<File>>;
 
@@ -142,6 +144,95 @@ impl Pages {
         })
     }
 
+    /// Direct CPU scanline comparison avoiding per-pixel packing into GPU `Pixel` structs.
+    pub fn scan_cpu(&mut self) -> Result<(u64, u64, u64, u64, Option<u64>, u64)> {
+        let mut offset = 0u64;
+        let mut changed = 0u64;
+        let mut outside = 0u64;
+        let mut covered = 0u64;
+        let mut first = None;
+        let width = self.width as usize;
+        let p_stride = self.page_stride;
+        let m_stride = self.mask_stride;
+        for _ in 0..self.height {
+            let a = self.clean.next_row()?.context("Clean PNG ended early")?;
+            let b = self
+                .lettered
+                .next_row()?
+                .context("Lettered PNG ended early")?;
+            let m = self.mask.next_row()?.context("Text mask ended early")?;
+            let ad = a.data();
+            let bd = b.data();
+            let md = m.data();
+            ensure!(
+                ad.len() == width * p_stride
+                    && bd.len() == width * p_stride
+                    && md.len() == width * m_stride,
+                "Unexpected PNG scanline length"
+            );
+            // Unchanged rows only need covered mask counts.
+            if ad == bd {
+                if m_stride == 1 {
+                    covered += md.iter().filter(|&&v| v != 0).count() as u64;
+                } else {
+                    for mp in md.chunks_exact(m_stride) {
+                        if mp.iter().any(|&v| v != 0) {
+                            covered += 1;
+                        }
+                    }
+                }
+                offset += width as u64;
+                continue;
+            }
+            if m_stride == 1 {
+                for (col, ((ap, bp), &mv)) in ad
+                    .chunks_exact(p_stride)
+                    .zip(bd.chunks_exact(p_stride))
+                    .zip(md.iter())
+                    .enumerate()
+                {
+                    let mask_on = mv != 0;
+                    if mask_on {
+                        covered += 1;
+                    }
+                    if ap != bp {
+                        changed += 1;
+                        if !mask_on {
+                            outside += 1;
+                            first.get_or_insert(offset + col as u64);
+                        }
+                    }
+                }
+            } else {
+                for (col, ((ap, bp), mp)) in ad
+                    .chunks_exact(p_stride)
+                    .zip(bd.chunks_exact(p_stride))
+                    .zip(md.chunks_exact(m_stride))
+                    .enumerate()
+                {
+                    let mask_on = mp.iter().any(|&v| v != 0);
+                    if mask_on {
+                        covered += 1;
+                    }
+                    if ap != bp {
+                        changed += 1;
+                        if !mask_on {
+                            outside += 1;
+                            first.get_or_insert(offset + col as u64);
+                        }
+                    }
+                }
+            }
+            offset += width as u64;
+        }
+        self.clean.finish()?;
+        self.lettered.finish()?;
+        self.mask.finish()?;
+        let cpu_tiles = offset.div_ceil(TILE_PIXELS as u64);
+        Ok((offset, changed, outside, covered, first, cpu_tiles))
+    }
+
+    #[cfg(feature = "hardware")]
     pub fn scan(&mut self, mut visit: impl FnMut(&[Pixel]) -> Result<()>) -> Result<()> {
         let mut tile = Vec::with_capacity(TILE_PIXELS);
         for _ in 0..self.height {

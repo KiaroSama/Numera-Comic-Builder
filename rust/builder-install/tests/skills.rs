@@ -154,7 +154,12 @@ fn translation_entrypoints_require_all_four_packaged_guides() -> Result<()> {
     let voice = skills.join("numera-comic-builder/references/voice/index.md");
     let workflow = fs::read_to_string(voice)?;
     assert!(workflow.contains("Before every translation or translation review"));
-    for guide in ["persian", "persian-writing", "avoid-ai-writing", "ux-writing"] {
+    for guide in [
+        "persian",
+        "persian-writing",
+        "avoid-ai-writing",
+        "ux-writing",
+    ] {
         assert!(workflow.contains(&format!("../../../{guide}/SKILL.md")));
         assert!(skills.join(guide).join("SKILL.md").is_file());
         assert!(skills.join(guide).join("UPSTREAM.md").is_file());

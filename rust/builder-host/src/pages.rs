@@ -130,7 +130,9 @@ fn write_roles(
         writeln!(
             prompt,
             "{prefix}Reference {} for panel {}: role {}.",
-            index + 1, p.id, rf.role
+            index + 1,
+            p.id,
+            rf.role
         )?;
     }
     Ok(())
@@ -161,7 +163,6 @@ pub(crate) fn check_crop([x, y, w, h]: Rect, width: u32, height: u32) -> Result<
     Ok(())
 }
 
-
 pub(crate) fn check_native_placement(fit: Fit, part: &Part, width: u32, height: u32) -> Result<()> {
     let [_, _, frame_width, frame_height] = part.rect;
     match fit {
@@ -174,7 +175,8 @@ pub(crate) fn check_native_placement(fit: Fit, part: &Part, width: u32, height: 
             "Native source does not fit its frame; replan the placement"
         ),
         Fit::Cover => check_crop(
-            part.crop.context("Cover requires an explicit source crop")?,
+            part.crop
+                .context("Cover requires an explicit source crop")?,
             width,
             height,
         )?,

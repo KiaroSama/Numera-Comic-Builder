@@ -27,12 +27,7 @@ pub fn cast(root: &Path, id: &str, value: u8) -> Result<(Value, Value)> {
     )
 }
 
-pub fn cast_with_states(
-    root: &Path,
-    id: &str,
-    value: u8,
-    states: Value,
-) -> Result<(Value, Value)> {
+pub fn cast_with_states(root: &Path, id: &str, value: u8, states: Value) -> Result<(Value, Value)> {
     let color = format!("{id}-color.png");
     let sketch = format!("{id}-sketch.png");
     image::RgbImage::from_fn(30, 20, |x, y| image::Rgb([value, x as u8, y as u8]))

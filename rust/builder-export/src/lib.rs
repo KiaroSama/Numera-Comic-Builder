@@ -249,11 +249,27 @@ pub fn export(
     if ext == "pdf" && q == Quality::Max {
         let mut need = 65536u64;
         for page in &book.data.pages {
-            let file = book.asset(page, ed)?;
-            let reader = png::Decoder::new(io::BufReader::new(file)).read_info()?;
-            let n = reader.info();
+            let name = match ed {
+                Edition::Clean => &page.clean,
+                Edition::Lettered => &page.lettered,
+            };
+            let header = (|| -> Result<u64> {
+                let path = safe_asset(book.root, name)?;
+                let reader =
+                    png::Decoder::new(io::BufReader::new(fs::File::open(path)?)).read_info()?;
+                max_pdf_page_bytes(reader.info())
+            })();
+            let page_bytes = match header {
+                Ok(bytes) => bytes,
+                // Fall back to full digest verification so tampered files report SHA-256 errors first.
+                Err(_) => {
+                    let file = book.asset(page, ed)?;
+                    let reader = png::Decoder::new(io::BufReader::new(file)).read_info()?;
+                    max_pdf_page_bytes(reader.info())?
+                }
+            };
             need = need
-                .checked_add(max_pdf_page_bytes(n)?)
+                .checked_add(page_bytes)
                 .context("Estimated PDF size exceeds 64 bits")?;
         }
         ensure!(

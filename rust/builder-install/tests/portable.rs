@@ -567,33 +567,53 @@ fn regular_recovery_files_contract() -> Result<()> {
 fn installer_preview_contract() -> Result<()> {
     let temp = tempdir()?;
     let source = temp.path().join("source");
-    let dest = temp.path().join("destination");
     make_release(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
         &source,
     )?;
-    install(&source, &dest, false)?;
-    let marker = dest.join(".numera-owned.json");
-    let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&marker)?)?;
-    receipt["version"] = json!("2.0.0");
+    let dest_v2 = temp.path().join("destination-2.0.0");
+    let old_inventory = include_str!("../src/inventory-2.0.0.txt");
+    let mut old_files = serde_json::Map::new();
+    for path in old_inventory
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let to = dest_v2.join(path);
+        fs::create_dir_all(to.parent().unwrap())?;
+        if path == "install/skill-files.txt" {
+            fs::write(&to, old_inventory)?;
+        } else {
+            fs::copy(source.join(path), &to)?;
+        }
+        old_files.insert(path.into(), json!(sha(&fs::read(to)?)));
+    }
+    fs::create_dir_all(dest_v2.join("bin"))?;
+    let bin = binary_path();
+    fs::copy(source.join(bin), dest_v2.join(bin))?;
+    old_files.insert(bin.into(), json!(sha(&fs::read(dest_v2.join(bin))?)));
+    let marker = dest_v2.join(".numera-owned.json");
+    let receipt = json!({"package":"numera-comic-builder","version":"2.0.0","files":old_files});
     let mut bytes = serde_json::to_vec_pretty(&receipt)?;
     bytes.push(b'\n');
     fs::write(&marker, &bytes)?;
-    let preview = update(&source, &dest, true)?;
+    let preview = update(&source, &dest_v2, true)?;
     assert_eq!(preview["receipt_changed"], true);
     assert_eq!(preview["old_version"], "2.0.0");
     assert_eq!(preview["new_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(preview["changed_files"], json!([]));
+    let changed = preview["changed_files"].as_array().unwrap();
+    assert!(changed.contains(&json!("install/skill-files.txt")));
+    assert!(changed.contains(&json!("skills/persian/SKILL.md")));
     assert_eq!(fs::read(&marker)?, bytes);
-    let actual = update(&source, &dest, false)?;
+    let actual = update(&source, &dest_v2, false)?;
     assert_eq!(preview["receipt_changed"], actual["receipt_changed"]);
-    assert_eq!(update(&source, &dest, true)?["receipt_changed"], false);
-    assert_eq!(update(&source, &dest, false)?["receipt_changed"], false);
-    let preview = uninstall(&dest, true)?;
+    assert_eq!(preview["changed_files"], actual["changed_files"]);
+    assert_eq!(update(&source, &dest_v2, true)?["receipt_changed"], false);
+    assert_eq!(update(&source, &dest_v2, false)?["receipt_changed"], false);
+    let preview = uninstall(&dest_v2, true)?;
     assert_eq!(preview["receipt_changed"], true);
     assert_eq!(preview["new_version"], serde_json::Value::Null);
     assert!(marker.exists());
-    let actual = uninstall(&dest, false)?;
+    let actual = uninstall(&dest_v2, false)?;
     assert_eq!(preview["changed_files"], actual["changed_files"]);
     assert_eq!(preview["receipt_changed"], actual["receipt_changed"]);
     assert!(!marker.exists());

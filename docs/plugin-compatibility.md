@@ -26,7 +26,7 @@ The eight shortcuts under `com.github.copilot/commands/` mirror `commands/`. The
 
 ## Host discovery
 
-The 2.2.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 13 formats and their marketplaces. It ships five authoring and four writing skills and eight command shortcuts. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all nine names in the table above.
+The 2.3.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 13 formats and their marketplaces. It ships five authoring and four writing skills and eight command shortcuts. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all nine names in the table above.
 
 | Format | Files under the package root | How to load |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Factory Droid and Qwen Code can use the Claude-compatible marketplace. For Grok 
 
 From the intended portable root, run `./bin/numera-comic-builder --json doctor --device cpu`. Compare its `version` and `source_commit` with the version in `config/plugin.json` and the release commit. On Windows use `bin\numera-comic-builder.exe`. Source builds without a source stamp can report `null` for `source_commit`.
 
-In the host, inspect the source path for each of the five loaded skills. For example, Codex `skills/list` reports the source from the active app-server context. Compare the current source file with the corresponding packaged `SKILL.md`. If the loaded files, descriptor version and executable match the same release, record that release and the client version. If the host points to an older cached package (such as 0.1.1) while the portable root reports 2.2.0, the versions differ. If the client does not expose source paths or the source commit is unknown, record discovery or binary provenance as indeterminate until the evidence is available. Restart a fresh session after an explicitly approved update to the selected plugin or project installation and repeat the check.
+In the host, inspect the source path for each of the nine loaded skills. For example, Codex `skills/list` reports the source from the active app-server context. Compare the current source file with the corresponding packaged `SKILL.md`. If the loaded files, descriptor version and executable match the same release, record that release and the client version. If the host points to an older cached package (such as 0.1.1) while the portable root reports 2.3.0, the versions differ. If the client does not expose source paths or the source commit is unknown, record discovery or binary provenance as indeterminate until the evidence is available. Restart a fresh session after an explicitly approved update to the selected plugin or project installation and repeat the check.
 
 ## Project skills
 
@@ -99,7 +99,7 @@ For a user-wide install, manually copy all nine directories from `skills/` into 
 
 ## Discovery evidence
 
-Historical observations from the 2.0.0 release, recorded December 20, 2026. The isolated Linux x64 profiles listed below used packaged skills and did not submit provider prompts. No native discovery check for the 2.2.0 package is claimed by these results. The extracted portable executable is the expected binary location, but the discovery checks did not establish which executable the hosts would invoke.
+Historical observations from the 2.0.0 release, recorded December 20, 2026. The isolated Linux x64 profiles listed below used packaged skills and did not submit provider prompts. No native discovery check for the 2.3.0 package is claimed by these results. The extracted portable executable is the expected binary location, but the discovery checks did not establish which executable the hosts would invoke.
 
 | Host family | Version and checked artifact | Discovery method | Outcome |
 | --- | --- | --- | --- |

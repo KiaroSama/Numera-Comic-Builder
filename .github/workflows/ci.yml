@@ -238,14 +238,18 @@ jobs:
           chmod u+x "$cli"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          "$cli" --json verify-plugins | jq -e '.families==13 and .manifests==17 and (.skills|length)==5'
+          "$cli" --json verify-plugins | jq -e '.families==13 and .manifests==17 and (.skills|length)==9'
           mkdir "$work/host workspace"
           host=(install-skills --source . --client copilot --project "$work/host workspace" --json)
-          "$cli" "${host[@]}" --dry-run | jq -e '.changes==5'
+          "$cli" "${host[@]}" --dry-run | jq -e '.changes==9'
           test ! -e "$work/host workspace/.github"
-          "$cli" "${host[@]}" | jq -e '.changes==5'
+          "$cli" "${host[@]}" | jq -e '.changes==9'
           "$cli" "${host[@]}" | jq -e '.changes==0'
           cmp skills/numera-comic-builder/SKILL.md "$work/host workspace/.github/skills/numera-comic-builder/SKILL.md"
+          cmp skills/persian/SKILL.md "$work/host workspace/.github/skills/persian/SKILL.md"
+          cmp skills/persian-writing/SKILL.md "$work/host workspace/.github/skills/persian-writing/SKILL.md"
+          cmp skills/avoid-ai-writing/SKILL.md "$work/host workspace/.github/skills/avoid-ai-writing/SKILL.md"
+          cmp skills/ux-writing/SKILL.md "$work/host workspace/.github/skills/ux-writing/SKILL.md"
           "$cli" --project "$work" --json init --title 'Rain gauge'
           printf 'Rain fell.\fThe gauge filled.\n' > "$work/source.txt"
           "$cli" --project "$work" --json import --input "$work/source.txt" --first 1 --last 1 |

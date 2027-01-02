@@ -301,11 +301,7 @@ pub(crate) fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
 // Map the prior plan's pixel edges into the authorized native original.
 // Keeping both edges on one integer lattice prevents adjacent frames diverging
 // through independently rounded widths and origins.
-fn native_anchor_frame(
-    frame: [u32; 4],
-    planned: [u32; 2],
-    actual: [u32; 2],
-) -> Result<[u32; 4]> {
+fn native_anchor_frame(frame: [u32; 4], planned: [u32; 2], actual: [u32; 2]) -> Result<[u32; 4]> {
     let [x, y, w, h] = frame;
     let [pw, ph] = planned;
     let [aw, ah] = actual;
@@ -318,7 +314,10 @@ fn native_anchor_frame(
         "Native continuity anchor changes aspect ratio; replan"
     );
     let scale = |edge: u32, from: u32, to: u32| -> Result<u32> {
-        ensure!(edge <= from, "Continuity anchor frame falls outside the plan");
+        ensure!(
+            edge <= from,
+            "Continuity anchor frame falls outside the plan"
+        );
         let rounded = u64::from(edge)
             .checked_mul(u64::from(to))
             .and_then(|n| n.checked_add(u64::from(from) / 2))
@@ -329,12 +328,14 @@ fn native_anchor_frame(
     let left = scale(x, pw, aw)?;
     let top = scale(y, ph, ah)?;
     let right = scale(
-        x.checked_add(w).context("Continuity anchor frame overflow")?,
+        x.checked_add(w)
+            .context("Continuity anchor frame overflow")?,
         pw,
         aw,
     )?;
     let bottom = scale(
-        y.checked_add(h).context("Continuity anchor frame overflow")?,
+        y.checked_add(h)
+            .context("Continuity anchor frame overflow")?,
         ph,
         ah,
     )?;

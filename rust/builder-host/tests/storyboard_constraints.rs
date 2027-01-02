@@ -10,7 +10,9 @@ use story::{cast, digest, put, recipe, request};
 use tempfile::tempdir;
 
 fn prompts(recipe: &Value) -> Result<(&str, Vec<&str>)> {
-    let args = recipe["argv"].as_array().context("Missing recipe arguments")?;
+    let args = recipe["argv"]
+        .as_array()
+        .context("Missing recipe arguments")?;
     let reference = args
         .iter()
         .position(|arg| arg == "--ref_panel_prompt")
@@ -57,7 +59,10 @@ fn story2board_forwards_current_and_historical_constraints_to_their_own_shots() 
         assert!(prompt.find(old[0]) < prompt.find(old[1]));
     }
     let diff = recipe(root, "courtyard-001", "diffsensei")?;
-    for call in diff["calls"].as_array().context("Missing DiffSensei calls")? {
+    for call in diff["calls"]
+        .as_array()
+        .context("Missing DiffSensei calls")?
+    {
         let prompt = call["kwargs"]["prompt"]
             .as_str()
             .context("Missing prompt")?;

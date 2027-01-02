@@ -29,7 +29,9 @@ impl fmt::Display for DeviceFailure {
 
 impl std::error::Error for DeviceFailure {}
 
+#[cfg(feature = "hardware")]
 struct Pixel([u32; 5]);
+#[cfg(feature = "hardware")]
 impl Pixel {
     fn new(clean: &[u8], lettered: &[u8], covered: bool) -> Self {
         let pack = |samples: &[u8]| {
@@ -46,6 +48,7 @@ impl Pixel {
     }
 }
 
+#[cfg(feature = "hardware")]
 #[derive(Default)]
 struct Counts {
     changed: u32,
@@ -54,6 +57,7 @@ struct Counts {
     covered: u32,
 }
 
+#[cfg(feature = "hardware")]
 fn cpu_count(tile: &[Pixel]) -> Counts {
     let mut counts = Counts::default();
     for (i, p) in tile.iter().enumerate() {
@@ -120,48 +124,53 @@ pub fn check_page(clean: &Path, lettered: &Path, mask: &Path, device: &str) -> R
     };
     #[cfg(feature = "hardware")]
     let adapter = hardware.as_ref().map(|g| g.info.clone());
-    let (mut offset, mut changed, mut outside, mut covered) = (0u64, 0u64, 0u64, 0u64);
-    #[cfg(feature = "hardware")]
-    let (mut cpu_tiles, mut gpu_tiles) = (0u64, 0u64);
     #[cfg(not(feature = "hardware"))]
-    let mut cpu_tiles = 0u64;
-    let mut first = None;
-    pages.scan(|tile| {
-#[cfg(feature = "hardware")]
-        let result = if let Some(gpu) = &mut hardware {
-            match gpu.count(tile) {
-                Ok(counts) => {
-                    gpu_tiles += 1;
-                    counts
+    let (offset, changed, outside, covered, first, cpu_tiles) = pages.scan_cpu()?;
+    #[cfg(feature = "hardware")]
+    let (
+        mut offset,
+        mut changed,
+        mut outside,
+        mut covered,
+        mut first,
+        mut cpu_tiles,
+        mut gpu_tiles,
+    ) = (0u64, 0u64, 0u64, 0u64, None, 0u64, 0u64);
+    #[cfg(feature = "hardware")]
+    if hardware.is_none() {
+        (offset, changed, outside, covered, first, cpu_tiles) = pages.scan_cpu()?;
+    } else {
+        pages.scan(|tile| {
+            let result = if let Some(gpu) = &mut hardware {
+                match gpu.count(tile) {
+                    Ok(counts) => {
+                        gpu_tiles += 1;
+                        counts
+                    }
+                    Err(_) if device == "auto" => {
+                        fallback = Some(format!(
+                            "Hardware comparison failed at pixel {offset}. The comparison continued on the CPU."
+                        ));
+                        hardware = None;
+                        cpu_tiles += 1;
+                        cpu_count(tile)
+                    }
+                    Err(e) => return Err(e.context(DeviceFailure::Comparison)),
                 }
-                Err(_) if device == "auto" => {
-                    fallback = Some(format!(
-                        "Hardware comparison failed at pixel {offset}. The comparison continued on the CPU."
-                    ));
-                    hardware = None;
-                    cpu_tiles += 1;
-                    cpu_count(tile)
-                }
-                Err(e) => return Err(e.context(DeviceFailure::Comparison)),
+            } else {
+                cpu_tiles += 1;
+                cpu_count(tile)
+            };
+            if let Some(i) = result.first {
+                first.get_or_insert(offset + u64::from(i));
             }
-        } else {
-            cpu_tiles += 1;
-            cpu_count(tile)
-        };
-#[cfg(not(feature = "hardware"))]
-        let result = {
-            cpu_tiles += 1;
-            cpu_count(tile)
-        };
-        if let Some(i) = result.first {
-            first.get_or_insert(offset + u64::from(i));
-        }
-        changed += u64::from(result.changed);
-        outside += u64::from(result.outside);
-        covered += u64::from(result.covered);
-        offset += tile.len() as u64;
-        Ok(())
-    })?;
+            changed += u64::from(result.changed);
+            outside += u64::from(result.outside);
+            covered += u64::from(result.covered);
+            offset += tile.len() as u64;
+            Ok(())
+        })?;
+    }
     let width = u64::from(pages.width);
     let selected = match (gpu_tiles, cpu_tiles) {
         (0, _) => "cpu",

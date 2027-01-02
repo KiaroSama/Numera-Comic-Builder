@@ -367,7 +367,9 @@ fn story2board_forwards_each_shots_bound_appearance() -> Result<()> {
     human::confirm(root, &req)?;
     prepare(root, &put(root, "appearance.json", &req)?)?;
     let result = recipe(root, "courtyard-001", "story2board")?;
-    let argv = result["argv"].as_array().context("Missing recipe arguments")?;
+    let argv = result["argv"]
+        .as_array()
+        .context("Missing recipe arguments")?;
     let ref_index = argv
         .iter()
         .position(|a| a == "--ref_panel_prompt")
@@ -380,7 +382,12 @@ fn story2board_forwards_each_shots_bound_appearance() -> Result<()> {
         + 1;
     for index in [ref_index, panel_index] {
         let prompt = argv[index].as_str().context("Missing shot prompt")?;
-        for detail in ["traveller traveller", "A wool coat", "Daylight", "Buttoned collar"] {
+        for detail in [
+            "traveller traveller",
+            "A wool coat",
+            "Daylight",
+            "Buttoned collar",
+        ] {
             assert!(prompt.contains(detail), "Shot lost {detail}: {prompt}");
         }
     }
@@ -405,7 +412,33 @@ fn story2board_keeps_historical_anchor_appearance_separate() -> Result<()> {
         prior["geometry"]["panels"][panel]["subjects"] =
             json!([{"cast_id":"traveller","rect":[0.1,0.1,0.5,0.5]}]);
     }
-    human::confirm(root, &prior)?;
+    // The sheet defines two appearance states, so the approval packet selects both explicitly.
+    let scope = put(
+        root,
+        "scope-states.json",
+        &json!({
+            "project_id": prior["project_id"],
+            "source_sha256": prior["source_sha256"],
+            "cast_ids": prior["cast_ids"],
+            "state_ids": {"traveller": ["day", "night"]}
+        }),
+    )?;
+    let packet = builder_host::approval_packet(root, &scope)?;
+    let approval = put(
+        root,
+        "human-states.json",
+        &json!({
+            "project_id": prior["project_id"],
+            "source_sha256": prior["source_sha256"],
+            "cast_ids": prior["cast_ids"],
+            "state_ids": {"traveller": ["day", "night"]},
+            "packet_sha256": packet["packet_sha256"],
+            "human_id": "synthetic-human-reader",
+            "decision": "approve",
+            "evidence": "Synthetic integration fixture explicitly approves both day and night states."
+        }),
+    )?;
+    builder_host::human_approve(root, &approval)?;
     let job = prepare(root, &put(root, "prior.json", &prior)?)?;
     let img = root.join("anchor.png");
     image::GrayImage::new(21, 16).save(&img)?;
@@ -426,10 +459,11 @@ fn story2board_keeps_historical_anchor_appearance_separate() -> Result<()> {
         {"role":"continuity","path":accepted["original"],"sha256":hash}
     ]);
     next["geometry"]["anchor"] = json!({"job_id":"courtyard-001","request_sha256":job["request_sha256"],"original_sha256":hash,"panel_id":"right"});
-    human::confirm(root, &next)?;
     prepare(root, &put(root, "next.json", &next)?)?;
     let result = recipe(root, "night-shot", "story2board")?;
-    let argv = result["argv"].as_array().context("Missing recipe arguments")?;
+    let argv = result["argv"]
+        .as_array()
+        .context("Missing recipe arguments")?;
     let ref_index = argv
         .iter()
         .position(|a| a == "--ref_panel_prompt")

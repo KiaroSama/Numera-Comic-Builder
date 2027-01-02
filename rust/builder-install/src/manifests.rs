@@ -166,17 +166,61 @@ fn verify_skill(root: &Path, path: &str, expected_name: &str) -> Result<()> {
     Ok(())
 }
 
+fn render_hermes_yaml(expected: &Value) -> Result<String> {
+    let field = |key: &str| {
+        expected
+            .get(key)
+            .and_then(Value::as_str)
+            .with_context(|| format!("Missing Hermes manifest field: {key}"))
+    };
+    let skills = expected
+        .get("provides_skills")
+        .and_then(Value::as_array)
+        .context("Missing Hermes manifest field: provides_skills")?;
+    let mut out = format!(
+        "name: {}\nversion: {}\ndescription: {}\nauthor: {}\nrepository: {}\nlabel: {}\nkind: {}\nhomepage: {}\nprovides_skills:\n",
+        field("name")?,
+        serde_json::to_string(field("version")?)?,
+        serde_json::to_string(field("description")?)?,
+        field("author")?,
+        field("repository")?,
+        field("label")?,
+        field("kind")?,
+        field("homepage")?,
+    );
+    for skill in skills {
+        let name = skill
+            .as_str()
+            .context("Expected string entry in Hermes provides_skills")?;
+        out.push_str("  - ");
+        out.push_str(name);
+        out.push('\n');
+    }
+    out.push_str("provides_hooks: []\nprovides_tools: []\n");
+    Ok(out)
+}
+
 pub fn verify_plugins(root: &Path) -> Result<Value> {
     let manifests = expected(root)?;
     let files = crate::file_list(root)?;
     for (name, expected) in &manifests {
         let p = crate::contained_file(root, name)?;
-        let actual: Value = serde_json::from_slice(&fs::read(&p)?)
-            .with_context(|| format!("Invalid manifest {name}"))?;
-        ensure!(
-            actual == *expected,
-            "Manifest disagrees with config/plugin.json: {name}"
-        );
+        if name == ".hermes-plugin/plugin.yaml" {
+            let actual = fs::read_to_string(&p)
+                .with_context(|| format!("Invalid manifest {name}"))?
+                .replace("\r\n", "\n");
+            ensure!(
+                actual == render_hermes_yaml(expected)?,
+                "Manifest disagrees with config/plugin.json: {name}"
+            );
+        } else {
+            let actual: Value = serde_json::from_slice(&fs::read(&p)?)
+                .with_context(|| format!("Invalid manifest {name}"))?;
+            ensure!(
+                actual == *expected,
+                "Manifest disagrees with config/plugin.json: {name}"
+            );
+        }
         ensure!(files.iter().any(|n| n == name), "Unlisted manifest {name}");
     }
     for guide in [

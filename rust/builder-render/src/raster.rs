@@ -202,16 +202,50 @@ impl Raster {
         }
         let ch = self.channels();
         let step = self.bytes_per_sample();
-        let max = self.max_sample();
         let base = (y as usize * self.info.width as usize + x as usize) * ch * step;
         let alpha = self.has_alpha();
-        let colors = ch - usize::from(alpha);
+        if !alpha {
+            if coverage == 255 {
+                if step == 1 {
+                    let c = base;
+                    for i in 0..ch {
+                        self.pixels[c + i] = ink;
+                    }
+                } else {
+                    let v = (u16::from(ink) * 257).to_be_bytes();
+                    for i in 0..ch {
+                        let b = base + i * 2;
+                        self.pixels[b..b + 2].copy_from_slice(&v);
+                    }
+                }
+                return;
+            }
+            if step == 1 {
+                let cov = u32::from(coverage);
+                let inv = 255 - cov;
+                let src = u32::from(ink) * cov;
+                for i in 0..ch {
+                    let b = base + i;
+                    let dst = u32::from(self.pixels[b]);
+                    self.pixels[b] = ((src + dst * inv + 127) / 255) as u8;
+                }
+                return;
+            }
+            let src = u32::from(ink) * 257;
+            let sa = u32::from(coverage) * 257;
+            let inv = 65535 - sa;
+            for i in 0..ch {
+                let b = base + i * 2;
+                let dst = u32::from(u16::from_be_bytes([self.pixels[b], self.pixels[b + 1]]));
+                let v = ((src * sa + dst * inv + 32767) / 65535) as u16;
+                self.pixels[b..b + 2].copy_from_slice(&v.to_be_bytes());
+            }
+            return;
+        }
+        let max = self.max_sample();
+        let colors = ch - 1;
         let sa = u64::from(coverage) * max / 255;
-        let da = if alpha {
-            self.sample(base + colors * step)
-        } else {
-            max
-        };
+        let da = self.sample(base + colors * step);
         let denominator = sa * max + da * (max - sa);
         let src = u64::from(ink) * max / 255;
         for c in 0..colors {
@@ -220,9 +254,7 @@ impl Raster {
                 (src * sa * max + self.sample(b) * da * (max - sa) + denominator / 2) / denominator;
             self.write_sample(b, v);
         }
-        if alpha {
-            self.write_sample(base + colors * step, (denominator + max / 2) / max);
-        }
+        self.write_sample(base + colors * step, (denominator + max / 2) / max);
     }
     pub fn pixel_sha(&self) -> String {
         let mut h = Sha256::new();
@@ -345,4 +377,64 @@ pub(crate) fn write_mask(
     w.finish()?;
     file.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_opaque_paint(dst: u64, ink: u8, coverage: u8, max: u64) -> u64 {
+        let sa = u64::from(coverage) * max / 255;
+        let da = max;
+        let denominator = sa * max + da * (max - sa);
+        let src = u64::from(ink) * max / 255;
+        (src * sa * max + dst * da * (max - sa) + denominator / 2) / denominator
+    }
+
+    #[test]
+    fn opaque_paint_fast_path_matches_reference() {
+        for (color, depth) in [
+            (ColorType::Grayscale, BitDepth::Eight),
+            (ColorType::Rgb, BitDepth::Eight),
+        ] {
+            let mut info = Info::with_size(1, 1);
+            info.color_type = color;
+            info.bit_depth = depth;
+            let ch = color.samples();
+            for ink in (0..=255u8).step_by(17) {
+                for dst in (0..=255u8).step_by(17) {
+                    for cov in 0..=255u8 {
+                        let mut r = Raster {
+                            info: info.clone(),
+                            pixels: vec![dst; ch],
+                        };
+                        r.paint(0, 0, ink, cov);
+                        let expected = reference_opaque_paint(u64::from(dst), ink, cov, 255) as u8;
+                        assert_eq!(
+                            r.pixels,
+                            vec![expected; ch],
+                            "ink={ink} dst={dst} cov={cov}"
+                        );
+                    }
+                }
+            }
+        }
+        let mut info = Info::with_size(1, 1);
+        info.color_type = ColorType::Grayscale;
+        info.bit_depth = BitDepth::Sixteen;
+        for ink in [0u8, 1, 64, 127, 128, 200, 254, 255] {
+            for dst in [0u16, 1, 257, 16384, 32767, 32768, 50000, 65534, 65535] {
+                for cov in [0u8, 1, 2, 64, 127, 128, 200, 254, 255] {
+                    let mut r = Raster {
+                        info: info.clone(),
+                        pixels: dst.to_be_bytes().to_vec(),
+                    };
+                    r.paint(0, 0, ink, cov);
+                    let got = u16::from_be_bytes([r.pixels[0], r.pixels[1]]);
+                    let expected = reference_opaque_paint(u64::from(dst), ink, cov, 65535) as u16;
+                    assert_eq!(got, expected, "16-bit ink={ink} dst={dst} cov={cov}");
+                }
+            }
+        }
+    }
 }

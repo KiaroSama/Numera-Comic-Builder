@@ -264,7 +264,18 @@ fn validate_regions(p: &PageInput, width: u32, height: u32) -> Result<()> {
 }
 
 fn read_png(dir: &Directory, name: &str) -> Result<(Raster, String)> {
-    let mut file = BufReader::new(dir.read(name)?);
+    // Buffer smaller PNGs once in memory so hashing (including trailing bytes) and decoding share one read.
+    let mut file = dir.read(name)?;
+    let size = file.metadata()?.len();
+    if size <= 16 * 1024 * 1024 {
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.read_to_end(&mut bytes)?;
+        let digest = sha(&bytes);
+        let pixels =
+            Raster::read_png(io::Cursor::new(&bytes)).with_context(|| format!("Decode {name}"))?;
+        return Ok((pixels, digest));
+    }
+    let mut file = BufReader::new(file);
     let digest = reader_sha(&mut file)?;
     file.rewind()?;
     let pixels = Raster::read_png(file).with_context(|| format!("Decode {name}"))?;

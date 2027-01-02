@@ -90,7 +90,7 @@ fn group(bytes: &[u8], start: usize, depth: usize, collect: bool) -> Result<Grou
                 ensure!(depth + nested <= MAX_DEPTH, "RTF nesting limit exceeded");
             }
             b'}' if nested == 0 => {
-                let data: Cow<'_, [u8]> = binary.map_or_else(|| Cow::Owned(hex), Cow::Borrowed);
+                let data: Cow<'_, [u8]> = binary.map_or(Cow::Owned(hex), Cow::Borrowed);
                 let image = (valid
                     && high.is_none()
                     && (data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8\xff")))
