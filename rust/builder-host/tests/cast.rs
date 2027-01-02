@@ -416,8 +416,63 @@ fn sheet_chroma_contract() -> Result<()> {
     assert_eq!(report["first_unequal_visible_rgb_pixel"], json!([0, 1]));
     assert_eq!(report["bit_depth"], 16);
     assert_eq!(report["unequal_visible_rgb_pixels"], 1);
+    // Preserve native alpha precision: alpha == 1 in a single pixel is
+    // visible even when an eight-bit conversion would round it to zero.
+    for alpha in [0u16, 1, u16::MAX] {
+        let a8 = if alpha == u16::MAX {
+            u8::MAX
+        } else {
+            alpha as u8
+        };
+        for image in [
+            image::DynamicImage::ImageLumaA8(image::ImageBuffer::from_fn(3, 2, |x, y| {
+                image::LumaA([90u8, if (x, y) == (1, 1) { a8 } else { 0 }])
+            })),
+            image::DynamicImage::ImageLumaA16(image::ImageBuffer::from_fn(3, 2, |x, y| {
+                image::LumaA([9000u16, if (x, y) == (1, 1) { alpha } else { 0 }])
+            })),
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(3, 2, |x, y| {
+                image::Rgba([90, 100, 110, if (x, y) == (1, 1) { a8 } else { 0 }])
+            })),
+            image::DynamicImage::ImageRgba16(image::ImageBuffer::from_fn(3, 2, |x, y| {
+                image::Rgba([9000, 10000, 11000, if (x, y) == (1, 1) { alpha } else { 0 }])
+            })),
+        ] {
+            image.save(&png)?;
+            let original = fs::read(&png)?;
+            if alpha == 0 {
+                let error = builder_host::sheet_chroma(&png).unwrap_err();
+                assert!(error.to_string().contains("no visible pixels"));
+            } else {
+                let report = builder_host::sheet_chroma(&png)?;
+                assert_eq!(report["width"], 3);
+                assert_eq!(report["height"], 2);
+            }
+            assert_eq!(fs::read(&png)?, original);
+        }
+    }
+    image::GrayImage::from_pixel(3, 2, image::Luma([0])).save(&png)?;
+    assert!(builder_host::sheet_chroma(&png).is_ok());
+    image::RgbImage::from_pixel(3, 2, image::Rgb([0, 0, 0])).save(&png)?;
+    assert!(builder_host::sheet_chroma(&png).is_ok());
     assert!(!root.join("jobs").exists());
     assert!(!root.join("assets").exists());
+
+    // An invisible sketch with valid source provenance and a different digest
+    // must not qualify as a distinct drawn companion to the six-view sheet.
+    let (mut candidate, _) = sheet(root)?;
+    let sketch = root.join("sketch.png");
+    image::RgbaImage::from_pixel(90, 60, image::Rgba([255, 255, 255, 0])).save(&sketch)?;
+    let blank = fs::read(&sketch)?;
+    let hash = hex::encode(Sha256::digest(&blank));
+    candidate["sources"][1]["sha256"] = json!(hash);
+    for view in candidate["views"].as_array_mut().unwrap() {
+        view["sketch"]["sha256"] = json!(hash);
+    }
+    let error = cast_register(root, &put(root, "blank-sketch.json", &candidate)?).unwrap_err();
+    assert!(error.to_string().contains("no visible pixels"));
+    assert_eq!(fs::read(&sketch)?, blank);
+    assert!(cast_list(root)?["cast"].as_object().unwrap().is_empty());
     Ok(())
 }
 
