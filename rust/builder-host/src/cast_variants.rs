@@ -62,6 +62,31 @@ fn image_chroma(image: &DynamicImage) -> Chroma {
     }
 }
 
+// Preserve the native alpha threshold when computing the sketch comparison.
+// Hidden RGB/gray values under zero alpha cannot constitute distinct visible artwork.
+fn zero_hidden_luma<T: Copy + Default + PartialEq, const N: usize>(
+    luma: &mut image::GrayImage,
+    samples: &[T],
+) {
+    for (pixel, source) in luma.pixels_mut().zip(samples.as_chunks::<N>().0) {
+        if source[N - 1] == T::default() {
+            pixel[0] = 0;
+        }
+    }
+}
+
+fn visible_luma_digest(image: &DynamicImage) -> String {
+    let mut luma = image.to_luma8();
+    match image {
+        DynamicImage::ImageLumaA8(i) => zero_hidden_luma::<_, 2>(&mut luma, i.as_raw()),
+        DynamicImage::ImageLumaA16(i) => zero_hidden_luma::<_, 2>(&mut luma, i.as_raw()),
+        DynamicImage::ImageRgba8(i) => zero_hidden_luma::<_, 4>(&mut luma, i.as_raw()),
+        DynamicImage::ImageRgba16(i) => zero_hidden_luma::<_, 4>(&mut luma, i.as_raw()),
+        _ => {}
+    }
+    sha(luma.as_raw())
+}
+
 /// Inspect authority input before commissioning its two companion renditions.
 pub fn sheet_chroma(path: &Path) -> Result<Value> {
     let image = decode_png(&bounded(path, MAX_SHEET_BYTES)?)?;
@@ -119,7 +144,7 @@ fn picture(
         hash: hash.to_owned(),
         dimensions: (image.width(), image.height()),
         chroma,
-        luma: sha(image.to_luma8().as_raw()),
+        luma: visible_luma_digest(&image),
         color: image.color(),
     };
     cache.insert(key, p.clone());
