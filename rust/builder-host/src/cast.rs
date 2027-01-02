@@ -34,6 +34,15 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
     );
     let mut limits = Limits::default();
     limits.max_alloc = Some(384 << 20);
+    // Review decisions and visible-pixel digests describe one still raster.
+    // The gallery embeds the original bytes, which must not contain other frames.
+    {
+        let probe = image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits.clone())?;
+        ensure!(
+            !probe.is_apng()?,
+            "Cast references require still PNGs, not APNG"
+        );
+    }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
     reader.limits(limits);
     reader.decode().context("Could not decode cast sheet PNG")
