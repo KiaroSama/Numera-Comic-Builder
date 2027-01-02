@@ -1,5 +1,5 @@
 //! Persistent, independently reviewed turnaround sheets and named appearance states.
-use crate::cast_types::{Decision, Review, Revision, Sheet};
+use crate::cast_types::{Decision, Review, Revision, Sheet, ViewName};
 use crate::storage::{
     bounded, content, document, sha, subdir, timestamp, with_ledger, write_atomic,
 };
@@ -88,7 +88,7 @@ fn verify_views(sheet: &mut Sheet, root: &Path, import: bool) -> Result<()> {
         "Provide all six face and body views"
     );
     let mut names = BTreeSet::new();
-    let mut rectangles = BTreeSet::new();
+    let mut rectangles = Vec::<(String, ViewName, [u32; 4])>::new();
     let mut known = BTreeMap::new();
     let store = subdir(&subdir(root, "assets")?, "cast")?;
     for v in &mut sheet.views {
@@ -142,9 +142,34 @@ fn verify_views(sheet: &mut Sheet, root: &Path, import: bool) -> Result<()> {
         ensure!(
             bounds[2] > bounds[0]
                 && bounds[3] > bounds[1]
-                && rectangles.insert((v.sha256.clone(), bounds)),
+                && !rectangles
+                    .iter()
+                    .any(|(digest, _, old)| digest == &v.sha256 && old == &bounds),
             "Cast views must cover distinct, nonempty pixel regions"
         );
+        // A one-pixel shift is not a new angle. Compare face views with face
+        // views and body views with body views: a face crop inside a full-body
+        // view can be legitimate, but nearly identical same-kind crops cannot.
+        let is_face = |name: ViewName| {
+            matches!(
+                name,
+                ViewName::FaceFront | ViewName::FaceThreeQuarter | ViewName::FaceProfile
+            )
+        };
+        let area = |r: [u32; 4]| u64::from(r[2] - r[0]) * u64::from(r[3] - r[1]);
+        for (digest, name, old) in &rectangles {
+            if digest != &v.sha256 || is_face(*name) != is_face(v.view) {
+                continue;
+            }
+            let width = old[2].min(bounds[2]).saturating_sub(old[0].max(bounds[0]));
+            let height = old[3].min(bounds[3]).saturating_sub(old[1].max(bounds[1]));
+            let overlap = u64::from(width) * u64::from(height);
+            ensure!(
+                overlap * 10 < area(*old).min(area(bounds)) * 9,
+                "Cast angle crops reuse at least 90% of the same pixel region"
+            );
+        }
+        rectangles.push((v.sha256.clone(), v.view, bounds));
         v.path = original;
     }
     sheet.views.sort_by_key(|v| v.view);

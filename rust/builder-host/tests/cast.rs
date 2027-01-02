@@ -176,6 +176,11 @@ fn rejects_missing_crops_reused_pixels_tampered_assets_and_undeclared_jobs() -> 
     bad["views"][1]["rect"] = bad["views"][0]["rect"].clone();
     assert!(cast_register(root, &put(root, "bad.json", &bad)?).is_err());
     let mut bad = s.clone();
+    // The old exact-coordinate check accepted a nearly identical face crop.
+    bad["views"][1]["rect"] = json!([1.0 / 90.0, 0., 1. / 3., 0.5]);
+    let err = cast_register(root, &put(root, "overlap.json", &bad)?).unwrap_err();
+    assert!(err.to_string().contains("reuse at least 90%"));
+    let mut bad = s.clone();
     bad["sources"][0]["rights_basis"] = json!("unknown");
     assert!(cast_register(root, &put(root, "bad.json", &bad)?).is_err());
     let mut req: Value = serde_json::from_str(include_str!(
