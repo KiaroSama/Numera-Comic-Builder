@@ -102,7 +102,7 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
     Ok(json!({"cast_id":id,"path":path,"sha256":digest,"crop_ltrb_px":crop}))
 }
 
-fn shot_prompt(shot: &Shot, r: &RenderJobRequest) -> String {
+fn shot_prompt(shot: &Shot, r: &RenderJobRequest, art_only: bool) -> Result<String> {
     let mut prompt = shot.prompt.clone();
     for check in &shot.visual_checks {
         prompt.push('\n');
@@ -111,7 +111,18 @@ fn shot_prompt(shot: &Shot, r: &RenderJobRequest) -> String {
     if r.preserve_color {
         prompt.push_str(" Render in color.");
     }
-    prompt
+    if art_only {
+        prompt.push_str(
+            "\nDraw continuous scenery or paper in each reserve. Draw unlettered artwork without speech or thought balloon outlines, captions, or sound-effect glyphs. Lettering is added after art review. Reserves use normalized panel-local [left,top,right,bottom].",
+        );
+        for rect in &shot.dialogue {
+            prompt.push_str(&format!(
+                "\nReserve {:?} for later lettering.",
+                corners(*rect)?
+            ));
+        }
+    }
+    Ok(prompt)
 }
 
 fn diffsensei(r: &RenderJobRequest, l: &Ledger, g: &StoryGeometry) -> Result<Value> {
@@ -145,12 +156,16 @@ fn diffsensei(r: &RenderJobRequest, l: &Ledger, g: &StoryGeometry) -> Result<Val
             .iter()
             .map(|subject| fit(subject.rect))
             .collect::<Result<_>>()?;
-        let dialog_bbox: Vec<_> = s
-            .dialogue
-            .iter()
-            .map(|rect| fit(*rect))
-            .collect::<Result<_>>()?;
-        let mut prompt = shot_prompt(s, r);
+        // DiffSensei dialogue boxes condition balloon placement, not clean art reserves.
+        let dialog_bbox: Vec<_> = if g.art_only {
+            Vec::new()
+        } else {
+            s.dialogue
+                .iter()
+                .map(|rect| fit(*rect))
+                .collect::<Result<_>>()?
+        };
+        let mut prompt = shot_prompt(s, r, g.art_only)?;
         for subject in &s.subjects {
             let b = r
                 .cast_bindings
@@ -230,14 +245,19 @@ fn story2board(
         "--subject".into(),
         model.identity.clone(),
         "--ref_panel_prompt".into(),
-        shot_prompt(top, r),
+        shot_prompt(top, r, g.art_only)?,
         "--seed".into(),
         spec.seed.unwrap_or(42).to_string(),
         "--output_dir".into(),
         format!("outputs/{}", r.job_id),
         "--panel_prompts".into(),
     ];
-    args.extend(bottoms.iter().map(|s| shot_prompt(s, r)));
+    args.extend(
+        bottoms
+            .iter()
+            .map(|s| shot_prompt(s, r, g.art_only))
+            .collect::<Result<Vec<_>>>()?,
+    );
     Ok(
         json!({"upstream":"DavidDinkevich/Story2Board","revision":STORY2BOARD,"subject_cast_id":subject,"reference_panel_id":top.id,"target_panel_ids":bottoms.iter().map(|s| &s.id).collect::<Vec<_>>(),"reference_condition":"text","argv":args}),
     )
@@ -298,6 +318,10 @@ pub fn geometry_recipe(project: &Path, spec: &Path, dialect: &str) -> Result<Val
                 "exact_continuity_reference_conditioning",
                 "exact_identity_reference_conditioning"
             ]);
+        }
+        if g.art_only {
+            // The local models receive text-only lettering reserves, not a verified layout mask.
+            out["lettering_condition"] = json!("text_only_reserves");
         }
         if let Some(anchor) = &g.anchor {
             out["continuity_anchor"] = json!({"job_id":anchor.job_id,"request_sha256":anchor.request_sha256,
