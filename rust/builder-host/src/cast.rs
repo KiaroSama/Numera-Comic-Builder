@@ -82,6 +82,26 @@ fn validate_sources(sheet: &Sheet, root: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn view_bounds(rect: [f64; 4], w: u32, h: u32) -> Result<[u32; 4]> {
+    let [x, y, width, height] = rect;
+    ensure!(
+        rect.iter().all(|c| c.is_finite())
+            && x >= 0.0
+            && y >= 0.0
+            && width > 0.0
+            && height > 0.0
+            && x + width <= 1.0 + f64::EPSILON
+            && y + height <= 1.0 + f64::EPSILON,
+        "Invalid normalized cast view bounds"
+    );
+    Ok([
+        (x * f64::from(w)).round() as u32,
+        (y * f64::from(h)).round() as u32,
+        ((x + width) * f64::from(w)).round() as u32,
+        ((y + height) * f64::from(h)).round() as u32,
+    ])
+}
+
 fn verify_views(sheet: &mut Sheet, root: &Path, import: bool) -> Result<()> {
     ensure!(
         sheet.views.len() == 6,
@@ -122,23 +142,7 @@ fn verify_views(sheet: &mut Sheet, root: &Path, import: bool) -> Result<()> {
             known.insert(key, dimensions);
             dimensions
         };
-        let [x, y, width, height] = v.rect;
-        ensure!(
-            v.rect.iter().all(|c| c.is_finite())
-                && x >= 0.0
-                && y >= 0.0
-                && width > 0.0
-                && height > 0.0
-                && x + width <= 1.0 + f64::EPSILON
-                && y + height <= 1.0 + f64::EPSILON,
-            "Invalid normalized cast view bounds"
-        );
-        let bounds = [
-            (x * f64::from(w)).round() as u32,
-            (y * f64::from(h)).round() as u32,
-            ((x + width) * f64::from(w)).round() as u32,
-            ((y + height) * f64::from(h)).round() as u32,
-        ];
+        let bounds = view_bounds(v.rect, w, h)?;
         ensure!(
             bounds[2] > bounds[0]
                 && bounds[3] > bounds[1]
