@@ -8,7 +8,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 marker="<!-- numera-release $GITHUB_SHA ci=$CI_RUN "
 release_names | LC_ALL=C sort > "$scratch/expected"
-[[ $CHANNEL == stable && $RELEASE_TAG == 2.3 ]]
+[[ $CHANNEL == stable && $RELEASE_TAG == 2.4 ]]
 prerelease=false
 [[ $ASSET_ID =~ ^[1-9][0-9]*$ && $CI_RUN =~ ^[1-9][0-9]*$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 

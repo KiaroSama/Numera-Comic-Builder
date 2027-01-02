@@ -164,7 +164,7 @@ fn parse_inventory(list: &str) -> Result<BTreeSet<String>> {
 }
 fn verify_inventory(files: &BTreeSet<String>, version: &str) -> Result<()> {
     let compiled = match version {
-        env!("CARGO_PKG_VERSION") => include_str!("../../../install/skill-files.txt"),
+        env!("CARGO_PKG_VERSION") | "2.3.0" => include_str!("../../../install/skill-files.txt"),
         "2.0.0" | "2.1.0" => include_str!("inventory-2.0.0.txt"),
         "0.1.0" => include_str!("inventory-0.1.0.txt"),
         _ => anyhow::bail!(

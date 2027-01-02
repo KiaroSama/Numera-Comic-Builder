@@ -1,5 +1,5 @@
 name: numera-comic-builder
-version: "2.3.0"
+version: "2.4.0"
 description: "Turn novels into English comics with five authoring skills, four writing guides and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art."
 author: KiaroSama
 repository: https://github.com/KiaroSama/Numera-Comic-Builder
