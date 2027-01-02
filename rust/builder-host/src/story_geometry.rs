@@ -290,6 +290,11 @@ pub(crate) fn corners(rect: [f64; 4]) -> Result<[f64; 4]> {
             && y + h <= 1.0 + f64::EPSILON,
         "A panel-local box must be positive and within [0,1]"
     );
+    // Positive nominal extents can still round or clip to identical endpoints.
+    ensure!(
+        (x + w).min(1.0) > x && (y + h).min(1.0) > y,
+        "A panel-local box must retain positive extent after rounding and clipping"
+    );
     Ok([x, y, (x + w).min(1.0), (y + h).min(1.0)])
 }
 

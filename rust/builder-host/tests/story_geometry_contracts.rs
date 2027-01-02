@@ -107,6 +107,41 @@ fn recipe_locks_contract_and_recipe_directions_contract() -> Result<()> {
             .collect(),
     );
     human::confirm(root, &req)?;
+    let ledger = root.join("jobs/host/ledger.json");
+    let before = fs::read(&ledger)?;
+    for rect in [
+        [0.5, 0.5, f64::EPSILON / 8.0, 0.25],
+        [0.5, 0.5, 0.25, f64::EPSILON / 8.0],
+        [1.0, 0.0, f64::EPSILON, 0.25],
+        [0.0, 1.0, 0.25, f64::EPSILON],
+    ] {
+        for subject in [true, false] {
+            let mut invalid = req.clone();
+            if subject {
+                invalid["geometry"]["panels"][0]["subjects"][0]["rect"] = json!(rect);
+            } else {
+                invalid["geometry"]["panels"][0]["dialogue"][0] = json!(rect);
+            }
+            let error = prepare(root, &put(root, "invalid-geometry.json", &invalid)?)
+                .err()
+                .context("A collapsed panel-local box was accepted")?;
+            assert!(format!("{error:#}").contains("positive extent after rounding and clipping"));
+            assert_eq!(fs::read(&ledger)?, before);
+        }
+    }
+    // Keep representable narrow boxes and the one-epsilon right/bottom tolerance.
+    let mut valid = req.clone();
+    valid["job_id"] = json!("valid-geometry");
+    valid["page"] = json!("page-geometry");
+    valid["geometry"]["panels"][0]["subjects"][0]["rect"] =
+        json!([0.5, 0.5, f64::EPSILON / 2.0, 0.25]);
+    valid["geometry"]["panels"][0]["dialogue"][0] = json!([
+        1.0 - f64::EPSILON,
+        1.0 - f64::EPSILON,
+        2.0 * f64::EPSILON,
+        2.0 * f64::EPSILON
+    ]);
+    prepare(root, &put(root, "valid-geometry.json", &valid)?)?;
     prepare(root, &put(root, "directions.json", &req)?)?;
     let diff = recipe(root, "courtyard-001", "diffsensei")?;
     let storyboard = recipe(root, "courtyard-001", "story2board")?;
@@ -230,6 +265,34 @@ fn observation_placement_contract() -> Result<()> {
         let mut review = json!({"request_sha256":request_sha,"original_sha256":hash,"reviewer_id":"reader","observations":[{"panel_id":"right","check":1,"region":[0.0,0.1,0.1,0.2],"passed":true,"note":"The intended frame was checked against the actual original."}]});
         if use_observed_frame {
             review["observations"][0]["observed_frame"] = json!([0.0, 0.0, 0.5, 1.0]);
+        }
+        let ledger = root.join("jobs/host/ledger.json");
+        let before = fs::read(&ledger)?;
+        for rect in [
+            [0.25, 0.2, f64::EPSILON / 16.0, 0.25],
+            [0.25, 0.2, 0.25, f64::EPSILON / 16.0],
+            [1.0, 0.2, f64::EPSILON, 0.25],
+            [0.25, 1.0, 0.25, f64::EPSILON],
+        ] {
+            for (field, expected) in [
+                ("region", "Invalid art observation region"),
+                ("observed_frame", "Invalid observed panel frame"),
+            ] {
+                let mut invalid = review.clone();
+                invalid["observations"][0][field] = json!(rect);
+                let error = builder_host::art_review(
+                    root,
+                    job,
+                    &put(root, "invalid-review.json", &invalid)?,
+                )
+                .err()
+                .context("Collapsed review evidence was accepted")?;
+                assert!(format!("{error:#}").contains(expected));
+                assert!(
+                    format!("{error:#}").contains("positive extent after rounding and clipping")
+                );
+                assert_eq!(fs::read(&ledger)?, before);
+            }
         }
         let result = builder_host::art_review(root, job, &put(root, "review.json", &review)?)?;
         assert_eq!(
