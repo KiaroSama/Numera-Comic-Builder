@@ -102,6 +102,36 @@ fn reference(l: &Ledger, r: &RenderJobRequest, id: &str) -> Result<Value> {
     Ok(json!({"cast_id":id,"path":path,"sha256":digest,"crop_ltrb_px":crop}))
 }
 
+// argparse can interpret a dash-leading single value as another option.
+fn push_single_arg(args: &mut Vec<String>, flag: &str, value: String) {
+    if value.starts_with('-') {
+        args.push(format!("{flag}={value}"));
+    } else {
+        args.push(flag.to_owned());
+        args.push(value);
+    }
+}
+
+#[cfg(test)]
+mod single_arg_tests {
+    use super::push_single_arg;
+
+    #[test]
+    fn story2board_single_values_preserve_literal_dashes() {
+        for flag in ["--subject", "--ref_panel_prompt"] {
+            for value in ["-close-up", "--seed", "-", "-2"] {
+                let mut args = Vec::new();
+                push_single_arg(&mut args, flag, value.to_owned());
+                assert_eq!(args, vec![format!("{flag}={value}")]);
+            }
+            let value = "traveller aria";
+            let mut args = Vec::new();
+            push_single_arg(&mut args, flag, value.to_owned());
+            assert_eq!(args, vec![flag.to_owned(), value.to_owned()]);
+        }
+    }
+}
+
 fn shot_prompt(shot: &Shot, r: &RenderJobRequest, art_only: bool) -> Result<String> {
     let mut prompt = shot.prompt.clone();
     for check in &shot.visual_checks {
@@ -281,16 +311,21 @@ fn story2board(
     let mut args = vec![
         "python".to_owned(),
         "main.py".into(),
-        "--subject".into(),
-        model.identity.clone(),
-        "--ref_panel_prompt".into(),
+        // Append user-supplied single values through the literal encoder below.
+    ];
+    push_single_arg(&mut args, "--subject", model.identity.clone());
+    push_single_arg(
+        &mut args,
+        "--ref_panel_prompt",
         shot_prompt(top, r, g.art_only)?,
+    );
+    args.extend([
         "--seed".into(),
         spec.seed.unwrap_or(42).to_string(),
         "--output_dir".into(),
         format!("outputs/{}", r.job_id),
         "--panel_prompts".into(),
-    ];
+    ]);
     args.extend(
         bottoms
             .iter()
