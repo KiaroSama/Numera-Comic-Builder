@@ -158,6 +158,27 @@ fn invalid_managed_images_and_false_crop_coverage_fail_closed() -> Result<()> {
     let d = tempdir()?;
     let root = d.path();
     let original = picture(root, 4, ImageFormat::Png, json!([]))?;
+    assert!(plan(root, json!([original])).is_ok());
+    // Two valid 10x10 frames: gray first, red second. A first-frame
+    // decode cannot establish the visible authority of the original APNG.
+    let animation = hex::decode(concat!(
+        "89504e470d0a1a0a0000000d494844520000000a0000000a0802000000025058ea00000008616354",
+        "4c0000000200000000f38d93700000001a6663544c000000000000000a0000000a00000000000000",
+        "000001000a00002e7c0d020000001449444154789c634c494961c00d98f0c88d60690076510140d0",
+        "a690a70000001a6663544c000000010000000a0000000a00000000000000000001000a0000b50fe7",
+        "d6000000166664415400000002789c63fccf800f30e1951db1d200412c01138089276d0000000049",
+        "454e44ae426082",
+    ))?;
+    let digest = hex::encode(Sha256::digest(&animation));
+    let path = format!("assets/sha256/{digest}");
+    fs::write(root.join(&path), &animation)?;
+    let animated = json!({"path":path,"sha256":digest,"locator":"Synthetic two-frame PNG",
+                          "views":[{"view":"face_front","rect_px":[0,0,10,10]}]});
+    let error = plan(root, json!([animated])).unwrap_err();
+    assert!(format!("{error:#}").contains("not APNG"));
+    let error = builder_host::sheet_chroma(&root.join(&path)).unwrap_err();
+    assert!(format!("{error:#}").contains("not APNG"));
+    assert_eq!(fs::read(root.join(&path))?, animation);
     let mut altered = original.clone();
     altered["views"] = json!([{"view":"body_back","rect_px":[0,0,60,40]},
                             {"view":"face_front","rect_px":[0,0,60,40]}]);
