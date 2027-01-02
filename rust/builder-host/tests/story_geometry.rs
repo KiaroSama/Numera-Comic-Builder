@@ -370,8 +370,17 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
     };
     assert!(geometry_recipe(root, &brief("bea")?, "story2board").is_err());
     let sb = geometry_recipe(root, &brief("aria")?, "story2board")?;
+    // Check every non-prompt argument exactly; the reference and target also
+    // retain their own drawing prompt and the request's art constraint.
+    let mut argv = sb["argv"].clone();
+    for (index, shot) in [(5usize, "Walk in the rain."), (11, "Look over one shoulder.")] {
+        let prompt = argv[index].as_str().context("Missing shot prompt")?;
+        assert_eq!(prompt.lines().next(), Some(shot));
+        assert_eq!(prompt.matches("Keep the stones wet.").count(), 1);
+        argv[index] = json!(shot);
+    }
     assert_eq!(
-        sb["argv"],
+        argv,
         json!([
             "python",
             "main.py",
@@ -415,12 +424,15 @@ fn native_routes_preserve_subject_order_face_crops_padding_and_recurring_focus()
         )?,
         "story2board",
     )?;
-    assert_eq!(
-        local["argv"].as_array().and_then(|args| args.last()),
-        Some(&json!(
-            "Look over one shoulder.\nHer pupils slide right before her head turns.\nOne shoulder rises to protect her neck.\nShe turns toward the latch after hearing it click."
-        ))
-    );
+    let prompt = local["argv"]
+        .as_array()
+        .and_then(|args| args.last())
+        .and_then(Value::as_str)
+        .context("Missing acting shot prompt")?;
+    assert!(prompt.starts_with("Look over one shoulder.\nKeep the stones wet."));
+    assert!(prompt.ends_with(
+        "Her pupils slide right before her head turns.\nOne shoulder rises to protect her neck.\nShe turns toward the latch after hearing it click."
+    ));
     Ok(())
 }
 
