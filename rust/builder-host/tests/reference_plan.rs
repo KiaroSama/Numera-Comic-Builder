@@ -177,3 +177,31 @@ fn invalid_managed_images_and_false_crop_coverage_fail_closed() -> Result<()> {
     assert!(plan(root, json!([original])).is_err());
     Ok(())
 }
+
+#[test]
+fn supporting_reference_crops_cannot_satisfy_or_preempt_identity_views() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    let atlas_views: Vec<_> = VIEWS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| json!({"view":name,"rect_px":[(i%3)*20,(i/3)*20,20,20]}))
+        .collect();
+    for role in ["costume", "pose", "location", "prop", "style"] {
+        let mut support = picture(root, 17, ImageFormat::Png, json!(atlas_views))?;
+        support["role"] = json!(role);
+        let result = plan(root, json!([support]))?;
+        assert_eq!(result["mode"], "complete_missing");
+        assert_eq!(result["missing_views"], json!(VIEWS));
+        assert_eq!(result["source_images"][0]["role"], role);
+        assert_eq!(result["source_images"][0]["views"], json!(atlas_views));
+        let identity = picture(root, 18, ImageFormat::Png, json!(atlas_views))?;
+        let result = plan(root, json!([support, identity]))?;
+        assert_eq!(result["mode"], "reuse_complete");
+        for view in result["views"].as_array().unwrap() {
+            assert_eq!(view["source"]["source_index"], 1);
+            assert_eq!(view["source"]["role"], "identity");
+        }
+    }
+    Ok(())
+}

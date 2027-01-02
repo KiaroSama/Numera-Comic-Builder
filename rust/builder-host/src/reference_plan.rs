@@ -92,7 +92,7 @@ fn inspect(root: &Path, source: &Source, bytes: &[u8]) -> Result<(&'static str, 
 }
 
 /// Report supplied six-view coverage and retain original or losslessly staged PNG inputs.
-/// Input order breaks ties between independently labelled candidates for the same view.
+/// Only identity sources supply turnaround views; input order breaks ties between them.
 pub fn cast_reference_plan(project: &Path, manifest: &Path) -> Result<Value> {
     let root = project.canonicalize()?;
     let data = bounded(manifest, 1 << 20)?;
@@ -146,6 +146,10 @@ pub fn cast_reference_plan(project: &Path, manifest: &Path) -> Result<Value> {
                 names.insert(crop.view) && rects.insert(crop.rect_px),
                 "Duplicate view or physical crop in reference {index}"
             );
+            // Supporting material remains visible below but cannot establish this cast identity.
+            if !matches!(source.role, Role::Identity) {
+                continue;
+            }
             selected.entry(crop.view).or_insert_with(|| {
                 json!({
                     "source_index":index, "path":source.path, "sha256":source.sha256,
