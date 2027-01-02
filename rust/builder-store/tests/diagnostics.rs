@@ -22,6 +22,9 @@ fn redaction_keeps_context_and_removes_unknown_url_payloads() {
             "fixture-query",
         ),
         ("Send Bearer fixture-bearer", "fixture-bearer"),
+        ("Send Bearer   fixture-spaces", "fixture-spaces"),
+        ("Send bEaReR\tfixture-tab", "fixture-tab"),
+        ("Send Bearer \t \"fixture-quoted\"", "fixture-quoted"),
         ("Bad --api-key fixture-option", "fixture-option"),
         (
             r#"invalid type: string "fixture source line", expected struct"#,
