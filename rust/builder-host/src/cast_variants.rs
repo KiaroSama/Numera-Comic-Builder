@@ -1,5 +1,5 @@
 //! Preserve the official reference and record how each of the three renditions was made.
-use crate::cast::{MAX_SHEET_BYTES, decode_png, text};
+use crate::cast::{MAX_SHEET_BYTES, decode_png, text, view_bounds};
 use crate::cast_types::{Authority, Companion, Origin, Rendition, Review, Sheet, Variants};
 use crate::storage::{bounded, content, sha, subdir, write_atomic};
 use crate::types::{Intent, Job, State};
@@ -18,6 +18,7 @@ struct Picture {
     chroma: Chroma,
     luma: String,
     color: ColorType,
+    visible_views: Vec<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -87,6 +88,47 @@ fn visible_luma_digest(image: &DynamicImage) -> String {
     sha(luma.as_raw())
 }
 
+// A sheet may contain visible artwork outside a selected view. Check that view
+// in the original sample precision, without allocating a second raster.
+fn visible_samples<T: Copy + Default + PartialEq, const N: usize>(
+    samples: &[T],
+    width: usize,
+    bounds: [u32; 4],
+) -> bool {
+    let [left, top, right, bottom] = bounds.map(|v| v as usize);
+    let (pixels, _) = samples.as_chunks::<N>();
+    (top..bottom).any(|y| {
+        pixels[y * width + left..y * width + right]
+            .iter()
+            .any(|pixel| pixel[N - 1] != T::default())
+    })
+}
+
+fn visible_view(image: &DynamicImage, rect: [f64; 4]) -> bool {
+    let Ok(bounds) = view_bounds(rect, image.width(), image.height()) else {
+        return false;
+    };
+    if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
+        return false;
+    }
+    let w = image.width() as usize;
+    match image {
+        DynamicImage::ImageLumaA8(i) => visible_samples::<_, 2>(i.as_raw(), w, bounds),
+        DynamicImage::ImageLumaA16(i) => visible_samples::<_, 2>(i.as_raw(), w, bounds),
+        DynamicImage::ImageRgba8(i) => visible_samples::<_, 4>(i.as_raw(), w, bounds),
+        DynamicImage::ImageRgba16(i) => visible_samples::<_, 4>(i.as_raw(), w, bounds),
+        _ => true,
+    }
+}
+
+fn require_visible_view(picture: &Picture, index: usize, role: &str) -> Result<()> {
+    ensure!(
+        picture.visible_views[index],
+        "Cast {role} view contains no visible pixels in its selected rectangle"
+    );
+    Ok(())
+}
+
 /// Inspect authority input before commissioning its two companion renditions.
 pub fn sheet_chroma(path: &Path) -> Result<Value> {
     let image = decode_png(&bounded(path, MAX_SHEET_BYTES)?)?;
@@ -126,6 +168,7 @@ fn picture(
     path: &str,
     hash: &str,
     cache: &mut BTreeMap<(String, String), Picture>,
+    rects: &[[f64; 4]],
 ) -> Result<Picture> {
     ensure!(valid_hash(hash), "Invalid rendition hash");
     let key = (path.to_owned(), hash.to_owned());
@@ -146,6 +189,10 @@ fn picture(
         chroma,
         luma: visible_luma_digest(&image),
         color: image.color(),
+        visible_views: rects
+            .iter()
+            .map(|&rect| visible_view(&image, rect))
+            .collect(),
     };
     cache.insert(key, p.clone());
     Ok(p)
@@ -227,8 +274,16 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
     let rights = sheet.sources.iter().map(|s| s.sha256.clone()).collect();
     let mut cache = BTreeMap::new();
     let mut derived = BTreeMap::<String, Picture>::new();
-    for v in &mut sheet.views {
-        let source = picture(root, &v.path, &v.sha256, &mut cache)?;
+    let rects: Vec<_> = sheet.views.iter().map(|v| v.rect).collect();
+    for (index, v) in sheet.views.iter_mut().enumerate() {
+        let source = picture(root, &v.path, &v.sha256, &mut cache, &rects)?;
+        // Preserve the registration geometry check and its established error.
+        let bounds = view_bounds(v.rect, source.dimensions.0, source.dimensions.1)?;
+        ensure!(
+            bounds[2] > bounds[0] && bounds[3] > bounds[1],
+            "Cast views must cover distinct, nonempty pixel regions"
+        );
+        require_visible_view(&source, index, "authority")?;
         let authority = rendition(&source, Origin::AuthoritativeInput, &source.hash);
         let (color, mono, mono_picture) = match selection.authority {
             Authority::Color => {
@@ -251,10 +306,11 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                     let working = builder_render::grayscale_reference_png(&bytes)?;
                     let digest = sha(&working);
                     let path = persist(root, &working, &digest)?;
-                    let g = picture(root, &path, &digest, &mut cache)?;
+                    let g = picture(root, &path, &digest, &mut cache, &rects)?;
                     derived.insert(source.hash.clone(), g.clone());
                     g
                 };
+                require_visible_view(&gray, index, "monochrome")?;
                 (
                     authority,
                     rendition(&gray, Origin::NativeBt601, &source.hash),
@@ -277,7 +333,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                     c.origin == Origin::HostColorized && c.source_sha256 == source.hash,
                     "Colorization must cite the original monochrome source"
                 );
-                let p = picture(root, &c.path, &c.sha256, &mut cache)?;
+                let p = picture(root, &c.path, &c.sha256, &mut cache, &rects)?;
                 ensure!(
                     (p.chroma.count > 0 || neutral)
                         && matches!(
@@ -291,6 +347,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                         && p.dimensions == source.dimensions,
                     "Color companion needs actual color and matching dimensions"
                 );
+                require_visible_view(&p, index, "color")?;
                 (
                     companion(c, &p, (&sheet.project_id, &sheet.cast_id), jobs, &rights)?,
                     authority,
@@ -309,7 +366,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                     || s.source_sha256 == mono.sha256),
             "Sketch provenance must identify its source in this turnaround"
         );
-        let p = picture(root, &s.path, &s.sha256, &mut cache)?;
+        let p = picture(root, &s.path, &s.sha256, &mut cache, &rects)?;
         ensure!(
             p.dimensions == source.dimensions
                 && p.hash != color.sha256
@@ -318,6 +375,7 @@ pub(crate) fn register(sheet: &mut Sheet, root: &Path, jobs: &BTreeMap<String, J
                 && p.luma != source.luma,
             "Sketch needs distinct drawn artwork at the same dimensions"
         );
+        require_visible_view(&p, index, "sketch")?;
         let sketch = companion(s, &p, (&sheet.project_id, &sheet.cast_id), jobs, &rights)?;
         v.path = mono.path.clone();
         v.sha256 = mono.sha256.clone();

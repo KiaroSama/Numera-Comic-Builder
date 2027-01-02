@@ -614,3 +614,180 @@ fn cast_review_gallery_contract() -> Result<()> {
     assert_eq!(fs::read(ledger)?, before);
     Ok(())
 }
+
+#[test]
+fn cast_registration_checks_each_authority_and_sketch_crop_at_native_alpha_precision() -> Result<()>
+{
+    // Each sheet has six distinct 30x30 view rectangles. The last has
+    // no visible sample or exactly one native alpha=1 sample.
+    for depth in [8, 16] {
+        for role in ["authority", "sketch"] {
+            for last_alpha in [0, 1] {
+                let d = tempdir()?;
+                let root = d.path();
+                let (mut candidate, _) = sheet(root)?;
+                let name = if role == "authority" {
+                    "turnaround.png"
+                } else {
+                    "sketch.png"
+                };
+                let inside = |x, y| x >= 60 && y >= 30;
+                let a8 = |x, y| {
+                    if !inside(x, y) {
+                        u8::MAX
+                    } else if (x, y) == (89, 59) {
+                        last_alpha as u8
+                    } else {
+                        0
+                    }
+                };
+                let a16 = |x, y| {
+                    if !inside(x, y) {
+                        u16::MAX
+                    } else if (x, y) == (89, 59) {
+                        last_alpha as u16
+                    } else {
+                        0
+                    }
+                };
+                match (depth, role) {
+                    (8, "authority") => image::RgbaImage::from_fn(90, 60, |x, y| {
+                        image::Rgba([x as u8 + 1, y as u8 + 2, 3, a8(x, y)])
+                    })
+                    .save(root.join(name))?,
+                    (16, "authority") => {
+                        image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(
+                            90,
+                            60,
+                            |x, y| {
+                                image::Rgba([x as u16 * 257 + 1, y as u16 * 257, 3, a16(x, y)])
+                            },
+                        )
+                        .save(root.join(name))?;
+                    }
+                    (8, _) => image::ImageBuffer::<image::LumaA<u8>, Vec<u8>>::from_fn(
+                        90,
+                        60,
+                        |x, y| image::LumaA([if x == y { 0 } else { 255 }, a8(x, y)]),
+                    )
+                    .save(root.join(name))?,
+                    _ => image::ImageBuffer::<image::LumaA<u16>, Vec<u16>>::from_fn(
+                        90,
+                        60,
+                        |x, y| image::LumaA([if x == y { 0 } else { 65535 }, a16(x, y)]),
+                    )
+                    .save(root.join(name))?,
+                }
+                let original = fs::read(root.join(name))?;
+                let hash = hex::encode(Sha256::digest(&original));
+                let source_index = if role == "authority" { 0 } else { 1 };
+                candidate["sources"][source_index]["sha256"] = json!(hash);
+                for view in candidate["views"].as_array_mut().unwrap() {
+                    if role == "authority" {
+                        view["sha256"] = json!(hash);
+                        view["sketch"]["source_sha256"] = json!(hash);
+                    } else {
+                        view["sketch"]["sha256"] = json!(hash);
+                    }
+                }
+                let request = put(root, "crop-alpha.json", &candidate)?;
+                if last_alpha == 0 {
+                    let err = cast_register(root, &request).unwrap_err();
+                    assert!(
+                        err.to_string()
+                            .contains(&format!("Cast {role} view contains no visible pixels")),
+                        "{depth}-bit {role}: {err:#}"
+                    );
+                    assert!(cast_list(root)?["cast"].as_object().unwrap().is_empty());
+                } else {
+                    let revision = cast_register(root, &request)?;
+                    let view = &revision["sheet"]["views"][5]["variants"];
+                    let rendition = if role == "authority" {
+                        "color"
+                    } else {
+                        "sketch"
+                    };
+                    assert_eq!(
+                        fs::read(root.join(view[rendition]["path"].as_str().unwrap()))?,
+                        original
+                    );
+                }
+                assert_eq!(fs::read(root.join(name))?, original);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cast_registration_checks_host_color_companion_crop() -> Result<()> {
+    for last_alpha in [0, 1] {
+        let d = tempdir()?;
+        let root = d.path();
+        let (mut s, _) = sheet(root)?;
+        let bw_path = root.join("authoritative-bw.png");
+        image::GrayImage::from_fn(90, 60, |x, y| image::Luma([((x + y) % 250) as u8]))
+            .save(&bw_path)?;
+        let bw = hex::encode(Sha256::digest(fs::read(&bw_path)?));
+        let color_path = root.join("turnaround.png");
+        image::RgbaImage::from_fn(90, 60, |x, y| {
+            let alpha = if x < 60 || y < 30 {
+                u8::MAX
+            } else if (x, y) == (89, 59) {
+                last_alpha
+            } else {
+                0
+            };
+            image::Rgba([x as u8 + 1, y as u8 + 2, 3, alpha])
+        })
+        .save(&color_path)?;
+        let original = fs::read(&color_path)?;
+        let colorhash = hex::encode(Sha256::digest(&original));
+        s["source_selection"] = json!({"authority":"monochrome","era":"Fixture act II","evidence":"Only the licensed black-and-white source sheet is available in this era."});
+        s["sources"][0]["sha256"] = json!(bw);
+        s["sources"][0]["path"] = json!("authoritative-bw.png");
+        for v in s["views"].as_array_mut().unwrap() {
+            v["path"] = json!("authoritative-bw.png");
+            v["sha256"] = json!(bw);
+            v["color"] = json!({"path":"turnaround.png","sha256":colorhash,"origin":"host_colorized","source_sha256":bw,"job_id":"color-job"});
+            v["sketch"]["source_sha256"] = json!(bw);
+        }
+        let mut req: Value = serde_json::from_str(include_str!(
+            "../../../config/adapters/request.example.json"
+        ))?;
+        req["intent"] = json!("character_sheet");
+        req["cast_ids"] = json!(["traveller"]);
+        req["job_id"] = json!("color-job");
+        req["capabilities"] = json!({"evidence":"Synthetic fixture route","reference_inputs":"supported","max_references":1});
+        req["references"] = json!([{"path":"authoritative-bw.png","role":"source","sha256":bw}]);
+        let job = prepare(root, &put(root, "input.json", &req)?)?;
+        let intent = json!({"state":"submission_intent","request_sha256":job["request_sha256"]});
+        builder_host::reconcile(root, "color-job", &put(root, "intent.json", &intent)?)?;
+        let receipt = json!({"request_sha256":job["request_sha256"],"attempt":1,"provider_id":"host","route_model_id":"host-image-tool","evidence":"host_reported","original":true,"file_sha256":colorhash,"width":90,"height":60,"reference_sha256":[bw]});
+        accept(
+            root,
+            "color-job",
+            &put(root, "returned.json", &receipt)?,
+            &color_path,
+        )?;
+        let request = put(root, "sheet.json", &s)?;
+        if last_alpha == 0 {
+            let err = cast_register(root, &request).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("Cast color view contains no visible pixels"),
+                "{err:#}"
+            );
+            assert!(cast_list(root)?["cast"].as_object().unwrap().is_empty());
+        } else {
+            let rev = cast_register(root, &request)?;
+            let color = &rev["sheet"]["views"][5]["variants"]["color"];
+            assert_eq!(
+                fs::read(root.join(color["path"].as_str().unwrap()))?,
+                original
+            );
+        }
+        assert_eq!(fs::read(&color_path)?, original);
+    }
+    Ok(())
+}
