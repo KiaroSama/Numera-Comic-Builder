@@ -37,3 +37,18 @@ MangaFlow uses DejaVu Sans Regular in its renderer. TT_AutoManga uses Regular an
 Builder includes unchanged Comic Neue Regular, Bold and Bold Italic, Bangers Regular and Kalam Bold files from Google Fonts. Each family uses the SIL Open Font License 1.1. The installer distributes the licenses beside the font notices. Editable exports include the exact fonts and license files used by the book. [Font notices](../rust/builder-render/assets/NOTICE.txt) · [Comic Neue](https://github.com/google/fonts/tree/9b83905ab4e7a6034297ff95598d37644fb7d378/ofl/comicneue) · [Bangers](https://github.com/google/fonts/tree/c13390277dfb1fcc7415d84ef7ef9cfc1e52f8c1/ofl/bangers) · [Kalam](https://github.com/google/fonts/tree/6e4b84c976cadb3c49a40fd9a1c203e4f7fcf2da/ofl/kalam)
 
 Rust checks cover [storyboard source and approval binding](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-core/tests/storyboard.rs), [template digests and host presets](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-host/tests/upstream.rs), and [shot geometry and continuity](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.2/rust/builder-host/tests/story_geometry.rs). The [workflow guide](getting-started.md) shows the corresponding commands.
+
+## Packaged writing guides
+
+| Pinned upstream | License | Static packaged material |
+| --- | --- | --- |
+| [Persian](https://github.com/Mojtaba-Alehosseini/persian-skill/tree/d7bab9cb741baa74e50c1aaba66d25b5c4280f79) | MIT | Guide, writing references, glossary and idioms; original LICENSE and NOTICE. |
+| [Persian Writing](https://github.com/ali2000hos/persian-writing/tree/960d70a3cb3eff2a16f26bcdcc835bdcd2ea3c9f) | MIT | Guide, relevant translation/writing/localization references, RTL rule; original LICENSE and THIRD_PARTY_NOTICES. |
+| [Avoid AI Writing](https://github.com/conorbronsdon/avoid-ai-writing/tree/48cd2aa4a556f3d28b497bc25f3b7a5579e7abe4) | MIT | Guide and pattern reference; original LICENSE and NOTICE. One sample literal Markdown-link is space-separated to pass portable link validation. |
+| [UX Writing](https://github.com/batuhankarasakal/Skills/tree/36b162c1db8272ccd529eab8fb6636c07c2740ba/skills/ux-writing) | MIT | Guide and example; original LICENSE. |
+
+Each standalone SKILL.md is a Builder-specific loader; UPSTREAM.md retains the source guide. No upstream tooling or fonts are bundled or required. All four guides must be loaded before drafting or reviewing any translation; rules apply by relevance, not indiscriminately.
+
+The Persian Writing package includes relevant text references for prose craft, translation, register, localization, editorial rules, narrative structure, and short copy. The upstream office-format, font, document-generation, Iran forms, spreadsheet, programmatic cleanup service/API and external-tool references are excluded because Builder's own renderer/CLI owns those concerns. Avoid AI Writing's complete standalone guide, pattern reference and static examples are included; executable detector, category map tied to that implementation, router and tools are excluded. UX Writing ships the full guide and static example but not host-specific agent manifest or executable checks. All four are static writing guidance, not a claim of the upstream tools' full functionality.
+
+One trailing whitespace character in the Persian Writing translation reference was removed for repository diff hygiene; the wording is unchanged.

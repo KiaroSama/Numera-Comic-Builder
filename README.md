@@ -64,7 +64,9 @@ Install the **Numera Comic Builder** package once, then select the skill for the
 | [numera-comic-cast-renditions](skills/numera-comic-cast-renditions/SKILL.md) | Produce and review the color, monochrome and sketch versions of that turnaround. | Three PNGs, their file digests and a separately hashed cast revision that an independent reviewer can approve for story jobs. |
 | [numera-comic-lettering](skills/numera-comic-lettering/SKILL.md) | Place or revise English dialogue, captions and sound effects on accepted art. | Editable text maps, a text mask and matching lettered and empty-balloon pages. |
 
-For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same five skills and English Humanizer guide serve Agent Plugins, Claude Code, Codex, Cursor, Antigravity, Copilot CLI, Devin, Kimi Code, Muse, OpenCode, Pi and Gemini CLI. [Choose a loader and check host support](docs/plugin-compatibility.md).
+For every translation or translation review, load all four standalone writing skills: [persian](skills/persian/SKILL.md), [persian-writing](skills/persian-writing/SKILL.md), [avoid-ai-writing](skills/avoid-ai-writing/SKILL.md) and [ux-writing](skills/ux-writing/SKILL.md). Follow the [mandatory writing workflow](skills/numera-comic-builder/references/voice/index.md); apply language-specific rules only where relevant.
+
+For example, ask an installed host to “Use numera-comic-cast to find this character’s appearance in chapter six and prepare the six-view sheet.” The same nine skills and English Humanizer guide serve Agent Plugins, Claude Code, Codex, Cursor, Antigravity, Copilot CLI, Devin, Kimi Code, Muse, OpenCode, Pi and Gemini CLI. [Choose a loader and check host support](docs/plugin-compatibility.md).
 
 For a project that reads skill folders directly, use one installation route per client. From the 2.2.0 package root, preview the copy into an existing workspace outside the package, then omit `--dry-run` to install. The command preserves local edits and leaves MCP settings alone. [All 13 client names and directories](docs/plugin-compatibility.md#project-skills)
 
@@ -116,7 +118,7 @@ For a commercial manga, plan the color cover and introductions, the monochrome s
 | `compose`, `build`, `resume`, `text set/import` | Compose an edition pair from a manifest, resume composition or revise editable strings. |
 | `verify`, `device-check`, `review`, `repair` | Replay page composition, run the optional device comparison, inspect the book and record findings or decisions. |
 | `export` | Write a PDF, PNG, CBZ, fixed-layout EPUB, sliced webtoon or editable ZIP. |
-| `install-skills` | Preview or copy the five skill directories to a named client workspace. |
+| `install-skills` | Preview or copy the nine skill directories to a named client workspace. |
 | `mcp serve`, `verify-plugins`, `install/update/uninstall` | Run the stdio MCP service, validate package resources and manage the portable installation. |
 
 Slash-separated command names in the table show alternatives. For example, run `numera-comic-builder jobs accept --help` for the arguments to accept a returned image. Scripts can pass `--project` to select a book and `--json` for compact output. MCP clients can connect to the same project over stdio. [Agent and script setup](docs/getting-started.md#run-from-an-agent-or-script)

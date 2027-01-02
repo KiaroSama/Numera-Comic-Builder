@@ -92,6 +92,10 @@ fn allowed(s: &str) -> bool {
             ".antigravity-plugin/",
             ".agents/plugins/",
             "skills/numera-comic-builder/",
+            "skills/persian/",
+            "skills/persian-writing/",
+            "skills/avoid-ai-writing/",
+            "skills/ux-writing/",
             "commands/",
             "com.github.copilot/commands/",
             "config/adapters/",
@@ -185,6 +189,17 @@ fn valid_digest(hash: &str) -> bool {
 pub(crate) fn digest(path: &Path) -> Result<String> {
     work::verified_digest(path)
 }
+fn verify_installed_inventory(files: &BTreeSet<String>, version: &str) -> Result<()> {
+    // Earlier 2.2.0 installations owned exactly the pre-writing-skill inventory.
+    // This exception is receipt-only; a package source must match the current inventory.
+    if version == "2.2.0"
+        && files == &parse_inventory(include_str!("inventory-2.2.0-before-writing-skills.txt"))?
+    {
+        return Ok(());
+    }
+    verify_inventory(files, version)
+}
+
 fn load_receipt(dst: &Path) -> Result<Option<(Installation, String)>> {
     let path = target(dst, RECEIPT)?;
     if !path.try_exists()? {
@@ -214,7 +229,7 @@ fn load_receipt(dst: &Path) -> Result<Option<(Installation, String)>> {
         "Installed inventory has changed"
     );
     let required = parse_inventory(std::str::from_utf8(&bytes)?)?;
-    verify_inventory(&required, &state.version)?;
+    verify_installed_inventory(&required, &state.version)?;
     let mut documented = required;
     let binaries = ["bin/numera-comic-builder", "bin/numera-comic-builder.exe"];
     let mut recorded = binaries

@@ -12,3 +12,5 @@ bin/numera-comic-builder --project BOOK review
 ```
 
 For a custom composed directory, pass `--book BOOK/proof` to review and use `BOOK/proof/plans/` for the two files. Copy the fresh review digests only once coverage is ready.
+
+For any translated text, before drafting or reviewing, open `skills/numera-comic-builder/references/voice/index.md` from the package root. Follow its mandatory writing and translation workflow, load all four packaged writing skills and compare the final wording with its source.

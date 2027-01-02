@@ -41,7 +41,7 @@ Review each Snyk result by rule, file, function and line. Compare the data flow 
 
 ## Check skill delivery
 
-Run `./bin/numera-comic-builder --json verify-plugins --source .` at the package root. Check for 13 formats, 17 manifests (16 JSON files and one YAML) and five skill names. Follow the [project skill steps](plugin-compatibility.md#project-skills) in an empty workspace. Expect five changes in the preview, five in the first copy and zero in the next one. Open a fresh client session to check all five skills. Record its version, actual loaded paths, portable binary version and source commit against the [dated discovery register](plugin-compatibility.md#discovery-evidence).
+Run `./bin/numera-comic-builder --json verify-plugins --source .` at the package root. Check for 13 formats, 17 manifests (16 JSON files and one YAML) and nine skill names. Follow the [project skill steps](plugin-compatibility.md#project-skills) in an empty workspace. Expect five changes in the preview, five in the first copy and zero in the next one. Open a fresh client session to check all nine skills. Record its version, actual loaded paths, portable binary version and source commit against the [dated discovery register](plugin-compatibility.md#discovery-evidence).
 
 ## Review a real book
 

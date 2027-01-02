@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "numera-comic-builder",
   "version": "2.2.0",
-  "description": "Turn novels into English comics with five skills and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
+  "description": "Turn novels into English comics with five authoring skills, four writing guides and a portable CLI. Review character sheets, plan panels, then add editable lettering to approved art.",
   "displayName": "Numera Comic Builder",
   "compat": {
     "source": "native",
@@ -29,6 +29,22 @@
       {
         "id": "numera-comic-lettering",
         "path": "skills/numera-comic-lettering/SKILL.md"
+      },
+      {
+        "id": "persian",
+        "path": "skills/persian/SKILL.md"
+      },
+      {
+        "id": "persian-writing",
+        "path": "skills/persian-writing/SKILL.md"
+      },
+      {
+        "id": "avoid-ai-writing",
+        "path": "skills/avoid-ai-writing/SKILL.md"
+      },
+      {
+        "id": "ux-writing",
+        "path": "skills/ux-writing/SKILL.md"
       }
     ]
   }

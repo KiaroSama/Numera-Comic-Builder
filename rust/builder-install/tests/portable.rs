@@ -107,7 +107,11 @@ fn portable_update_preserves_unrelated_and_modified_files() -> Result<()> {
             "numera-comic-storyboard",
             "numera-comic-cast",
             "numera-comic-cast-renditions",
-            "numera-comic-lettering"
+            "numera-comic-lettering",
+            "persian",
+            "persian-writing",
+            "avoid-ai-writing",
+            "ux-writing",
         ])
     );
     let d = tempdir()?;
@@ -328,8 +332,8 @@ fn package_inventory_contract() -> Result<()> {
     let original = fs::read_to_string(&list)?;
     assert_eq!(report["manifests"], 17);
     assert_eq!(report["families"], 13);
-    assert_eq!(report["skills"].as_array().unwrap().len(), 5);
-    assert_eq!(report["listed_files"], 92);
+    assert_eq!(report["skills"].as_array().unwrap().len(), 9);
+    assert_eq!(report["listed_files"], 142);
     assert_eq!(
         report["listed_files"],
         original
@@ -349,6 +353,12 @@ fn package_inventory_contract() -> Result<()> {
         assert!(install(&root, &dest, false).is_err());
         assert!(!dest.exists());
     }
+    fs::write(
+        &list,
+        include_str!("../src/inventory-2.2.0-before-writing-skills.txt"),
+    )?;
+    assert!(verify_plugins(&root).is_err());
+    assert!(install(&root, &temp.path().join("old-source"), false).is_err());
     fs::write(root.join("commands/private.md"), "Unrecognized extra")?;
     fs::write(&list, format!("{original}\ncommands/private.md\n"))?;
     assert!(verify_plugins(&root).is_err());
@@ -370,6 +380,10 @@ fn receipt_ownership_contract() -> Result<()> {
         ("0.1.0", include_str!("../src/inventory-0.1.0.txt")),
         ("2.0.0", include_str!("../src/inventory-2.0.0.txt")),
         ("2.1.0", include_str!("../src/inventory-2.0.0.txt")),
+        (
+            "2.2.0",
+            include_str!("../src/inventory-2.2.0-before-writing-skills.txt"),
+        ),
     ] {
         let dest = temp.path().join(version);
         let mut files = serde_json::Map::new();

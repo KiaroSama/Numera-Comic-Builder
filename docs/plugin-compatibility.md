@@ -1,6 +1,6 @@
 # Plugin compatibility
 
-Choose one route per client. [Import the plugin](#host-discovery) if your client supports it, or [copy the five skills into a project](#project-skills). Using both can give you duplicate entries. You can also open a skill directly from a checkout or an extracted release.
+Choose one route per client. [Import the plugin](#host-discovery) if your client supports it, or [copy the nine skills into a project](#project-skills). Using both can give you duplicate entries. You can also open a skill directly from a checkout or an extracted release.
 
 | Callable skill | Starting material | Physical or native result |
 | --- | --- | --- |
@@ -9,6 +9,12 @@ Choose one route per client. [Import the plugin](#host-discovery) if your client
 | [numera-comic-cast](../skills/numera-comic-cast/SKILL.md) | Visible character, source period and costume | Six-view base PNG with source records, original digest, appearance state and measured pose rectangles. |
 | [numera-comic-cast-renditions](../skills/numera-comic-cast-renditions/SKILL.md) | Physical base sheet and its provenance | Color, monochrome and sketch PNGs in `assets/cast/`, registered sheet revision and independent review decision. |
 | [numera-comic-lettering](../skills/numera-comic-lettering/SKILL.md) | Accepted art, reading order and editable copy | Page text maps, `layers/text-mask.png`, `lettered.png` and `clean.png`. |
+| [persian](../skills/persian/SKILL.md) | Persian source or target text | Source and language-specific review. |
+| [persian-writing](../skills/persian-writing/SKILL.md) | Persian translation or writing | Natural, mechanically correct localized text. |
+| [avoid-ai-writing](../skills/avoid-ai-writing/SKILL.md) | Draft or translated copy | Context-appropriate editorial review. |
+| [ux-writing](../skills/ux-writing/SKILL.md) | Signs, labels, captions, reader-facing copy | Clear concise text with source meaning preserved. |
+
+Every translation uses the [mandatory writing workflow](../skills/numera-comic-builder/references/voice/index.md).
 
 Every route keeps the [English Humanizer guide](../skills/numera-comic-builder/references/voice/humanizer/SKILL.md) under the builder skill. Claude Code also lists it separately. The Codex manifest points to the shared skills directory. Hosts with command support can expose `build`, `resume`, `inspect`, `review`, `repair`, `edit-text`, `export` and `doctor` as shortcuts.
 
@@ -16,11 +22,11 @@ Keep the [portable executable](#portable-installation) available for the steps t
 
 ## Copilot shortcuts
 
-The eight shortcuts under `com.github.copilot/commands/` mirror `commands/`. The verifier checks each pair byte for byte. Use the root Copilot plugin manifest to discover the five skills. If your host reads only skills, invoke the skill and use the corresponding CLI command.
+The eight shortcuts under `com.github.copilot/commands/` mirror `commands/`. The verifier checks each pair byte for byte. Use the root Copilot plugin manifest to discover the nine skills. If your host reads only skills, invoke the skill and use the corresponding CLI command.
 
 ## Host discovery
 
-The 2.2.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 13 formats and their marketplaces. It ships five authoring skills and eight command shortcuts. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all five names in the table above.
+The 2.2.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 13 formats and their marketplaces. It ships five authoring and four writing skills and eight command shortcuts. Run `./bin/numera-comic-builder verify-plugins --source .` from the package root to check metadata against `config/plugin.json` and resources against `install/skill-files.txt`. To check discovery, start a fresh session in your client and look for all nine names in the table above.
 
 | Format | Files under the package root | How to load |
 | --- | --- | --- |
@@ -32,7 +38,7 @@ The 2.2.0 checkout includes 17 manifests (16 JSON files and one YAML) covering 1
 | GitHub Copilot CLI | `.copilot-plugin/plugin.json` | Import the plugin directory in Copilot CLI. Check VS Code Copilot separately with [project skills](#project-skills). |
 | Devin | `.devin-plugin/plugin.json` | Use the Devin plugin importer or copy the skill folders manually. |
 | Kimi Code | `.kimi-plugin/plugin.json` | Import the local plugin or copy the skill folders manually. |
-| Hermes | `.hermes-plugin/plugin.yaml` | The manifest declares five skills and no executable hooks. Use the [project installer](../.hermes-plugin/INSTALL.md) to place the skills. |
+| Hermes | `.hermes-plugin/plugin.yaml` | The manifest declares nine skills and no executable hooks. Use the [project installer](../.hermes-plugin/INSTALL.md) to place the skills. |
 | Muse | `.muse-plugin/plugin.json`, `.muse-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | Run `muse plugins validate .` at the package root. Muse can also [read the shared Codex catalog](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/marketplaces-and-updates/). |
 | OpenCode | `.opencode/opencode.json` | Start OpenCode in the package root. See [OpenCode setup](../.opencode/INSTALL.md). |
 | Pi | `package.json` | Use the [local Pi package](../.pi/extensions/INSTALL.md) in a trusted project. |
@@ -89,7 +95,7 @@ For an offline copy, keep the portable package nearby. Links to the recovery and
 
 ### Other clients
 
-For a user-wide install, manually copy all five directories from `skills/` into the folder your client reads. Common locations include `~/.agents/skills/` for Devin, `~/.kimi-code/skills/` for Kimi Code, `~/.vibe/skills/` for Vibe, `~/.trae/skills/` for Trae and `~/.nanobot/workspace/skills/` for Nanobot. Check for existing copies first. Keep the full directory tree so `numera-comic-builder/references/` stays beside its `SKILL.md`. Reopen the client and check that each skill appears once.
+For a user-wide install, manually copy all nine directories from `skills/` into the folder your client reads. Common locations include `~/.agents/skills/` for Devin, `~/.kimi-code/skills/` for Kimi Code, `~/.vibe/skills/` for Vibe, `~/.trae/skills/` for Trae and `~/.nanobot/workspace/skills/` for Nanobot. Check for existing copies first. Keep the full directory tree so `numera-comic-builder/references/` stays beside its `SKILL.md`. Reopen the client and check that each skill appears once.
 
 ## Discovery evidence
 

@@ -80,7 +80,7 @@ fn publish(directory: &Path, source: &Path, plan: &[(&str, Inventory)]) -> Resul
     Ok(())
 }
 
-/// Copy the five skill trees to one explicit, existing client workspace.
+/// Copy the nine skill trees to one explicit, existing client workspace.
 pub fn install_skills(source: &Path, project: &Path, client: &str, dry_run: bool) -> Result<Value> {
     let folder = location(client)?;
     ensure!(

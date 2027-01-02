@@ -7,7 +7,7 @@ Use the root of a trusted Git checkout as the destination. Hermes looks for the 
 ./bin/numera-comic-builder install-skills --source . --client hermes --project "/path/to/repository"
 ```
 
-Open a session in that repository and review the project trust prompt. Check that Hermes lists the five comic skills. The installer copies files into `.hermes/skills/` and leaves trust decisions to you.
+Open a session in that repository and review the project trust prompt. Check that Hermes lists the nine skills. The installer copies files into `.hermes/skills/` and leaves trust decisions to you.
 
 ## Outside Git
 
