@@ -54,7 +54,7 @@ verify_directory() {
   # Construct the checksum file from the exact expected archive, public key and signature names.
   (cd "$dir"; while read -r name; do
       case "$name" in SHA256SUMS|SHA256SUMS.sig) continue;; esac
-      sha256sum "$name"
+      sha256sum "$name" | sed 's/ \*/  /'
     done < <(release_names | LC_ALL=C sort)) | cmp - "$dir/SHA256SUMS"
   verify_identity "$dir"
   for name in "$dir"/*.zip "$dir"/*.tar.gz; do

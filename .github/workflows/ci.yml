@@ -65,6 +65,12 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo run --locked --package xtask -- verify-release
+      - name: Verify dependency license evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --all-features --format-version 1 --locked > "$RUNNER_TEMP/metadata.json"
+          cargo run --locked --package xtask -- release-licenses "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/notices.txt"
       - name: Test release upload recovery and evidence gates
         run: bash .github/scripts/test-release-policy.sh
       - name: Parse the Windows signing script

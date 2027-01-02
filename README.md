@@ -10,7 +10,6 @@ Adapt novels into English manga, comics and webtoons with original artwork, edit
 [![Workspace function coverage](https://kiarosama.github.io/Numera-Comic-Builder/coverage.svg)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/ci.yml)
 [![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Comic-Builder/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square)](https://github.com/KiaroSama/Numera-Comic-Builder/actions/workflows/gitleaks.yml)
 [![License](https://img.shields.io/github/license/KiaroSama/Numera-Comic-Builder?style=flat-square&color=2563eb)](LICENSE)
-[![Latest tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Comic-Builder?style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Comic-Builder/tags)
 [![Latest release](https://img.shields.io/github/v/release/KiaroSama/Numera-Comic-Builder?include_prereleases&style=flat-square&color=dc2626&label=release)](https://github.com/KiaroSama/Numera-Comic-Builder/releases)
 [![Workspace tests on Windows x64](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FNumera-Comic-Builder%2Fcommits%2Fmain%2Fcheck-runs%3Fcheck_name%3DRust%2520workspace%2520%2528windows-x64%2529%26filter%3Dlatest%26per_page%3D1&query=%24.check_runs%5B0%5D.conclusion&label=tests&style=flat-square&color=0d9488)](#testing-and-verification)
 [![Pinned Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FKiaroSama%2FNumera-Comic-Builder%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&style=flat-square&color=8b5cf6)](https://github.com/KiaroSama/Numera-Comic-Builder/blob/2.3/rust-toolchain.toml)
@@ -21,6 +20,7 @@ Adapt novels into English manga, comics and webtoons with original artwork, edit
 [![Rust and optional wgpu](https://img.shields.io/badge/runtime-Rust%20%7C%20optional%20wgpu-059669?style=flat-square)](#architecture)
 [![Manga, manhwa, manhua, and comics](https://img.shields.io/badge/scope-manga%20%7C%20manhwa%20%7C%20manhua%20%7C%20comics-e11d48?style=flat-square)](#overview)
 [![Six stages and eight editorial roles](https://img.shields.io/badge/workflow-6%20stages%20%7C%208%20roles-7c3aed?style=flat-square)](docs/specification.md#142-six-stages-eight-role-entries)
+[![Nine native skills](https://img.shields.io/badge/skills-9%20native-ea580c?style=flat-square)](docs/plugin-compatibility.md#project-skills)
 [![Support donations](https://img.shields.io/badge/Support-donations-d04a9a?style=flat-square)](#donate)
 
 </div>

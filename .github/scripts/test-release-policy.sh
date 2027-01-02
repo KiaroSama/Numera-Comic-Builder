@@ -37,7 +37,7 @@ make_fixture() {
   done < <(release_names)
   (cd "$dir" && while read -r name; do
     case "$name" in SHA256SUMS|SHA256SUMS.sig) continue ;; esac
-    sha256sum "$name"
+    sha256sum "$name" | sed 's/ \*/  /'
   done < <(release_names | LC_ALL=C sort)) > "$dir/SHA256SUMS"
   openssl dgst -sha256 -sign "$root/key.pem" -out "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"
 }
@@ -103,7 +103,7 @@ for changed in '.[0].jobs|=.[1:]' '.[0].jobs+=[.[0].jobs[0]]' '.[0].jobs[0].conc
 done
 echo 'PASS the precise eighteen current CI jobs, with missing, duplicate and skipped controls'
 # Disposable test identity for synthetic payloads only.
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Release fixture' \
+MSYS2_ARG_CONV_EXCL='/CN=' openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Release fixture' \
   -keyout "$root/key.pem" -out "$root/cert.pem" 2>"$root/keygen.log"
 CERTIFICATE_SHA256=$(openssl x509 -in "$root/cert.pem" -outform DER | sha256sum | cut -d' ' -f1)
 make_fixture "$root/dist" original
@@ -209,7 +209,7 @@ else
   cargo metadata --no-deps --locked --format-version 1 > "$root/workspace.json"
 fi
 jq -er \
-  '.workspace_members as $ids | .packages[] | select(.id as $id | $ids | index($id)) | .name' "$root/workspace.json" > "$root/members"
+  '.workspace_members as $ids | .packages[] | select(.id as $id | $ids | index($id)) | .name' "$root/workspace.json" | tr -d '\r' > "$root/members"
 check_partition "$root/members" "$root/product" "$root/excluded"
 for change in '1d' '1p' '1s/$/-renamed/'; do
   sed "$change" "$root/product" > "$root/invalid"
@@ -220,7 +220,8 @@ echo helper-for-tests >> "$root/members"
 check_partition "$root/members" "$root/product" "$root/excluded"
 echo 'PASS every product package runs exactly once and new residual packages stay in the workspace job'
 
-# Exercise the same coverage check as the scanner without uploading test data.
+py=python3
+if ! "$py" -c 'import sys' >/dev/null 2>&1; then py=python; fi
 {
 sed -n '/^          def check_report(/,/^          root = pathlib.Path.cwd()/ { /root = pathlib.Path.cwd()/!p; }'   "$scripts/../workflows/semgrep.yml" | sed 's/^          //'
 cat <<'PY'
@@ -242,7 +243,7 @@ for incomplete in [
         else:
             raise AssertionError("incomplete or flagged scan passed")
     if incomplete["results"]:
-        assert "fixture fixture-rule rust/tests/read.rs 9" in output.getvalue()
+        assert "fixture fixture-rule rust/tests/read.rs 9" in output.getvalue().replace("\\", "/")
 print("PASS scan inventory, missing inputs and fixture triage")
 PY
-} | python3 -
+} | "$py" -

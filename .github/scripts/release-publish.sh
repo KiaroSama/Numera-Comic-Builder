@@ -34,8 +34,8 @@ inventory() {
     ((.state=="uploaded" and .size>0 and (.digest|type=="string") and (.digest|test("^sha256:[0-9a-f]{64}$"))) or
      ($mode=="draft" and .state=="starter" and .size==0 and .digest==null))) and
     (map(.name)|unique|length)==length' "$scratch/assets" >/dev/null
-  jq -r '.[].name' "$scratch/assets" | LC_ALL=C sort > "$scratch/remote-names"
-  [[ -z $(comm -13 "$scratch/expected" "$scratch/remote-names") ]]
+  jq -r '.[].name' "$scratch/assets" | tr -d '\r' | LC_ALL=C sort > "$scratch/remote-names"
+  [[ -z $(LC_ALL=C comm -13 "$scratch/expected" "$scratch/remote-names") ]]
 }
 
 validate_uploaded() {
@@ -43,7 +43,7 @@ validate_uploaded() {
   while IFS=$'\t' read -r name size digest; do
     actual=$(sha256sum "$dist/$name" | cut -d' ' -f1)
     [[ $digest == "sha256:$actual" && $size == "$(stat -c %s "$dist/$name")" ]]
-  done < <(jq -r '.[]|select(.state=="uploaded")|[.name,.size,.digest]|@tsv' "$scratch/assets")
+  done < <(jq -r '.[]|select(.state=="uploaded")|[.name,.size,.digest]|@tsv' "$scratch/assets" | tr -d '\r')
 }
 
 clear_failed_uploads() {
@@ -55,7 +55,7 @@ clear_failed_uploads() {
     gh api "$api/releases/assets/$id" | jq -e --arg name "$name" --argjson id "$id" \
       '.id==$id and .name==$name and .state=="starter" and .size==0 and .digest==null' >/dev/null
     gh api --method DELETE "$api/releases/assets/$id" --silent
-  done < <(jq -r '.[]|select(.state=="starter")|[.id,.name]|@tsv' "$scratch/assets")
+  done < <(jq -r '.[]|select(.state=="starter")|[.id,.name]|@tsv' "$scratch/assets" | tr -d '\r')
 }
 
 asset_meta() { jq -c --arg n "$1" '.[]|select(.name==$n)' "$scratch/assets"; }
@@ -76,7 +76,7 @@ check_complete() {
   read_asset SHA256SUMS "$dir"
   # GitHub reports the SHA-256 for each uploaded file. Bind every name and digest to the checksum list.
   jq -r '.[]|select(.name!="SHA256SUMS" and .name!="SHA256SUMS.sig")|
-    [.name,(.digest|ltrimstr("sha256:"))]|@tsv' "$scratch/assets" | LC_ALL=C sort | \
+    [.name,(.digest|ltrimstr("sha256:"))]|@tsv' "$scratch/assets" | tr -d '\r' | LC_ALL=C sort | \
     awk -F '\t' '{print $2 "  " $1}' | cmp - "$dir/SHA256SUMS"
   for name in publisher-cert.pem publisher-key.pem publisher.json SHA256SUMS.sig; do read_asset "$name" "$dir"; done
   verify_identity "$dir"
@@ -93,7 +93,7 @@ recover_package() {
   expected=$(jq -er '.digest|select(test("^sha256:[0-9a-f]{64}$"))|ltrimstr("sha256:")' <<< "$meta")
   gh api "$api/actions/artifacts/$original/zip" > "$scratch/package.zip"
   printf '%s  %s\n' "$expected" "$scratch/package.zip" | sha256sum --check
-  unzip -Z1 "$scratch/package.zip" | LC_ALL=C sort | cmp - "$scratch/expected"
+  unzip -Z1 "$scratch/package.zip" | tr -d '\r' | LC_ALL=C sort | cmp - "$scratch/expected"
   dist="$scratch/original"
   unzip -q "$scratch/package.zip" -d "$dist"
   verify_directory "$dist"
