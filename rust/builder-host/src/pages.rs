@@ -123,14 +123,14 @@ fn write_roles(
     prefix: &str,
 ) -> Result<()> {
     for rf in base.references.iter().chain(&p.references) {
-        let selected = forwarded
+        let index = forwarded
             .iter()
-            .find(|r| r.sha256 == rf.sha256)
+            .position(|r| r.sha256 == rf.sha256)
             .context("Missing verified reference for panel role")?;
         writeln!(
             prompt,
-            "{prefix}Reference role {}: {}.",
-            rf.role, selected.path
+            "{prefix}Reference {} for panel {}: role {}.",
+            index + 1, p.id, rf.role
         )?;
     }
     Ok(())
