@@ -1,6 +1,6 @@
-taffy 0.14.0
+taffy 0.17.0
 Declared license: MIT
-Source: https://github.com/DioxusLabs/taffy/blob/77f385683c1d698c91a23a259f87fdddf26925fb/LICENSE
+Source: https://github.com/DioxusLabs/taffy/blob/c74da34971bf2dceb597dedb937e7dbbf83a96dc/LICENSE
 
 MIT License
 

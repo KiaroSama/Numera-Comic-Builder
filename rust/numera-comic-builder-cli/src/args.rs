@@ -180,7 +180,7 @@ pub enum Command {
         #[arg(long, default_value = ".")]
         source: PathBuf,
     },
-    /// Copy only the five skill folders into an existing host workspace.
+    /// Copy only the nine skill folders into an existing host workspace.
     InstallSkills {
         #[arg(long, default_value = ".")]
         source: PathBuf,
