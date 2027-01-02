@@ -45,7 +45,26 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
     reader.limits(limits);
-    reader.decode().context("Could not decode cast sheet PNG")
+    let decoded = reader.decode().context("Could not decode cast sheet PNG")?;
+    // Check native alpha samples, without converting away small nonzero values.
+    // A different digest or hidden RGB is not evidence of visible artwork.
+    let visible = match &decoded {
+        image::DynamicImage::ImageLumaA8(i) => {
+            i.as_raw().chunks_exact(2).any(|pixel| pixel[1] != 0)
+        }
+        image::DynamicImage::ImageLumaA16(i) => {
+            i.as_raw().chunks_exact(2).any(|pixel| pixel[1] != 0)
+        }
+        image::DynamicImage::ImageRgba8(i) => {
+            i.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 0)
+        }
+        image::DynamicImage::ImageRgba16(i) => {
+            i.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 0)
+        }
+        _ => true,
+    };
+    ensure!(visible, "Cast references contain no visible pixels");
+    Ok(decoded)
 }
 
 fn validate_sources(sheet: &Sheet, root: &Path) -> Result<()> {
