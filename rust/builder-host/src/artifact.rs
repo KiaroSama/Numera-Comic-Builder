@@ -258,14 +258,16 @@ pub fn accept(
                     "Job already accepted a different result"
                 );
             } else {
-                for part in ledger
-                    .page_plans
-                    .values()
-                    .flat_map(|plan| &plan.parts)
-                    .filter(|part| part.job_id == job_id && part.request_sha256 == j.request_sha256)
-                {
-                    if let Some(crop) = part.crop {
-                        crate::pages::check_crop(crop, receipt.width, receipt.height)?;
+                for plan in ledger.page_plans.values() {
+                    for part in plan.parts.iter().filter(|part| {
+                        part.job_id == job_id && part.request_sha256 == j.request_sha256
+                    }) {
+                        crate::pages::check_native_placement(
+                            plan.fit,
+                            part,
+                            receipt.width,
+                            receipt.height,
+                        )?;
                     }
                 }
             }

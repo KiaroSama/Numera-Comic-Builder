@@ -161,6 +161,27 @@ pub(crate) fn check_crop([x, y, w, h]: Rect, width: u32, height: u32) -> Result<
     Ok(())
 }
 
+
+pub(crate) fn check_native_placement(fit: Fit, part: &Part, width: u32, height: u32) -> Result<()> {
+    let [_, _, frame_width, frame_height] = part.rect;
+    match fit {
+        Fit::Exact => ensure!(
+            width == frame_width && height == frame_height,
+            "Native source and destination dimensions differ; replan the placement"
+        ),
+        Fit::Contain => ensure!(
+            width <= frame_width && height <= frame_height,
+            "Native source does not fit its frame; replan the placement"
+        ),
+        Fit::Cover => check_crop(
+            part.crop.context("Cover requires an explicit source crop")?,
+            width,
+            height,
+        )?,
+    }
+    Ok(())
+}
+
 fn layout(
     spec: &PageSpec,
     l: &Ledger,
@@ -447,17 +468,15 @@ pub fn page_assets(project: &Path, plan_id: &str) -> Result<Value> {
             cast_gate::instructions(&job.request, l, root)?;
             crate::authority::require_current(&job, l, root)?;
             let result = job.result.as_ref().context("Missing accepted job result")?;
-            if let Some(crop) = p.crop {
-                let width = result["receipt"]["width"]
-                    .as_u64()
-                    .and_then(|value| u32::try_from(value).ok())
-                    .context("Missing accepted original width")?;
-                let height = result["receipt"]["height"]
-                    .as_u64()
-                    .and_then(|value| u32::try_from(value).ok())
-                    .context("Missing accepted original height")?;
-                check_crop(crop, width, height)?;
-            }
+            let width = result["receipt"]["width"]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .context("Missing accepted original width")?;
+            let height = result["receipt"]["height"]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .context("Missing accepted original height")?;
+            check_native_placement(plan.fit, p, width, height)?;
             let path = result["original"]
                 .as_str()
                 .context("Missing original path")?;

@@ -60,6 +60,50 @@ fn crop_preflight_contract() -> Result<()> {
         page_preflight(root, &write(root, "crop.json", &spec)?)?["mode"],
         "panels"
     );
+    // A provider may return native dimensions, but saved placements still must assemble.
+    for (fit, width, height, accepted) in [
+        ("exact", 4, 4, true),
+        ("exact", 3, 4, false),
+        ("exact", 5, 4, false),
+        ("contain", 3, 4, true),
+        ("contain", 5, 4, false),
+        ("contain", 4, 5, false),
+        ("cover", 6, 4, true),
+        ("cover", 5, 4, false),
+    ] {
+        let fixture = tempdir()?;
+        let project = fixture.path();
+        let mut native = plan(project)?;
+        native["fit"] = json!(fit);
+        native["base"]["canvas"]["accept_native_dimensions"] = json!(true);
+        if fit == "cover" {
+            native["panels"][0]["crop"] = json!([2, 0, 4, 4]);
+            native["panels"][1]["crop"] = json!([0, 0, 4, 4]);
+        }
+        let prepared = page_prepare(project, &write(project, "native.json", &native)?)?;
+        let part = &prepared["parts"][0];
+        let job = &prepared["jobs"][0];
+        let id = part["job_id"].as_str().unwrap();
+        let refs: Vec<_> = job["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["sha256"].clone())
+            .collect();
+        let original = project.join("original.png");
+        let import = |width, height| -> Result<Value> {
+            image::RgbImage::from_pixel(width, height, image::Rgb([12, 23, 34]))
+                .save(&original)?;
+            let hash = hex::encode(Sha256::digest(fs::read(&original)?));
+            let receipt = json!({"request_sha256":part["request_sha256"],"attempt":0,"provider_id":"host","route_model_id":"host-image-tool","evidence":"manual_import","original":true,"file_sha256":hash,"width":width,"height":height,"reference_sha256":refs});
+            accept(project, id, &write(project, "native-ack.json", &receipt)?, &original)
+        };
+        assert_eq!(import(width, height).is_ok(), accepted, "{fit} {width}x{height}");
+        if !accepted {
+            // Rejecting an incompatible original must leave the job available for a corrected one.
+            import(if fit == "cover" { 6 } else { 4 }, 4)?;
+        }
+    }
     // Whole-page crops are checked against the independently known full canvas.
     spec["base"]["canvas"]["accept_native_dimensions"] = json!(false);
     spec["panels"][0]["crop"] = Value::Null;
