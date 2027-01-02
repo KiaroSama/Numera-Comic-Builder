@@ -283,6 +283,32 @@ fn story2board(
         Some((anchor, _)) => (anchor, &g.panels),
         None => (first, &g.panels[1..]),
     };
+    // Keep the constraints of the verified historical reference separate from
+    // the current page's constraints. Only amend the text copies for Story2Board.
+    let constraint_anchor = g
+        .anchor
+        .as_ref()
+        .map(|a| current(l, &a.job_id))
+        .transpose()?;
+    let reference_constraints = constraint_anchor.as_ref().map_or(
+        r.constraints.as_slice(),
+        |job| job.request.constraints.as_slice(),
+    );
+    let with_constraints = |shot: &Shot, constraints: &[String]| {
+        let mut shot = shot.clone();
+        for constraint in constraints {
+            shot.prompt.push('\n');
+            shot.prompt.push_str(constraint);
+        }
+        shot
+    };
+    let constraint_top = with_constraints(top, reference_constraints);
+    let constraint_bottoms: Vec<_> = bottoms
+        .iter()
+        .map(|shot| with_constraints(shot, &r.constraints))
+        .collect();
+    let top = &constraint_top;
+    let bottoms = constraint_bottoms.as_slice();
     ensure!(
         top.cast().contains(subject) && !bottoms.is_empty(),
         "A Story2Board sequence needs a reference shot containing the subject and at least one further shot"
